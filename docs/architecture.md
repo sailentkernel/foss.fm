@@ -34,6 +34,13 @@ flowchart LR
 
 In development, Vite serves the React app at `http://localhost:5173` and proxies `/api/v1` unchanged to Go at `http://127.0.0.1:8080`. React uses relative API URLs. Go connects to the locally configured SQLite file and to a synthetic Maloja fixture server or the team's instance. [Vite proxy options](https://vite.dev/config/server-options.html#server-proxy), [milestone walkthrough](development.md#verify-milestone-one-on-one-machine)
 
-In production, build Vite into `web/dist`, copy the assets into the image at `/app/web/dist`, and have Go serve them and `/api/v1` on the same origin. Use the working directory `/app` so Go can serve `web/dist` locally after a frontend build and at the same relative path in the container. Route `/api/` before the SPA fallback so API misses return JSON. Include IANA timezone data with the Go binary for date filters and source windows. Run one dashboard process with a persistent `/data` volume for `dashboard.db` and SQLite's sidecar files. `MALOJA_URL` is the base URL reachable from the Go process or container. `internal/config` reads the upstream timezone and any proxy credentials from the Go process environment. The Vite build receives only frontend settings.
+In production, the Docker build includes any prebuilt Vite assets from `web/dist` at `/app/web/dist`. Go serves those assets and `/api/v1` on the same origin. Use the working directory `/app` so Go can serve `web/dist` locally after a frontend build and at the same relative path in the container. Route `/api/` before the SPA fallback so API misses return JSON. Include IANA timezone data with the Go binary for date filters and source windows. Run one dashboard process with a persistent `/data` volume for `dashboard.db` and SQLite's sidecar files. `MALOJA_URL` is the base URL reachable from the Go process or container. `internal/config` reads the upstream timezone and any proxy credentials from the Go process environment. The Vite build receives only frontend settings.
 
 Go opens the store and applies migrations before serving dashboard reads. The worker checks Maloja in the background, and can fail or run while the server reads the last committed data. The dashboard has no application login, so deployment access to the UI and its API belongs to the operator's private network or authenticated reverse proxy. Manual recovery uses the operator's shell on the dashboard host. [Sync recovery](sync.md#manual-recovery)
+
+The initial SQLite migration is embedded in the Go binary. The store tracks
+its applied version in SQLite's `user_version`. The `listens` and
+`listen_artists` tables hold normalized listens and credits. The
+`sync_checkpoint` row binds the database to its source URL and timezone and
+records the import floor, coverage, pending window, and attempt metadata.
+Window replacement and checkpoint advancement share a write transaction.

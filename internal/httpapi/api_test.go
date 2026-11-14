@@ -1,0 +1,292 @@
+package httpapi
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sailentkernel/maloja-viewer/internal/calendar"
+	"github.com/sailentkernel/maloja-viewer/internal/store"
+)
+
+func parseDate(t *testing.T, text string) time.Time {
+	t.Helper()
+	date, err := calendar.ParseDate(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return date
+}
+
+func parseInstant(t *testing.T, text string) int64 {
+	t.Helper()
+	date, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return date.Unix()
+}
+
+func testStore(t *testing.T, start int64) *store.Store {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "viewer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := db.InitializeSource(t.Context(), "http://fixture", "Europe/Helsinki", start, nil); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func seedDemo(t *testing.T, partial bool) *store.Store {
+	t.Helper()
+	start := parseInstant(t, "2026-02-07T22:00:00Z")
+	if partial {
+		start = parseInstant(t, "2026-02-11T10:00:00Z")
+	}
+	db := testStore(t, start)
+	fixture, err := os.ReadFile("../../testdata/demo/listens.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []listen
+	if err := json.Unmarshal(fixture, &items); err != nil {
+		t.Fatal(err)
+	}
+	var rows []store.ListenInput
+	for _, item := range items {
+		at := parseInstant(t, item.PlayedAt)
+		if at >= start {
+			rows = append(rows, store.ListenInput{
+				PlayedAtUnix: at, Title: item.Title, Artists: item.Artists, Album: item.Album, DurationSeconds: item.DurationSeconds,
+			})
+		}
+	}
+	w := store.Window{
+		Kind: "initial", From: parseDate(t, "2026-02-08"), Until: parseDate(t, "2026-02-13"),
+		Start: start, End: parseInstant(t, "2026-02-13T22:00:00Z"),
+	}
+	commit(t, db, w, rows)
+	return db
+}
+
+func commit(t *testing.T, db *store.Store, w store.Window, rows []store.ListenInput) {
+	t.Helper()
+	if err := db.SavePendingWindow(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CommitWindow(t.Context(), w, rows, w.End); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func request(h http.Handler, method, path string) *httptest.ResponseRecorder {
+	result := httptest.NewRecorder()
+	h.ServeHTTP(result, httptest.NewRequest(method, path, nil))
+	return result
+}
+
+func get[T any](t *testing.T, h http.Handler, path string) T {
+	t.Helper()
+	res := request(h, "GET", "/api/v1"+path)
+	if res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%s returned %d %s", path, res.Code, res.Body)
+	}
+	var body T
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func TestDemoStatisticsAndHistory(t *testing.T) {
+	h := New(seedDemo(t, false), nil, nil)
+	const dates = "?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki"
+	recent := get[listenPage](t, h, "/listens/recent?limit=2")
+	if len(recent.Items) != 2 || recent.Items[0].Title != "Magnet Kites" ||
+		recent.Items[1].ID != "0760da7716659d43e9ba4e431d1451034b0053f737d0af613a119c7e655e100c.1" ||
+		recent.NextCursor == nil {
+		t.Fatalf("unexpected recent page %#v", recent)
+	}
+	if page := get[listenPage](t, h, "/listens/recent?limit=100&cursor="+*recent.NextCursor); len(page.Items) != 3 || page.NextCursor != nil {
+		t.Fatalf("unexpected second page %#v", page)
+	}
+	history := get[historyPage](t, h, "/listens"+dates+"&q=%20HaRbOr%20&limit=1")
+	if len(history.Items) != 1 || history.Items[0].ID != recent.Items[1].ID ||
+		history.Range == nil || history.Range.StartAt != "2026-02-10T22:00:00Z" ||
+		history.NextCursor == nil || *history.NextCursor != *recent.NextCursor {
+		t.Fatalf("unexpected first history page %#v", history)
+	}
+	history = get[historyPage](t, h, "/listens"+dates+"&q=harbor&cursor="+*history.NextCursor)
+	if len(history.Items) != 3 || history.Items[0].PlayedAt != "2026-02-11T22:00:00Z" ||
+		history.Items[1].Title != "Quiet Relay" || history.Items[2].PlayedAt != "2026-02-10T22:00:00Z" {
+		t.Fatalf("unexpected remaining history %#v", history)
+	}
+	for _, q := range []string{"%25", "_", "hárbor"} {
+		page := get[historyPage](t, h, "/listens?q="+q)
+		if len(page.Items) != 0 || page.Items == nil || page.Range != nil {
+			t.Fatalf("unexpected wildcard or accent matches %#v", page)
+		}
+	}
+	want := totals{Plays: 5, UniqueTracks: 3, UniqueArtists: 2, KnownDurationSeconds: 360, PlaysWithDuration: 3, PlaysWithoutDuration: 2}
+	if got := get[overview](t, h, "/stats/overview"+dates); got.Totals != want {
+		t.Fatalf("unexpected overview %#v", got)
+	}
+	rank := get[rankings](t, h, "/stats/rankings"+dates)
+	if !reflect.DeepEqual(rank.Artists, []rankedArtist{{"Glass Harbor", 4}, {"North Circuit", 4}}) ||
+		!reflect.DeepEqual(rank.Tracks, []rankedTrack{
+			{"Paper Satellites", []string{"Glass Harbor", "North Circuit"}, 3},
+			{"Magnet Kites", []string{"North Circuit"}, 1}, {"Quiet Relay", []string{"Glass Harbor"}, 1},
+		}) {
+		t.Fatalf("unexpected rankings %#v", rank)
+	}
+	daily := get[activity](t, h, "/stats/activity"+dates)
+	if len(daily.Days) != 3 {
+		t.Fatalf("unexpected activity %#v", daily)
+	}
+	for i, plays := range []int64{2, 1, 2} {
+		if day := daily.Days[i]; day.Plays == nil || *day.Plays != plays || day.ScanStatus != "scanned" {
+			t.Fatalf("unexpected day %#v", day)
+		}
+	}
+	cmp := get[comparison](t, h, "/stats/comparison"+dates)
+	if cmp.Current.Totals != want || cmp.Previous.Totals != (totals{}) ||
+		cmp.Previous.Range.StartDate != "2026-02-08" || cmp.PlayDelta == nil || *cmp.PlayDelta != 5 || cmp.PlayDeltaPct != nil {
+		t.Fatalf("unexpected comparison %#v", cmp)
+	}
+}
+
+func TestPartialAndSkippedDays(t *testing.T) {
+	h := New(seedDemo(t, true), nil, nil)
+	const dates = "?start_date=2026-02-11&end_date=2026-02-15&timezone=Europe/Helsinki"
+	daily := get[activity](t, h, "/stats/activity"+dates)
+	if len(daily.Days) != 4 || daily.Days[0].ScanStatus != "partial" ||
+		daily.Days[0].Plays == nil || *daily.Days[0].Plays != 1 ||
+		daily.Days[3].ScanStatus != "unscanned" || daily.Days[3].Plays != nil {
+		t.Fatalf("unexpected activity %#v", daily)
+	}
+	cmp := get[comparison](t, h, "/stats/comparison"+dates)
+	if cmp.Current.Totals.Plays != 4 || cmp.PlayDelta != nil || cmp.PlayDeltaPct != nil {
+		t.Fatalf("unexpected partial comparison %#v", cmp)
+	}
+	collapse := parseInstant(t, "2011-12-30T10:00:00Z")
+	db := testStore(t, collapse-86400)
+	commit(t, db, store.Window{Kind: "initial", From: parseDate(t, "2011-12-29"), Until: parseDate(t, "2011-12-29"),
+		Start: collapse - 86400, End: collapse}, nil)
+	daily = get[activity](t, New(db, nil, nil), "/stats/activity?start_date=2011-12-30&end_date=2011-12-31&timezone=Pacific/Apia")
+	if len(daily.Days) != 1 || daily.Range.StartAt != daily.Range.EndAt ||
+		daily.Days[0].ScanStatus != "scanned" || daily.Days[0].Plays == nil || *daily.Days[0].Plays != 0 {
+		t.Fatalf("unexpected skipped day %#v", daily)
+	}
+}
+
+func TestQueryAndReadErrors(t *testing.T) {
+	db := testStore(t, 0)
+	h := New(db, nil, nil)
+	empty := get[listenPage](t, h, "/listens/recent")
+	if empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != nil || empty.Coverage != (coverage{}) {
+		t.Fatalf("unexpected fresh store %#v", empty)
+	}
+	status := get[syncStatus](t, h, "/sync/status")
+	if status.State != "idle" || !status.BackfillPending || status.LastSuccessAt != nil {
+		t.Fatalf("unexpected fresh status %#v", status)
+	}
+	badCursor := func(epoch string) string {
+		return base64.RawURLEncoding.EncodeToString([]byte(`[` + epoch + `,"` + strings.Repeat("a", 64) + `.1"]`))
+	}
+	for _, path := range []string{
+		"/health?q=", "/sync/status?x=1", "/listens/recent?limit=0", "/listens/recent?limit=101",
+		"/listens/recent?limit=1&limit=1", "/listens/recent?cursor=", "/listens/recent?cursor=%zz",
+		"/listens/recent?cursor=" + badCursor("null"), "/listens/recent?cursor=" + badCursor("1.3"),
+		"/listens/recent?cursor=" + badCursor("253402300800"), "/listens?timezone=Local",
+		"/listens?timezone=%2B02:00", "/listens?start_date=2026-01-01", "/listens?q=" + strings.Repeat("é", 101),
+		"/stats/overview?start_date=2026-02-30&end_date=2026-03-02",
+		"/stats/overview?start_date=2024-01-01&end_date=2025-01-02",
+		"/stats/comparison?start_date=0001-01-01&end_date=0001-01-02",
+		"/stats/overview?start_date=0001-01-01&end_date=0001-01-02&timezone=Europe/Helsinki",
+		"/stats/rankings?limit=51",
+	} {
+		res := request(h, "GET", "/api/v1"+path)
+		if res.Code != 400 || !strings.Contains(res.Body.String(), `"code":"invalid_query"`) {
+			t.Errorf("%s returned %d %s", path, res.Code, res.Body)
+		}
+	}
+	res := request(h, "POST", "/api/v1/health")
+	if res.Code != 405 || res.Header().Get("Allow") != "GET" || !strings.Contains(res.Body.String(), "method_not_allowed") {
+		t.Fatalf("unexpected method rejection %d %s", res.Code, res.Body)
+	}
+	res = request(h, "GET", "/api/v1/absent")
+	if res.Code != 404 || !strings.Contains(res.Body.String(), "not_found") {
+		t.Fatalf("unexpected missing route %d %s", res.Code, res.Body)
+	}
+	db.Close()
+	res = request(h, "GET", "/api/v1/health")
+	if res.Code != 503 || !strings.Contains(res.Body.String(), "store_unavailable") {
+		t.Fatalf("unexpected store failure %d %s", res.Code, res.Body)
+	}
+}
+
+func TestRankingTieOrderAndUnicodeSearch(t *testing.T) {
+	day := parseDate(t, "2026-02-11")
+	db := testStore(t, day.Unix())
+	w := store.Window{Kind: "initial", From: day, Until: day, Start: day.Unix(), End: day.AddDate(0, 0, 1).Unix()}
+	commit(t, db, w, []store.ListenInput{
+		{PlayedAtUnix: w.Start, Title: "Ångström %_\x00Mix", Artists: []string{"A", "Z"}},
+		{PlayedAtUnix: w.Start, Title: "Ångström %_\x00Mix", Artists: []string{"A"}},
+		{PlayedAtUnix: w.Start, Title: "Ångström %_\x00Mix", Artists: []string{"A\""}},
+	})
+	h := New(db, nil, nil)
+	const dates = "?start_date=2026-02-11&end_date=2026-02-12"
+	rank := get[rankings](t, h, "/stats/rankings"+dates)
+	var credits [][]string
+	for _, track := range rank.Tracks {
+		credits = append(credits, track.Artists)
+	}
+	if !reflect.DeepEqual(credits, [][]string{{"A"}, {"A", "Z"}, {"A\""}}) {
+		t.Fatalf("tracks sorted in the wrong artist list order: %v", credits)
+	}
+	for _, term := range []string{"%C3%A5NGSTR%C3%96M", "%25_%00mix"} {
+		page := get[historyPage](t, h, "/listens?q="+term)
+		if len(page.Items) != 3 {
+			t.Fatalf("expected literal lowercase substring %s to match all three listens", term)
+		}
+	}
+}
+
+func TestComparisonRoundingAndDefaultRange(t *testing.T) {
+	start := parseDate(t, "2026-02-10")
+	end := start.AddDate(0, 0, 2)
+	db := testStore(t, start.Unix())
+	w := store.Window{Kind: "initial", From: start, Until: end.AddDate(0, 0, -1), Start: start.Unix(), End: end.Unix()}
+	// A one-play decline from 32 plays is exactly -3.125 percent.
+	var rows []store.ListenInput
+	for _, sample := range []struct{ end, count int }{{0, 32}, {1, 31}} {
+		for n := 0; n < sample.count; n++ {
+			rows = append(rows, store.ListenInput{PlayedAtUnix: start.AddDate(0, 0, sample.end).Unix() + int64(n), Title: "Quiet Relay", Artists: []string{"Glass Harbor"}})
+		}
+	}
+	commit(t, db, w, rows)
+	const dates = "?start_date=2026-02-11&end_date=2026-02-12"
+	cmp := get[comparison](t, New(db, nil, nil), "/stats/comparison"+dates)
+	if cmp.PlayDelta == nil || *cmp.PlayDelta != -1 || cmp.PlayDeltaPct == nil || *cmp.PlayDeltaPct != -3.13 {
+		t.Fatalf("unexpected rounded comparison %#v", cmp)
+	}
+	now, err := time.Parse(time.RFC3339, "2026-04-09T22:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := selectDates(map[string][]string{"timezone": {"Europe/Helsinki"}}, true, now)
+	if err != nil || selected.days() != 30 || selected.wire().EndDate != "2026-04-10" ||
+		selected.wire().StartAt != "2026-03-10T22:00:00Z" || selected.wire().EndAt != "2026-04-09T21:00:00Z" {
+		t.Fatalf("unexpected default stats range %#v %v", selected, err)
+	}
+}
