@@ -29,7 +29,7 @@ func totals(ctx context.Context, tx *sql.Tx, bounds Bounds) (Totals, error) {
 		SELECT count(*),
 			(SELECT count(*) FROM (SELECT DISTINCT title, artists_json FROM selected)),
 			(SELECT count(DISTINCT artist) FROM selected JOIN listen_artists ON listen_id = id),
-			coalesce(sum(duration_seconds), 0), count(duration_seconds), count(*) - count(duration_seconds)
+			coalesce(viewer_duration_sum(duration_seconds), 0), count(duration_seconds), count(*) - count(duration_seconds)
 		FROM selected`, bounds.Start, bounds.End).Scan(
 		&result.Plays, &result.UniqueTracks, &result.UniqueArtists, &result.KnownDurationSeconds,
 		&result.PlaysWithDuration, &result.PlaysWithoutDuration)
@@ -127,8 +127,8 @@ func rankedTracks(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]
 }
 
 type DayBounds struct {
-	Date string
-	Bounds
+	Date      string
+	Intervals []Bounds
 }
 
 type ActivityDay struct {
@@ -142,25 +142,19 @@ type Activity struct {
 	Days     []ActivityDay
 }
 
-func (s *Store) ReadActivity(ctx context.Context, bounds Bounds, dates []DayBounds, zone *time.Location) (result Activity, err error) {
+func (s *Store) ReadActivity(ctx context.Context, dates []DayBounds, zone *time.Location) (result Activity, err error) {
 	err = s.read(ctx, func(tx *sql.Tx) error {
 		var err error
 		if result.Coverage, err = readCoverage(ctx, tx); err != nil {
 			return err
 		}
-		counts, err := activityCounts(ctx, tx, bounds, zone)
+		counts, err := activityCounts(ctx, tx, activityBounds(dates), zone)
 		if err != nil {
 			return err
 		}
 		result.Days = make([]ActivityDay, 0, len(dates))
 		for _, date := range dates {
-			day := ActivityDay{Date: date.Date, ScanStatus: "unscanned"}
-			switch c := result.Coverage; {
-			case c.Includes(date.Start, date.End):
-				day.ScanStatus = "scanned"
-			case c.From != nil && date.Start < date.End && date.Start < *c.To && date.End > *c.From:
-				day.ScanStatus = "partial"
-			}
+			day := ActivityDay{Date: date.Date, ScanStatus: dayScanStatus(date, result.Coverage)}
 			if day.ScanStatus != "unscanned" {
 				count := counts[date.Date]
 				day.Plays = &count
@@ -170,6 +164,40 @@ func (s *Store) ReadActivity(ctx context.Context, bounds Bounds, dates []DayBoun
 		return nil
 	})
 	return
+}
+
+func dayScanStatus(day DayBounds, coverage Coverage) string {
+	full, intersects := true, false
+	for _, span := range day.Intervals {
+		if coverage.Includes(span.Start, span.End) {
+			intersects = true
+		} else {
+			full = false
+			intersects = intersects || (coverage.From != nil && span.Start < span.End &&
+				span.Start < *coverage.To && span.End > *coverage.From)
+		}
+	}
+	switch {
+	case full:
+		return "scanned"
+	case intersects:
+		return "partial"
+	default:
+		return "unscanned"
+	}
+}
+
+// Read across all requested intervals, including the part of a date that
+// repeats after the next date's first midnight. Grouping excludes other dates.
+func activityBounds(dates []DayBounds) Bounds {
+	bounds := dates[0].Intervals[0]
+	for _, day := range dates {
+		for _, span := range day.Intervals {
+			bounds.Start = min(bounds.Start, span.Start)
+			bounds.End = max(bounds.End, span.End)
+		}
+	}
+	return bounds
 }
 
 func activityCounts(ctx context.Context, tx *sql.Tx, bounds Bounds, zone *time.Location) (map[string]int64, error) {

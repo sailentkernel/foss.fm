@@ -109,7 +109,7 @@ type activity struct {
 }
 
 func (a api) activity(w http.ResponseWriter, r *http.Request, _ url.Values, selected selection) {
-	data, err := a.db.ReadActivity(r.Context(), selected.Bounds, selected.dayBounds(), selected.zone)
+	data, err := a.db.ReadActivity(r.Context(), selected.dayBounds(), selected.zone)
 	if err != nil {
 		unavailable(w)
 		return

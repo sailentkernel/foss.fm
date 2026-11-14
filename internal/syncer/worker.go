@@ -48,9 +48,12 @@ func New(db Database, source Source, zone *time.Location, interval time.Duration
 	return &Worker{db: db, source: source, zone: zone, interval: interval, now: time.Now}
 }
 
-func (w *Worker) Snapshot() Snapshot {
+// ReadStatus reads the checkpoint and worker state under the same lock used
+// to publish status transitions. Network requests never hold this lock.
+func (w *Worker) ReadStatus(ctx context.Context) (store.Checkpoint, Snapshot, error) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
+	checkpoint, err := w.db.LoadSyncCheckpoint(ctx)
 	result := w.snapshot
 	if result.LastAttemptAt != nil {
 		at := *result.LastAttemptAt
@@ -60,11 +63,16 @@ func (w *Worker) Snapshot() Snapshot {
 		active := *result.ActiveWindow
 		result.ActiveWindow = &active
 	}
-	return result
+	return checkpoint, result, err
 }
 
 func (w *Worker) setSnapshot(snapshot Snapshot) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.setSnapshotLocked(snapshot)
+}
+
+func (w *Worker) setSnapshotLocked(snapshot Snapshot) {
 	if snapshot.State == "syncing" {
 		snapshot.ErrorCode = w.snapshot.ErrorCode
 	}
@@ -72,7 +80,6 @@ func (w *Worker) setSnapshot(snapshot Snapshot) {
 		snapshot.LastAttemptAt = w.snapshot.LastAttemptAt
 	}
 	w.snapshot = snapshot
-	w.mu.Unlock()
 }
 
 // ImportFloor resolves the initial floor before the HTTP server starts.
@@ -200,6 +207,7 @@ func (w *Worker) Run(ctx context.Context) {
 					forward = []store.Window{window}
 				} else {
 					job = nil
+					w.finishPoll()
 					nextPoll = w.now().Add(w.interval)
 				}
 			}
@@ -276,7 +284,6 @@ func (w *Worker) runNext(ctx context.Context, windows []store.Window, retry, che
 				continue
 			}
 			if err == nil {
-				w.setSnapshot(Snapshot{State: "idle"})
 				return windows[1:], nil
 			}
 			if errors.Is(err, errPageCap) {
@@ -300,7 +307,6 @@ func (w *Worker) beginPoll(ctx context.Context, checkpoint store.Checkpoint, now
 		plan := w.poll(checkpoint, now)
 		err := w.begin(ctx, true)
 		if err == nil {
-			w.setSnapshot(Snapshot{State: "idle", ErrorCode: w.Snapshot().ErrorCode})
 			return &plan, nil
 		}
 		if err := w.retry(ctx, err, true, &delay); err != nil {
@@ -313,8 +319,7 @@ func (w *Worker) beginPoll(ctx context.Context, checkpoint store.Checkpoint, now
 
 func (w *Worker) begin(ctx context.Context, checkReady bool) error {
 	at := w.now().Unix()
-	w.setSnapshot(Snapshot{State: "syncing", LastAttemptAt: &at})
-	if err := w.db.BeginSyncAttempt(ctx, at); err != nil {
+	if err := w.recordAttempt(ctx, at); err != nil {
 		return storeFailure()
 	}
 	if checkReady {
@@ -322,6 +327,23 @@ func (w *Worker) begin(ctx context.Context, checkReady bool) error {
 		return err
 	}
 	return nil
+}
+
+func (w *Worker) recordAttempt(ctx context.Context, at int64) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.setSnapshotLocked(Snapshot{State: "syncing", LastAttemptAt: &at})
+	return w.db.BeginSyncAttempt(ctx, at)
+}
+
+func (w *Worker) finishPoll() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	state := "idle"
+	if w.snapshot.ErrorCode != "" {
+		state = "error"
+	}
+	w.setSnapshotLocked(Snapshot{State: state, ErrorCode: w.snapshot.ErrorCode})
 }
 
 func (w *Worker) split(window store.Window) []store.Window {
@@ -367,10 +389,12 @@ func (w *Worker) fail(ctx context.Context, err error) *maloja.Error {
 	if !errors.As(err, &failure) {
 		failure = &maloja.Error{Code: "upstream_contract"}
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.db.RecordSyncFailure(ctx, failure.Code) != nil {
 		failure = &maloja.Error{Code: "store_unavailable", RetryAfter: failure.RetryAfter}
 	}
-	w.setSnapshot(Snapshot{State: "error", ErrorCode: failure.Code})
+	w.setSnapshotLocked(Snapshot{State: "error", ErrorCode: failure.Code})
 	log.Printf("Maloja sync: %s", failure.Code)
 	return failure
 }

@@ -251,6 +251,8 @@ paths:
         Use 1 to 366 calendar dates. With no dates use the last 30 completed dates.
         Return one day per requested date, ascending. Each bucket is scanned,
         partial or unscanned according to the intersection of the day with coverage.
+        If a rollback crosses midnight, count all intervals belonging to each local date.
+        The echoed range uses the first midnight boundaries.
       parameters:
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
@@ -603,7 +605,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Sum of recorded listened seconds. Use plays_with_duration to identify a missing sum.
+          description: Sum of recorded listened seconds, capped at the maximum signed 64-bit integer. Use plays_with_duration to identify a missing sum.
         plays_with_duration: {type: integer, format: int64, minimum: 0}
         plays_without_duration: {type: integer, format: int64, minimum: 0}
     Overview:

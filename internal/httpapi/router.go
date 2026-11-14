@@ -18,12 +18,12 @@ type Reader interface {
 	ListListens(context.Context, store.ListenQuery) (store.ListenPage, error)
 	ReadOverview(context.Context, store.Bounds) (store.Overview, error)
 	ReadRankings(context.Context, store.Bounds, int) (store.Rankings, error)
-	ReadActivity(context.Context, store.Bounds, []store.DayBounds, *time.Location) (store.Activity, error)
+	ReadActivity(context.Context, []store.DayBounds, *time.Location) (store.Activity, error)
 	ReadComparison(context.Context, store.Bounds, store.Bounds) (store.Comparison, error)
 }
 
 type SyncState interface {
-	Snapshot() syncer.Snapshot
+	ReadStatus(context.Context) (store.Checkpoint, syncer.Snapshot, error)
 }
 
 type api struct {

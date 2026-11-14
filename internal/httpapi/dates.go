@@ -77,13 +77,16 @@ func (s selection) days() int { return int((s.end.Unix() - s.start.Unix()) / (24
 
 func (s selection) dayBounds() []store.DayBounds {
 	result := make([]store.DayBounds, 0, s.days())
-	start := s.Start
 	for date := s.start; date.Before(s.end); date = date.AddDate(0, 0, 1) {
-		end := calendar.Boundary(date.AddDate(0, 0, 1), s.zone).Unix()
-		result = append(result, store.DayBounds{
-			Date: date.Format(calendar.DateLayout), Bounds: store.Bounds{Start: start, End: end},
-		})
-		start = end
+		day := store.DayBounds{Date: date.Format(calendar.DateLayout)}
+		for _, span := range calendar.DateIntervals(date, s.zone) {
+			day.Intervals = append(day.Intervals, store.Bounds{Start: span[0], End: span[1]})
+		}
+		if len(day.Intervals) == 0 {
+			boundary := calendar.Boundary(date, s.zone).Unix()
+			day.Intervals = []store.Bounds{{Start: boundary, End: boundary}}
+		}
+		result = append(result, day)
 	}
 	return result
 }

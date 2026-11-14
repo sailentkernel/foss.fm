@@ -39,26 +39,30 @@ func (s *Store) InitializeSource(ctx context.Context, sourceURL, zone string, de
 		return err
 	}
 	defer tx.Rollback()
-	floor := defaultFloor
-	if requestedFloor != nil {
-		floor = *requestedFloor
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO sync_checkpoint (id, source_url, source_timezone, import_start_at)
-		VALUES (1, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, sourceURL, zone, floor); err != nil {
-		return err
-	}
 	var savedURL, savedZone string
-	if err := tx.QueryRowContext(ctx, "SELECT source_url, source_timezone FROM sync_checkpoint WHERE id = 1").
-		Scan(&savedURL, &savedZone); err != nil {
+	var savedFloor int64
+	err = tx.QueryRowContext(ctx, "SELECT source_url, source_timezone, import_start_at FROM sync_checkpoint WHERE id = 1").
+		Scan(&savedURL, &savedZone, &savedFloor)
+	if errors.Is(err, sql.ErrNoRows) {
+		floor := defaultFloor
+		if requestedFloor != nil {
+			floor = *requestedFloor
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO sync_checkpoint (id, source_url, source_timezone, import_start_at)
+			VALUES (1, ?, ?, ?)`, sourceURL, zone, floor); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if err != nil {
 		return err
 	}
 	if savedURL != sourceURL || savedZone != zone {
 		return errors.New("the configured Maloja URL or timezone differs from this database; use a separate database")
 	}
-	if requestedFloor != nil {
-		if _, err := tx.ExecContext(ctx, "UPDATE sync_checkpoint SET import_start_at = min(import_start_at, ?) WHERE id = 1",
-			*requestedFloor); err != nil {
+	if requestedFloor != nil && *requestedFloor < savedFloor {
+		if _, err := tx.ExecContext(ctx, "UPDATE sync_checkpoint SET import_start_at = ? WHERE id = 1", *requestedFloor); err != nil {
 			return err
 		}
 	}

@@ -13,7 +13,7 @@ All results are calculated from committed Viewer rows within the selected period
 
 ## Days and coverage
 
-Use `start_date` (inclusive) and `end_date` (exclusive) at midnight in the selected `timezone`. Default to `UTC` and use the last 30 completed local dates for statistics when the request omits dates. Use local calendar arithmetic for edges and buckets, so a DST day can have 23 or 25 hours. For a timezone that skips an entire civil date, that date has an empty interval. Bucket each row by the local date of `played_at`, counting it wholly in that bucket. Keep UTC in stored and wire timestamps.
+Use `start_date` (inclusive) and `end_date` (exclusive) at midnight in the selected `timezone`. Default to `UTC` and use the last 30 completed local dates for statistics when the request omits dates. Use local calendar arithmetic for edges and buckets, so a DST day can have 23 or 25 hours. For a timezone that skips an entire civil date, that date has an empty interval. Bucket each row by the local date of `played_at`, counting it wholly in that bucket. If clocks roll back across midnight, activity counts every UTC interval of each requested date and checks coverage across those intervals. The echoed range still uses the first midnight boundaries. Keep UTC in stored and wire timestamps.
 
 The API returns `coverage.covered_from` and `coverage.covered_to` as global UTC bounds of the contiguous interval scanned by Viewer. Use their intersection with the selected range to label results. A scanned range can be empty. A range outside those bounds has unknown history. Coverage records successful scans and still has the [upstream consistency limits](sync.md#row-identity-and-duplicate-handling).
 
@@ -23,7 +23,7 @@ The minimum timestamp in SQLite is the earliest imported listen. Even after back
 
 ## Durations and period comparisons
 
-`known_duration_seconds` sums the nonnegative durations recorded for listens. `plays_with_duration` counts those values, including recorded zero. `plays_without_duration` counts missing values. When there are no known durations the sum is zero and the UI shows listening time as unavailable. When some durations are missing, label the sum as recorded listening time. Track length supplies no estimate of missing time.
+`known_duration_seconds` sums the nonnegative durations recorded for listens, capped at the maximum signed 64-bit integer (9,223,372,036,854,775,807). `plays_with_duration` counts those values, including recorded zero. `plays_without_duration` counts missing values. When there are no known durations the sum is zero and the UI shows listening time as unavailable. When some durations are missing, label the sum as recorded listening time. Track length supplies no estimate of missing time.
 
 Compare `start_date` through `end_date` against the immediately preceding range with the same number of local calendar days, using the same timezone and a single read transaction. The intervals are adjacent and disjoint. Return the same totals for both periods. Compute `play_delta` as current plays minus previous plays. `play_delta_pct` is `100 × play_delta / previous plays`, rounded to two decimal places with halves away from zero, or null when the previous play count is zero. Both deltas are null unless the entire span of both periods is within saved coverage. The UI can still show observed counts and which period was only partially scanned.
 
