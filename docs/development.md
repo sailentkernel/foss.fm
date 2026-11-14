@@ -1,13 +1,13 @@
 # Development plan
 
-The existing files are a scaffold. The commands below are acceptance steps for the implementation branches. Start with one recent window, publish it to SQLite, and display the rows in React. Reuse that path for the release features.
+The commands below are acceptance steps for the implementation branches. The backend runs independently of the frontend. Start with one recent window, publish it to SQLite, and display the rows in React. Reuse that path for the release features.
 
 ## Before branching
 
 - Agree on the wire contract in [OpenAPI](openapi.yaml), including the three `Milestone 1` operations, the shared error object, cursor order, UTC timestamps, and nullability. Go owns validation and serialization. The frontend generates TypeScript types from the contract. Coordinate changes with both owners in the same PR.
 - Agree on the input to the SQLite transaction and the query results below, and review `migrations/00001_initial.sql` with the sync and HTTP/API owners. Changes to persisted fields after the initial migration use a new numbered migration.
 - Run the [installed-instance checks](maloja-api.md#confirm-on-the-installed-instance). Record the confirmed Maloja version, source timezone, base path and authentication method. Agree on the real import floor and who can reach the deployed dashboard. The default comparison spans 60 completed dates across its two periods, so the floor determines when those deltas can be shown. Keep credentials and personal listening history in local configuration and storage.
-- Agree on the [sync window and recovery behavior](sync.md) and the [release statistics and fixture results](statistics.md). Pin the team's Go and Node versions when the scaffold gets its first dependencies. Keep these seams stable until the first path is working.
+- Agree on the [sync window and recovery behavior](sync.md) and the [release statistics and fixture results](statistics.md). The backend uses Go 1.24 or newer and pins Go 1.26.11 in the container build. Pin the frontend Node version when its dependencies land. Keep these seams stable until the first path is working.
 
 ### Shared Go and SQLite interfaces
 
@@ -53,7 +53,7 @@ For mock mode, add `web/src/api/mock.ts`. Copy the resolved `value` of `recent` 
 
 ## Verify milestone one on one machine
 
-1. Run `go test ./...`. The Maloja sync branch should provide a synthetic HTTP fixture server under `testdata/maloja/server/`, using the validated native routes and source timezone `Europe/Helsinki`. Give it rows A–C from [statistics](statistics.md#shared-synthetic-dataset), with only their timestamps rebased. Take a fixed `FIXTURE_NOW` in RFC 3339 UTC. Place A at noon and B at the last second of the local date before that instant. Place C at `FIXTURE_NOW`. Use the same instant on restart so the fixture still contains three listens. The server filters by date, sorts by time descending, honors the requested page and size, and binds loopback on port `42010`.
+1. Run `go test ./...`. The backend includes a synthetic HTTP fixture server under `testdata/maloja/server/`, using the validated native routes and source timezone `Europe/Helsinki`. Give it rows A–C from [statistics](statistics.md#shared-synthetic-dataset), with only their timestamps rebased. Take a fixed `FIXTURE_NOW` in RFC 3339 UTC. Place A at noon and B at the last second of the local date before that instant. Place C at `FIXTURE_NOW`. Use the same instant on restart so the fixture still contains three listens. The server filters by date, sorts by time descending, honors the requested page and size, and binds loopback on port `42010`.
 2. Start the fixture in one terminal and Go in another after the milestone files land. Use an isolated SQLite file so the acceptance check starts without prior coverage.
 
    ```bash
@@ -80,5 +80,51 @@ For mock mode, add `web/src/api/mock.ts`. Copy the resolved `value` of `recent` 
      http://127.0.0.1:8080/api/v1/listens/recent
    ```
 
-4. Once the frontend dependencies are set up on the implementation branch, run `npm run api:types`, `npm run build`, then `npm run dev` from `web/` with mock mode unset. Open `http://localhost:5173`. Verify that requests go to the same-origin `/api/v1` path and that the recent rows and sync status match the curl results.
-5. Stop the fixture server and wait for the next poll to fail. Confirm sync status shows `error` and keeps its old coverage while `/api/v1/health`, `/api/v1/listens/recent`, and the React view still work. Restart Go with the same SQLite file while Maloja is down. Confirm the old rows remain visible. Restart the fixture using the same `FIXTURE_NOW`, then check that the worker recovers and reimporting the same scrobbles leaves three rows. After container packaging lands, repeat the check against the built image with the `/data` volume and the fixture reachable from the container.
+4. To test a failure mid-window, start the fixture with
+   `FIXTURE_FAIL_PAGE_FILE=./data/milestone/fail-page` and wait for the first import
+   to complete. Run `touch ./data/milestone/fail-page`. The fixture pads page zero
+   to the requested size and returns 503 on page one. Check sync status for
+   `upstream_unavailable` and verify coverage and history match the previous
+   successful response. Run `rm ./data/milestone/fail-page` and watch the fixture
+   log. After the 30-second retry delay, the first history request uses the same
+   bounds and page zero. Check that sync status recovers and that history still
+   has three listens.
+5. Once the frontend dependencies are set up on the implementation branch, run `npm run api:types`, `npm run build`, then `npm run dev` from `web/` with mock mode unset. Open `http://localhost:5173`. Verify that requests go to the same-origin `/api/v1` path and that the recent rows and sync status match the curl results.
+6. Stop the fixture server and wait for the next poll to fail. Confirm sync status shows `error` and keeps its old coverage while `/api/v1/health`, `/api/v1/listens/recent`, and the React view still work. Restart Go with the same SQLite file while Maloja is down. Confirm the old rows remain visible. Restart the fixture using the same `FIXTURE_NOW`, then check that the worker recovers and reimporting the same scrobbles leaves three rows. After container packaging lands, repeat the check against the built image with the `/data` volume and the fixture reachable from the container.
+
+## Verify the release backend
+
+`go test ./...` loads [the synthetic dataset](../testdata/demo/listens.json)
+into fresh SQLite files and checks all release responses against the expected
+[statistics](statistics.md#shared-synthetic-dataset). The Go checks also cover
+backfill, catch-up after a gap, and replacement of an older edited window.
+
+To verify an edit outside the polling overlap, run the fixture with an instant
+five days ago. The following commands use GNU `date`.
+
+```bash
+mkdir -p ./data/rescan
+FIXTURE_NOW="$(date -u -d '5 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+printf '%s\n' "$FIXTURE_NOW"
+FIXTURE_NOW="$FIXTURE_NOW" FIXTURE_EDIT_FILE=./data/rescan/edit go run ./testdata/maloja/server
+```
+
+Start Viewer as in the milestone walkthrough with
+`DATABASE_PATH=./data/rescan/dashboard.db` and a `SYNC_START_DATE` at least
+seven days ago in the source timezone. Wait for three listens and
+`backfill_pending: false`, then stop Viewer and keep the fixture running.
+Use the printed `FIXTURE_NOW` in the rescan terminal. Creating the edit file
+deletes record B and corrects record A in the fixture.
+
+```bash
+FIXTURE_TODAY="$(TZ=Europe/Helsinki date -d "$FIXTURE_NOW" +%F)"
+FIXTURE_YESTERDAY="$(TZ=Europe/Helsinki date -d "$FIXTURE_TODAY 1 day ago" +%F)"
+touch ./data/rescan/edit
+MALOJA_URL=http://127.0.0.1:42010 MALOJA_SOURCE_TIMEZONE=Europe/Helsinki \
+  DATABASE_PATH=./data/rescan/dashboard.db \
+  go run ./cmd/dashboard rescan --start-date "$FIXTURE_YESTERDAY" --end-date "$FIXTURE_TODAY"
+```
+
+Restart Viewer and check that history contains two listens including
+`Paper Satellites (Edit)`. The installed-instance checks still require the
+team's [Maloja deployment](maloja-api.md#confirm-on-the-installed-instance).

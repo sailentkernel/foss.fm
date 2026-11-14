@@ -1,0 +1,32 @@
+package maloja
+
+type ServerInfo struct {
+	Version  string `json:"versionstring"`
+	DBStatus struct {
+		Healthy  *bool `json:"healthy"`
+		Complete *bool `json:"complete"`
+	} `json:"db_status"`
+}
+
+type Page struct {
+	Status     string     `json:"status"`
+	List       []Scrobble `json:"list"`
+	Pagination struct {
+		Page    *int `json:"page"`
+		PerPage *int `json:"perpage"`
+	} `json:"pagination"`
+}
+
+type Scrobble struct {
+	Time     *int64 `json:"time"`
+	Track    Track  `json:"track"`
+	Duration *int64 `json:"duration"`
+}
+
+type Track struct {
+	Title   string    `json:"title"`
+	Artists []*string `json:"artists"`
+	Album   *struct {
+		Title string `json:"albumtitle"`
+	} `json:"album"`
+}

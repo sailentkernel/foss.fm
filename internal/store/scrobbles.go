@@ -1,0 +1,116 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+)
+
+type ListenInput struct {
+	PlayedAtUnix    int64
+	Title           string
+	Artists         []string
+	Album           *string
+	DurationSeconds *int64
+}
+
+func jsonTuple(value any) []byte {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	// The caller supplies only strings, integers, pointers to them and slices of them.
+	if err := encoder.Encode(value); err != nil {
+		panic(err)
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+}
+
+func (r ListenInput) Identity() string {
+	hash := sha256.Sum256(jsonTuple([]any{r.PlayedAtUnix, r.Title, r.Artists, r.Album, r.DurationSeconds}))
+	return hex.EncodeToString(hash[:])
+}
+
+type Position struct {
+	PlayedAtUnix int64
+	ID           string
+}
+
+type Bounds struct {
+	Start, End int64
+}
+
+type ListenQuery struct {
+	Bounds *Bounds
+	Search string
+	Before *Position
+	Limit  int
+}
+
+type Listen struct {
+	ID string
+	ListenInput
+}
+
+type ListenPage struct {
+	Items    []Listen
+	Coverage Coverage
+	HasMore  bool
+}
+
+func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage, error) {
+	result := ListenPage{Items: make([]Listen, 0, query.Limit+1)}
+	condition := []string{"1 = 1"}
+	var args []any
+	if query.Bounds != nil {
+		condition = append(condition, "played_at_epoch >= ? AND played_at_epoch < ?")
+		args = append(args, query.Bounds.Start, query.Bounds.End)
+	}
+	if query.Search != "" {
+		condition = append(condition, `(instr(viewer_lower(CAST(title AS BLOB)), ?) > 0 OR instr(viewer_lower(CAST(album AS BLOB)), ?) > 0
+			OR EXISTS (SELECT 1 FROM listen_artists AS credit
+				WHERE credit.listen_id = listens.id AND instr(viewer_lower(CAST(credit.artist AS BLOB)), ?) > 0))`)
+		needle := []byte(query.Search)
+		args = append(args, needle, needle, needle)
+	}
+	if query.Before != nil {
+		condition = append(condition, "(played_at_epoch, id) < (?, ?)")
+		args = append(args, query.Before.PlayedAtUnix, query.Before.ID)
+	}
+	args = append(args, query.Limit+1)
+	err := s.read(ctx, func(tx *sql.Tx) error {
+		var err error
+		result.Coverage, err = readCoverage(ctx, tx)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id, played_at_epoch, title, artists_json, album, duration_seconds FROM listens
+			WHERE `+strings.Join(condition, " AND ")+`
+			ORDER BY played_at_epoch DESC, id DESC LIMIT ?`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row Listen
+			var artists string
+			if err := rows.Scan(&row.ID, &row.PlayedAtUnix, &row.Title, &artists, &row.Album, &row.DurationSeconds); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(artists), &row.Artists); err != nil {
+				return err
+			}
+			result.Items = append(result.Items, row)
+		}
+		return rows.Err()
+	})
+	if len(result.Items) > query.Limit {
+		result.HasMore = true
+		result.Items = result.Items[:query.Limit]
+	}
+	return result, err
+}
