@@ -1,0 +1,765 @@
+openapi: 3.0.3
+info:
+  title: Maloja Viewer API
+  version: 1.0.0
+  description: |
+    Read-only JSON API served on the same origin as the dashboard. Go serves these
+    reads from SQLite, including during an upstream outage. Use a private deployment
+    or an authenticated reverse proxy to control access to listening history.
+    Operations tagged Milestone 1 are required for the first end-to-end slice.
+    The First release tag marks the additional operations for that release.
+
+    Each GET accepts only its listed query keys, at most once each. A malformed or
+    unsupported value returns HTTP 400. All API responses use Cache-Control: no-store.
+    Unknown paths under /api/ return HTTP 404 with code not_found. Unsupported
+    methods on implemented paths return HTTP 405 with code method_not_allowed and
+    an Allow header of GET. Both use the ErrorResponse envelope.
+    Timestamps are RFC 3339 UTC strings with whole seconds and a Z suffix. Counts are
+    for committed rows and arrays are present even when empty. Nullable fields are
+    present with JSON null when the value is unavailable.
+
+    Calendar date inputs use YYYY-MM-DD, inclusive start_date and exclusive end_date.
+    Supply both or omit both. Resolve time boundaries in timezone, which defaults to
+    UTC. Use the first instant at each local midnight, the earlier instant if
+    repeated, or the first valid instant after a gap. When a whole date is skipped,
+    its start and end coincide. For default ranges use the request start clock once.
+    Add or subtract calendar dates, allowing for changes in UTC offset. Reject ranges
+    whose derived dates or UTC boundary years fall outside 0001 to 9999.
+    All statistics routes default to the last 30 completed local dates. Their default
+    end_date is today. Future dates may be requested and use the same coverage rules.
+
+    For list operations with cursors, sort by played_at descending then id descending
+    using binary text order. Use a strict less-than comparison of (played_at, id)
+    against the cursor. Obtain one extra matching row to determine next_cursor.
+    A next_cursor is null when no further row matches in the current read. Fetch
+    subsequent pages with the same route and filters. Reset the cursor when filters
+    change, and send explicit dates to keep a default date range fixed over midnight.
+    A cursor marks a position in the local order. Changes between requests may affect
+    later pages, and the cursor remains usable if the row at that position is gone.
+servers:
+  - url: /
+tags:
+  - name: Milestone 1
+  - name: First release
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      tags: [Milestone 1]
+      summary: Check dashboard readiness
+      description: Takes no query parameters. Check SQLite after migrations. Upstream state is available through sync status.
+      responses:
+        '200':
+          description: The dashboard can read its local store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example: {status: ok}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/listens/recent:
+    get:
+      operationId: listRecentListens
+      tags: [Milestone 1]
+      summary: List recent imported listens
+      description: Return the newest rows across the imported interval, using the shared cursor order. A fresh store returns an empty page and null coverage bounds.
+      parameters:
+        - $ref: '#/components/parameters/ListenLimit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page and the store's scanned interval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListenPage'
+              examples:
+                recent:
+                  summary: GET /api/v1/listens/recent?limit=2
+                  value:
+                    items:
+                      - id: '9a192c5e83a2530dceafaf07dda2252e7ab8d6940cb4bcd7acf5a642d6aaf08e.1'
+                        played_at: '2026-02-13T06:15:00Z'
+                        title: Magnet Kites
+                        artists: [North Circuit]
+                        album: null
+                        duration_seconds: null
+                      - &nightIndexListen
+                        id: '0760da7716659d43e9ba4e431d1451034b0053f737d0af613a119c7e655e100c.1'
+                        played_at: '2026-02-13T06:15:00Z'
+                        title: Paper Satellites
+                        artists: [Glass Harbor, North Circuit]
+                        album: Night Index
+                        duration_seconds: 90
+                    next_cursor: &afterNightIndex WzE3NzA5NjMzMDAsIjA3NjBkYTc3MTY2NTlkNDNlOWJhNGU0MzFkMTQ1MTAzNGIwMDUzZjczN2QwYWY2MTNhMTE5YzdlNjU1ZTEwMGMuMSJd
+                    coverage: &scannedInterval
+                      covered_from: '2026-02-07T22:00:00Z'
+                      covered_to: '2026-02-13T22:00:00Z'
+                freshStore:
+                  summary: No successfully imported date window yet
+                  value:
+                    items: []
+                    next_cursor: null
+                    coverage: {covered_from: null, covered_to: null}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/listens:
+    get:
+      operationId: searchListens
+      tags: [First release]
+      summary: Search imported listening history
+      description: |
+        With no dates, search the entire imported interval. With dates, require a span
+        of 1 to 366 calendar dates. The API echoes the applied range, or null when
+        searching all imported history. Query text, dates and cursor combine with AND.
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - $ref: '#/components/parameters/SearchText'
+        - $ref: '#/components/parameters/ListenLimit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of matches with its date filter and scanned interval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryPage'
+              examples:
+                harbor:
+                  summary: GET /api/v1/listens?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki&q=harbor&limit=1
+                  value:
+                    items:
+                      - *nightIndexListen
+                    next_cursor: *afterNightIndex
+                    coverage: *scannedInterval
+                    range: &currentRange
+                      start_date: '2026-02-11'
+                      end_date: '2026-02-14'
+                      timezone: Europe/Helsinki
+                      start_at: '2026-02-10T22:00:00Z'
+                      end_at: '2026-02-13T22:00:00Z'
+                freshStore:
+                  summary: Unfiltered history before the first commit
+                  value:
+                    items: []
+                    next_cursor: null
+                    coverage: {covered_from: null, covered_to: null}
+                    range: null
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/stats/overview:
+    get:
+      operationId: getOverview
+      tags: [First release]
+      summary: Count plays, distinct tracks and artists, and listened seconds
+      description: |
+        Use 1 to 366 calendar dates. With no dates use the last 30 completed dates
+        in timezone. Totals use only observed plays.
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+      responses:
+        '200':
+          description: The selected range, its observed totals and scanned interval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Overview'
+              examples:
+                threeDates:
+                  summary: GET /api/v1/stats/overview?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki
+                  value:
+                    range: *currentRange
+                    coverage: *scannedInterval
+                    totals: &currentTotals
+                      plays: 5
+                      unique_tracks: 3
+                      unique_artists: 2
+                      known_duration_seconds: 360
+                      plays_with_duration: 3
+                      plays_without_duration: 2
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/stats/rankings:
+    get:
+      operationId: getRankings
+      tags: [First release]
+      summary: List top artists and tracks by plays
+      description: |
+        Use 1 to 366 calendar dates. With no dates use the last 30 completed dates.
+        Return up to limit rows per list. Credit each distinct artist once per play
+        and group tracks by title and canonical artist list. Both lists sort by plays
+        descending. Break ties by artist name, or track title then artist list, in
+        UTF-8 byte order. An artist list sorts before any longer list it prefixes.
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - $ref: '#/components/parameters/RankingLimit'
+      responses:
+        '200':
+          description: Both ranked lists and their date range and scanned interval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rankings'
+              examples:
+                collaborations:
+                  summary: GET /api/v1/stats/rankings?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki
+                  value:
+                    range: *currentRange
+                    coverage: *scannedInterval
+                    artists:
+                      - {artist: Glass Harbor, plays: 4}
+                      - {artist: North Circuit, plays: 4}
+                    tracks:
+                      - {title: Paper Satellites, artists: [Glass Harbor, North Circuit], plays: 3}
+                      - {title: Magnet Kites, artists: [North Circuit], plays: 1}
+                      - {title: Quiet Relay, artists: [Glass Harbor], plays: 1}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/stats/activity:
+    get:
+      operationId: getActivity
+      tags: [First release]
+      summary: Count plays per local calendar date
+      description: |
+        Use 1 to 366 calendar dates. With no dates use the last 30 completed dates.
+        Return one day per requested date, ascending. Each bucket is scanned,
+        partial or unscanned according to the intersection of the day with coverage.
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+      responses:
+        '200':
+          description: Daily counts and coverage for the selected range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Activity'
+              examples:
+                threeDates:
+                  summary: GET /api/v1/stats/activity?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki
+                  value:
+                    range: *currentRange
+                    coverage: *scannedInterval
+                    days:
+                      - {date: '2026-02-11', plays: 2, scan_status: scanned}
+                      - {date: '2026-02-12', plays: 1, scan_status: scanned}
+                      - {date: '2026-02-13', plays: 2, scan_status: scanned}
+                partialRange:
+                  summary: GET /api/v1/stats/activity?start_date=2026-02-11&end_date=2026-02-15&timezone=Europe/Helsinki
+                  value:
+                    range:
+                      start_date: '2026-02-11'
+                      end_date: '2026-02-15'
+                      timezone: Europe/Helsinki
+                      start_at: '2026-02-10T22:00:00Z'
+                      end_at: '2026-02-14T22:00:00Z'
+                    coverage: {covered_from: '2026-02-11T10:00:00Z', covered_to: '2026-02-13T22:00:00Z'}
+                    days:
+                      - {date: '2026-02-11', plays: 1, scan_status: partial}
+                      - {date: '2026-02-12', plays: 1, scan_status: scanned}
+                      - {date: '2026-02-13', plays: 2, scan_status: scanned}
+                      - {date: '2026-02-14', plays: null, scan_status: unscanned}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/stats/comparison:
+    get:
+      operationId: getComparison
+      tags: [First release]
+      summary: Compare a date range with the immediately preceding period
+      description: |
+        Use 1 to 366 calendar dates for the current period. The previous period has
+        the same number of local dates and ends at the current start_date. With no
+        dates use the 30 completed dates ending before today (end_date is today).
+        Include both observed totals even if some of the periods are unscanned.
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+      responses:
+        '200':
+          description: Both periods and deltas when the required dates were scanned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comparison'
+              examples:
+                zeroBaseline:
+                  summary: GET /api/v1/stats/comparison?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki
+                  value:
+                    current:
+                      range: *currentRange
+                      totals: *currentTotals
+                    previous:
+                      range:
+                        start_date: '2026-02-08'
+                        end_date: '2026-02-11'
+                        timezone: Europe/Helsinki
+                        start_at: '2026-02-07T22:00:00Z'
+                        end_at: '2026-02-10T22:00:00Z'
+                      totals: {plays: 0, unique_tracks: 0, unique_artists: 0, known_duration_seconds: 0, plays_with_duration: 0, plays_without_duration: 0}
+                    coverage: *scannedInterval
+                    play_delta: 5
+                    play_delta_pct: null
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/sync/status:
+    get:
+      operationId: getSyncStatus
+      tags: [Milestone 1]
+      summary: Read import progress and freshness from Viewer
+      description: Takes no query parameters. Upstream failure is reported in a successful status response when SQLite can be read.
+      responses:
+        '200':
+          description: Worker state and the last committed data coverage.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncStatus'
+              examples:
+                idle:
+                  summary: Recent import completed
+                  value:
+                    state: idle
+                    import_start_at: '2026-02-07T22:00:00Z'
+                    coverage: *scannedInterval
+                    backfill_pending: false
+                    active_window: null
+                    last_attempt_at: '2026-02-13T22:00:00Z'
+                    last_success_at: '2026-02-13T22:00:02Z'
+                    last_error: null
+                syncing:
+                  summary: First window in progress
+                  value:
+                    state: syncing
+                    import_start_at: '2026-02-07T22:00:00Z'
+                    coverage: {covered_from: null, covered_to: null}
+                    backfill_pending: true
+                    active_window: {start_at: '2026-02-07T22:00:00Z', end_at: '2026-02-13T07:00:00Z'}
+                    last_attempt_at: '2026-02-13T07:00:00Z'
+                    last_success_at: null
+                    last_error: null
+                retryPending:
+                  summary: Previous coverage is readable after a failed upstream page
+                  value:
+                    state: error
+                    import_start_at: '2026-02-07T22:00:00Z'
+                    coverage: {covered_from: '2026-02-07T22:00:00Z', covered_to: '2026-02-13T07:00:00Z'}
+                    backfill_pending: false
+                    active_window: null
+                    last_attempt_at: '2026-02-13T07:05:00Z'
+                    last_success_at: '2026-02-13T07:00:02Z'
+                    last_error: {code: upstream_unavailable, message: The Maloja history request failed.}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+components:
+  parameters:
+    StartDate:
+      name: start_date
+      in: query
+      required: false
+      description: Inclusive local calendar date. Defaults with end_date as specified by each operation.
+      schema:
+        $ref: '#/components/schemas/CalendarDate'
+      example: '2026-02-11'
+    EndDate:
+      name: end_date
+      in: query
+      required: false
+      description: Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+      schema:
+        $ref: '#/components/schemas/CalendarDate'
+      example: '2026-02-14'
+    Timezone:
+      name: timezone
+      in: query
+      required: false
+      description: IANA timezone name or UTC. Unknown names, Local and numeric offsets are invalid.
+      schema:
+        type: string
+        minLength: 1
+        default: UTC
+      example: Europe/Helsinki
+    ListenLimit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of listens on this page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Omit for the first page. For a later page pass the previous next_cursor unchanged. An empty or malformed value is invalid.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+        pattern: '^[A-Za-z0-9_-]+$'
+    SearchText:
+      name: q
+      in: query
+      required: false
+      description: Literal substring of title, album or one credited artist, compared after trimming the query and applying Unicode simple lowercase. Accents are significant.
+      schema:
+        type: string
+        maxLength: 100
+        default: ''
+      example: harbor
+    RankingLimit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum entries in each ranking. Rankings have no cursor.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 10
+  responses:
+    InvalidQuery:
+      description: An unexpected key, duplicate key, invalid value, missing paired date, or invalid date range.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: {code: invalid_query, message: Each query parameter may be supplied only once.}
+    InternalError:
+      description: Unexpected dashboard error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: {code: internal_error, message: The dashboard could not complete the request.}
+    StoreUnavailable:
+      description: The local SQLite read could not be served.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: {code: store_unavailable, message: The local history store is unavailable.}
+  schemas:
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok]}
+    CalendarDate:
+      type: string
+      format: date
+      pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      description: Gregorian calendar date in years 0001 to 9999.
+    Instant:
+      type: string
+      format: date-time
+      pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+    NullableInstant:
+      type: string
+      format: date-time
+      pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+      nullable: true
+    Coverage:
+      type: object
+      additionalProperties: false
+      description: Contiguous UTC interval scanned by Viewer, inclusive from and exclusive to. Both bounds are null until the first window commits. Scans establish local coverage, subject to live upstream paging.
+      required: [covered_from, covered_to]
+      properties:
+        covered_from:
+          $ref: '#/components/schemas/NullableInstant'
+        covered_to:
+          $ref: '#/components/schemas/NullableInstant'
+    DateRange:
+      type: object
+      additionalProperties: false
+      required: [start_date, end_date, timezone, start_at, end_at]
+      properties:
+        start_date: &rangeStartDate
+          $ref: '#/components/schemas/CalendarDate'
+        end_date: &rangeEndDate
+          $ref: '#/components/schemas/CalendarDate'
+        timezone: &rangeTimezone
+          type: string
+          minLength: 1
+        start_at: &rangeStartAt
+          $ref: '#/components/schemas/Instant'
+        end_at: &rangeEndAt
+          $ref: '#/components/schemas/Instant'
+    ArtistCredits:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      description: Trimmed credited names in UTF-8 byte order with exact duplicates removed.
+      items: {type: string, minLength: 1}
+    Listen:
+      type: object
+      additionalProperties: false
+      required: [id, played_at, title, artists, album, duration_seconds]
+      properties:
+        id:
+          type: string
+          pattern: '^[a-f0-9]{64}\.[1-9][0-9]*$'
+          description: Viewer row key, which can change after a source correction.
+        played_at:
+          $ref: '#/components/schemas/Instant'
+        title: {type: string, minLength: 1}
+        artists:
+          $ref: '#/components/schemas/ArtistCredits'
+        album: {type: string, minLength: 1, nullable: true}
+        duration_seconds: {type: integer, format: int64, minimum: 0, nullable: true}
+    ListenPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, coverage]
+      properties:
+        items: &listenItems
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Listen'
+        next_cursor: &listenNextCursor
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 200
+          pattern: '^[A-Za-z0-9_-]+$'
+        coverage: &listenCoverage
+          $ref: '#/components/schemas/Coverage'
+    HistoryPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, coverage, range]
+      properties:
+        items: *listenItems
+        next_cursor: *listenNextCursor
+        coverage: *listenCoverage
+        range:
+          type: object
+          nullable: true
+          description: Applied calendar range or null for all imported history.
+          additionalProperties: false
+          required: [start_date, end_date, timezone, start_at, end_at]
+          properties:
+            start_date: *rangeStartDate
+            end_date: *rangeEndDate
+            timezone: *rangeTimezone
+            start_at: *rangeStartAt
+            end_at: *rangeEndAt
+    Totals:
+      type: object
+      additionalProperties: false
+      required: [plays, unique_tracks, unique_artists, known_duration_seconds, plays_with_duration, plays_without_duration]
+      properties:
+        plays: {type: integer, format: int64, minimum: 0}
+        unique_tracks: {type: integer, format: int64, minimum: 0}
+        unique_artists: {type: integer, format: int64, minimum: 0}
+        known_duration_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of recorded listened seconds. Use plays_with_duration to identify a missing sum.
+        plays_with_duration: {type: integer, format: int64, minimum: 0}
+        plays_without_duration: {type: integer, format: int64, minimum: 0}
+    Overview:
+      type: object
+      additionalProperties: false
+      required: [range, coverage, totals]
+      properties:
+        range:
+          $ref: '#/components/schemas/DateRange'
+        coverage:
+          $ref: '#/components/schemas/Coverage'
+        totals:
+          $ref: '#/components/schemas/Totals'
+    Rankings:
+      type: object
+      additionalProperties: false
+      required: [range, coverage, artists, tracks]
+      properties:
+        range:
+          $ref: '#/components/schemas/DateRange'
+        coverage:
+          $ref: '#/components/schemas/Coverage'
+        artists:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [artist, plays]
+            properties:
+              artist: {type: string, minLength: 1}
+              plays: {type: integer, format: int64, minimum: 1}
+        tracks:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [title, artists, plays]
+            properties:
+              title: {type: string, minLength: 1}
+              artists:
+                $ref: '#/components/schemas/ArtistCredits'
+              plays: {type: integer, format: int64, minimum: 1}
+    Activity:
+      type: object
+      additionalProperties: false
+      required: [range, coverage, days]
+      properties:
+        range:
+          $ref: '#/components/schemas/DateRange'
+        coverage:
+          $ref: '#/components/schemas/Coverage'
+        days:
+          type: array
+          minItems: 1
+          maxItems: 366
+          items:
+            $ref: '#/components/schemas/ActivityDay'
+    ActivityDay:
+      type: object
+      additionalProperties: false
+      required: [date, plays, scan_status]
+      properties:
+        date:
+          $ref: '#/components/schemas/CalendarDate'
+        plays:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+          description: Null when unscanned. Scanned and partial dates report the observed count, including zero.
+        scan_status: {type: string, enum: [scanned, partial, unscanned]}
+    Period:
+      type: object
+      additionalProperties: false
+      required: [range, totals]
+      properties:
+        range:
+          $ref: '#/components/schemas/DateRange'
+        totals:
+          $ref: '#/components/schemas/Totals'
+    Comparison:
+      type: object
+      additionalProperties: false
+      required: [current, previous, coverage, play_delta, play_delta_pct]
+      properties:
+        current:
+          $ref: '#/components/schemas/Period'
+        previous:
+          $ref: '#/components/schemas/Period'
+        coverage:
+          $ref: '#/components/schemas/Coverage'
+        play_delta:
+          type: integer
+          format: int64
+          nullable: true
+          description: Current plays minus previous plays. Null if any part of either period is outside coverage.
+        play_delta_pct:
+          type: number
+          format: double
+          nullable: true
+          description: Play delta divided by previous plays times 100, rounded to two decimals with halves away from zero. Null for zero previous plays or when play_delta is null.
+    SyncStatus:
+      type: object
+      additionalProperties: false
+      required: [state, import_start_at, coverage, backfill_pending, active_window, last_attempt_at, last_success_at, last_error]
+      properties:
+        state:
+          type: string
+          enum: [idle, syncing, error]
+          description: Between attempts, actively attempting, or waiting after a failed attempt, respectively.
+        import_start_at:
+          $ref: '#/components/schemas/Instant'
+        coverage:
+          $ref: '#/components/schemas/Coverage'
+        backfill_pending:
+          type: boolean
+          description: True until scanned coverage reaches import_start_at.
+        active_window:
+          type: object
+          additionalProperties: false
+          nullable: true
+          required: [start_at, end_at]
+          description: Effective UTC window being scanned, inclusive start and exclusive end. Null outside a window scan, including during the readiness check.
+          properties:
+            start_at:
+              $ref: '#/components/schemas/Instant'
+            end_at:
+              $ref: '#/components/schemas/Instant'
+        last_attempt_at:
+          $ref: '#/components/schemas/NullableInstant'
+        last_success_at:
+          $ref: '#/components/schemas/NullableInstant'
+        last_error:
+          type: object
+          additionalProperties: false
+          nullable: true
+          description: Most recent sanitized sync error. Retained during a retry and cleared after a window commit.
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [upstream_unavailable, upstream_auth, upstream_contract, unstable_window, store_unavailable]
+            message: {type: string, minLength: 1}
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [invalid_query, not_found, method_not_allowed, store_unavailable, internal_error]
+            message: {type: string, minLength: 1}
