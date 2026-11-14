@@ -99,9 +99,9 @@ func TestFailedPageReplaysFixedCutoffAndCorrections(t *testing.T) {
 	if err := w.finishWindows(ctx, []store.Window{next}, false); !errors.Is(err, failure) || !reflect.DeepEqual(calls, []int{0, 1}) {
 		t.Fatalf("expected failure after full page: calls %v, error %v", calls, err)
 	}
-	saved, err := db.LoadSyncCheckpoint(ctx)
+	saved, failed, err := w.ReadStatus(ctx)
 	if err != nil || *saved.Coverage.To != old.End || saved.Pending == nil || *saved.Pending != next ||
-		saved.LastError == nil || *saved.LastError != failure.Code {
+		saved.LastError == nil || *saved.LastError != failure.Code || failed.State != "error" {
 		t.Fatalf("unexpected failure checkpoint %#v %v", saved, err)
 	}
 	before, err := db.ListListens(ctx, store.ListenQuery{Limit: 10})
@@ -112,6 +112,11 @@ func TestFailedPageReplaysFixedCutoffAndCorrections(t *testing.T) {
 	w.now = func() time.Time { return time.Unix(cutoff+30, 0) }
 	if err := w.finishWindows(ctx, []store.Window{*saved.Pending}, false); err != nil || !reflect.DeepEqual(calls, []int{0, 0}) {
 		t.Fatalf("expected replay from page zero for both scans: calls %v, error %v", calls, err)
+	}
+	recovered, idle, err := w.ReadStatus(ctx)
+	if err != nil || recovered.LastError != nil || *recovered.Coverage.To != cutoff ||
+		idle.State != "idle" || idle.ErrorCode != "" || idle.ActiveWindow != nil {
+		t.Fatalf("unexpected recovered status %#v %#v: %v", recovered, idle, err)
 	}
 	after, err := db.ListListens(ctx, store.ListenQuery{Limit: 10})
 	if err != nil || len(after.Items) != 1 || *after.Coverage.To != cutoff ||

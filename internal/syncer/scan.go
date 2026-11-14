@@ -32,9 +32,12 @@ func (w *Worker) scanWindow(ctx context.Context, window store.Window) error {
 	if !maps.Equal(multiset(first), multiset(second)) {
 		return &maloja.Error{Code: "unstable_window"}
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if err := w.db.CommitWindow(ctx, window, first, w.now().Unix()); err != nil {
 		return storeFailure()
 	}
+	w.setSnapshotLocked(Snapshot{State: "idle"})
 	return nil
 }
 

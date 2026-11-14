@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -288,5 +289,55 @@ func TestComparisonRoundingAndDefaultRange(t *testing.T) {
 	if err != nil || selected.days() != 30 || selected.wire().EndDate != "2026-04-10" ||
 		selected.wire().StartAt != "2026-03-10T22:00:00Z" || selected.wire().EndAt != "2026-04-09T21:00:00Z" {
 		t.Fatalf("unexpected default stats range %#v %v", selected, err)
+	}
+}
+
+func TestActivityWhenClocksRollBackAcrossMidnight(t *testing.T) {
+	// In St. John's the clock returned to November 6 at 02:31 UTC.
+	// Coverage starts at the first November 7 midnight, before the rollback.
+	start := parseInstant(t, "2010-11-07T02:30:00Z")
+	end := parseInstant(t, "2010-11-08T03:30:00Z")
+	db := testStore(t, start)
+	commit(t, db, store.Window{Kind: "initial", From: parseDate(t, "2010-11-07"), Until: parseDate(t, "2010-11-08"),
+		Start: start, End: end}, []store.ListenInput{
+		{PlayedAtUnix: start, Title: "First Midnight", Artists: []string{"Glass Harbor"}},
+		{PlayedAtUnix: parseInstant(t, "2010-11-07T02:45:00Z"), Title: "Late Evening", Artists: []string{"Glass Harbor"}},
+		{PlayedAtUnix: parseInstant(t, "2010-11-07T03:30:00Z"), Title: "Second Midnight", Artists: []string{"Glass Harbor"}},
+	})
+	h := New(db, nil, nil)
+	for _, tc := range []struct {
+		start, end, status string
+		plays              int64
+	}{
+		{"2010-11-06", "2010-11-07", "partial", 1},
+		{"2010-11-07", "2010-11-08", "scanned", 2},
+	} {
+		got := get[activity](t, h, "/stats/activity?timezone=America/St_Johns&start_date="+tc.start+"&end_date="+tc.end)
+		if len(got.Days) != 1 || got.Days[0].Plays == nil || *got.Days[0].Plays != tc.plays || got.Days[0].ScanStatus != tc.status {
+			t.Fatalf("unexpected activity for %s %#v", tc.start, got)
+		}
+	}
+}
+
+func TestDurationTotalsSaturate(t *testing.T) {
+	start := parseDate(t, "2026-02-10")
+	end := start.AddDate(0, 0, 2)
+	db := testStore(t, start.Unix())
+	maximum, one := int64(math.MaxInt64), int64(1)
+	current := start.AddDate(0, 0, 1).Unix()
+	commit(t, db, store.Window{Kind: "initial", From: start, Until: start.AddDate(0, 0, 1),
+		Start: start.Unix(), End: end.Unix()}, []store.ListenInput{
+		{PlayedAtUnix: current, Title: "Quiet Relay", Artists: []string{"Glass Harbor"}, DurationSeconds: &maximum},
+		{PlayedAtUnix: current + 1, Title: "Quiet Relay", Artists: []string{"Glass Harbor"}, DurationSeconds: &one},
+	})
+	h := New(db, nil, nil)
+	const dates = "?start_date=2026-02-11&end_date=2026-02-12"
+	overview := get[overview](t, h, "/stats/overview"+dates)
+	if overview.Totals.KnownDurationSeconds != maximum || overview.Totals.PlaysWithDuration != 2 {
+		t.Fatalf("unexpected overview %#v", overview)
+	}
+	cmp := get[comparison](t, h, "/stats/comparison"+dates)
+	if cmp.Current.Totals != overview.Totals || cmp.Previous.Totals != (totals{}) {
+		t.Fatalf("unexpected comparison %#v", cmp)
 	}
 }

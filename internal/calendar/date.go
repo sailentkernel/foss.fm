@@ -37,16 +37,12 @@ func Boundary(date time.Time, zone *time.Location) time.Time {
 	for start := date.Add(-48 * time.Hour); start.Before(end); {
 		local := start.In(zone)
 		_, offset := local.Zone()
-		_, transition := local.ZoneBounds()
+		transition := zoneEnd(local)
 		candidate := date.Add(-time.Duration(offset) * time.Second)
 		if candidate.Before(start) {
 			candidate = start
 		}
-		if !transition.IsZero() && !transition.After(start) {
-			// A TZif future rule can report the end of a 365-day year in
-			// a leap year. The rule still applies through December 31.
-			transition = time.Date(start.Year()+1, 1, 1, 0, 0, 0, 0, time.UTC)
-		}
+
 		if transition.IsZero() || candidate.Before(transition) {
 			return candidate.UTC()
 		}
@@ -60,4 +56,43 @@ func LoadZone(name string) (*time.Location, error) {
 		return nil, errors.New("expected UTC or an IANA timezone")
 	}
 	return time.LoadLocation(name)
+}
+
+// DateIntervals returns every half-open UTC interval belonging to the civil
+// date. A rollback across midnight can make those intervals disjoint.
+func DateIntervals(date time.Time, zone *time.Location) [][2]int64 {
+	var intervals [][2]int64
+	next := date.AddDate(0, 0, 1)
+	for start, end := date.Add(-48*time.Hour), next.Add(48*time.Hour); start.Before(end); {
+		local := start.In(zone)
+		_, offset := local.Zone()
+		transition := zoneEnd(local)
+		stop := end
+		if !transition.IsZero() && transition.Before(stop) {
+			stop = transition
+		}
+		shift := -time.Duration(offset) * time.Second
+		from, to := date.Add(shift), next.Add(shift)
+		if from.Before(start) {
+			from = start
+		}
+		if to.After(stop) {
+			to = stop
+		}
+		if from.Before(to) {
+			intervals = append(intervals, [2]int64{from.Unix(), to.Unix()})
+		}
+		start = stop
+	}
+	return intervals
+}
+
+func zoneEnd(local time.Time) time.Time {
+	_, end := local.ZoneBounds()
+	if !end.IsZero() && !end.After(local) {
+		// A TZif future rule can report the end of a 365-day year in
+		// a leap year. The rule still applies through December 31.
+		return time.Date(local.UTC().Year()+1, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return end
 }

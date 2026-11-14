@@ -3,6 +3,9 @@ package httpapi
 import (
 	"net/http"
 	"net/url"
+
+	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/maloja-viewer/internal/syncer"
 )
 
 type syncWindow struct {
@@ -30,7 +33,14 @@ var syncMessages = map[string]string{
 }
 
 func (a api) syncStatus(w http.ResponseWriter, r *http.Request, _ url.Values) {
-	checkpoint, err := a.db.LoadSyncCheckpoint(r.Context())
+	var checkpoint store.Checkpoint
+	var snapshot syncer.Snapshot
+	var err error
+	if a.worker != nil {
+		checkpoint, snapshot, err = a.worker.ReadStatus(r.Context())
+	} else {
+		checkpoint, err = a.db.LoadSyncCheckpoint(r.Context())
+	}
 	if err != nil {
 		unavailable(w)
 		return
@@ -47,20 +57,17 @@ func (a api) syncStatus(w http.ResponseWriter, r *http.Request, _ url.Values) {
 		code = *checkpoint.LastError
 		status.State = "error"
 	}
-	if a.worker != nil {
-		snapshot := a.worker.Snapshot()
-		if snapshot.State != "" {
-			status.State = snapshot.State
-		}
-		if window := snapshot.ActiveWindow; window != nil && snapshot.State == "syncing" {
-			status.ActiveWindow = &syncWindow{Start: instant(window.Start), End: instant(window.End)}
-		}
-		if snapshot.LastAttemptAt != nil {
-			status.LastAttemptAt = nullableInstant(snapshot.LastAttemptAt)
-		}
-		if snapshot.ErrorCode != "" {
-			code = snapshot.ErrorCode
-		}
+	if snapshot.State != "" && (snapshot.State != "idle" || code == "") {
+		status.State = snapshot.State
+	}
+	if window := snapshot.ActiveWindow; window != nil && snapshot.State == "syncing" {
+		status.ActiveWindow = &syncWindow{Start: instant(window.Start), End: instant(window.End)}
+	}
+	if snapshot.LastAttemptAt != nil {
+		status.LastAttemptAt = nullableInstant(snapshot.LastAttemptAt)
+	}
+	if snapshot.ErrorCode != "" {
+		code = snapshot.ErrorCode
 	}
 	if message, ok := syncMessages[code]; ok {
 		status.LastError = &apiError{Code: code, Message: message}

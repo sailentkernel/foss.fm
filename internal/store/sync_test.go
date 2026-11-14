@@ -108,3 +108,30 @@ func TestFloorCanOnlyMoveEarlierForSameSource(t *testing.T) {
 		}
 	}
 }
+
+func TestInitializeExistingSourceWithWritesDisabled(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "viewer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.db.SetMaxOpenConns(1)
+	if err := db.InitializeSource(ctx, "http://fixture", "UTC", 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
+		t.Fatal(err)
+	}
+	later := int64(20)
+	if err := db.InitializeSource(ctx, "http://fixture", "UTC", 30, &later); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CheckReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := db.LoadSyncCheckpoint(ctx)
+	if err != nil || checkpoint.ImportStartAt != 10 {
+		t.Fatalf("unexpected checkpoint %#v: %v", checkpoint, err)
+	}
+}
