@@ -1,0 +1,31 @@
+# Local credentials and settings
+.env
+.env.*
+!.env.example
+/.agents/
+/.aws/
+/.codex/
+
+# Local listening history and SQLite files
+/data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Dependencies and generated output
+node_modules/
+/web/dist/
+/bin/
+coverage/
+playwright-report/
+test-results/
+*.log
+
+# Local editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
