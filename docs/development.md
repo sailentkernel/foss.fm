@@ -45,11 +45,24 @@ Merge the module setup and store seam first. The HTTP handlers, importer and fro
 | HTTP/API integration | `internal/httpapi/{scrobbles,stats}.go`, `cmd/dashboard/`, `Dockerfile`, `compose.yaml` | Expose the store's release reads, wire the syncer's local rescan function, and package the Go binary and Vite build. | Check all five release operations against OpenAPI. Restart the container with its `/data` volume while the upstream is down and verify reads continue. |
 | Frontend | `web/` | Use the five release routes for the date controls, searchable history, rankings, activity and comparison. Reuse sync status to label partial or stale results. | Show the shared dataset's expected counts. Render null comparison deltas and an unscanned activity date as unavailable. |
 
-## Frontend mocks from the contract
+## Frontend contract and tests
 
-Generate `web/src/api/schema.d.ts` with `openapi-typescript` and a package script named `api:types` that runs `openapi-typescript ../docs/openapi.yaml -o src/api/schema.d.ts` from `web/`. `web/src/api/client.ts` imports response types from the generated `paths` and uses relative `/api/v1/...` URLs. Regenerate after changes to the spec. [Generator CLI](https://openapi-ts.dev/cli)
+Use Node 24 LTS and `npm ci` in `web/`. `npm run api:types` generates
+`src/api/schema.d.ts` from `docs/openapi.yaml`; regenerate and commit it with any
+contract change. `src/api/client.ts` uses these schema types and relative
+`/api/v1` URLs. Vite proxies them unchanged to Go.
 
-For mock mode, add `web/src/api/mock.ts`. Copy the resolved `value` of `recent` and `freshStore` for recent listens and `idle`, `syncing` and `retryPending` for sync status from the `application/json` examples in [OpenAPI](openapi.yaml). When an example uses a YAML alias, copy the resolved object. Check each copied value with TypeScript `satisfies`, using the route type, such as `paths['/api/v1/listens/recent']['get']['responses'][200]['content']['application/json']`. The `recent` example is for `limit=2`, so use that query for the initial smoke view. Have the client select the matching mock in development with `VITE_MOCK_API=true`. Test empty, syncing and retry states with the other examples. With the flag unset, use `fetch` through Vite's proxy. Add a test that the mock responses still match the examples when the contract changes.
+There is deliberately no production mock flag or demo-data fallback. Automated
+frontend tests read the resolved OpenAPI examples and `testdata/demo/listens.json`
+to exercise missing duration, cached rows during an upstream outage, pagination,
+errors, timezone grouping and multi-artist credits. Run `npm test` and
+`npm run build`. A live backend failure must show an error, never sample albums.
+
+The current contract contains neither artwork nor genres: display unavailable
+metadata rather than hardcoded covers or genre assignments. Browser QA should
+check an empty imported store, a fixture-backed populated store, a backend outage,
+and sync failure while cached history remains readable. Verify all pages at a
+phone width and confirm no third-party album-image requests occur.
 
 ## Verify milestone one on one machine
 
