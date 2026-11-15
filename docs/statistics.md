@@ -52,3 +52,23 @@ Use `start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki` to veri
 | Comparison | The previous period is February 8–10 and has zero for every total, `play_delta` is 5, and `play_delta_pct` is null. |
 
 With the same date request and `covered_from` moved to `2026-02-11T10:00:00Z`, remove row A from the synthetic cache. February 11 is now `partial` with 1 play. Extending `end_date` to February 15 adds February 14 as `unscanned` with `plays: null`. In a comparison with either change, both deltas are null.
+
+## Frontend display aggregates
+
+The UI uses API overview/rankings/activity/comparison values for period totals.
+It reads every cursor page of a fixed explicit range before displaying daily
+artist segments, calendar winners or map links. These paginated reads are not a
+snapshot; concurrent imports can change the observed history. Unscanned activity
+is unavailable, scanned zero is zero, and partial observations stay provisional.
+
+Daily bars partition each observed listen once: rank artists by their full
+credited play counts, then assign a collaborative listen to its highest-ranked
+credited artist. The first three artists occupy the upper sections, and all
+remaining listens form Others at the bottom. Drilldowns retain full artist
+credits and song totals; their sum can exceed the bar total.
+
+Calendar album groups use the exact non-null album title and canonical credited
+artist array. Rank by plays, then UTF-8 byte order of title and artist array to
+break ties. Missing albums do not become invented titles. Map edges exist only
+for artist pairs credited on the same imported listen. These are UI display
+aggregates, not new API or database fields.
