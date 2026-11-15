@@ -6,6 +6,11 @@ export type Activity = components["schemas"]["Activity"];
 export type Comparison = components["schemas"]["Comparison"];
 export type SyncStatus = components["schemas"]["SyncStatus"];
 export type History = components["schemas"]["HistoryPage"];
+export type Settings = components["schemas"]["Settings"];
+export type SettingsInput = components["schemas"]["SettingsInput"];
+export type ArtworkBatch = components["schemas"]["ArtworkBatch"];
+export type ArtworkItem = components["schemas"]["ArtworkItem"];
+export type ArtworkOverride = components["schemas"]["ArtworkOverride"];
 export type Filters = {
   start_date: string;
   end_date: string;
@@ -25,6 +30,26 @@ export async function get<T>(
       ),
     { signal, headers: { Accept: "application/json" }, cache: "no-store" },
   );
+  return json<T>(response);
+}
+
+export async function send<T>(
+  path: string,
+  method: "POST" | "PUT",
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch("/api/v1/" + path, {
+    method,
+    signal,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return json<T>(response);
+}
+
+async function json<T>(response: Response): Promise<T> {
+  if (response.status === 204) return undefined as T;
   if (!response.headers.get("content-type")?.includes("application/json"))
     throw new Error(
       "The dashboard did not return JSON. Check that the Go backend is running.",

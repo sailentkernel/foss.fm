@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -37,14 +38,15 @@ func (w *Worker) scanWindow(ctx context.Context, window store.Window) error {
 	if err := w.db.CommitWindow(ctx, window, first, w.now().Unix()); err != nil {
 		return storeFailure()
 	}
-	w.setSnapshotLocked(Snapshot{State: "idle"})
+	w.snapshot.ErrorCode = ""
+	w.setSnapshotLocked(Snapshot{State: "syncing"})
 	return nil
 }
 
 func multiset(rows []store.ListenInput) map[string]int {
 	counts := make(map[string]int, len(rows))
 	for _, row := range rows {
-		counts[row.Identity()]++
+		counts[row.ScanIdentity()]++
 	}
 	return counts
 }
@@ -103,10 +105,36 @@ func normalize(row maloja.Scrobble) (store.ListenInput, error) {
 	if row.Track.Album != nil {
 		if title := strings.TrimSpace(row.Track.Album.Title); title != "" {
 			result.Album = &title
+			var credits []string
+			if json.Unmarshal(row.Track.Album.Artists, &credits) == nil && len(credits) != 0 {
+				for i := range credits {
+					credits[i] = strings.TrimSpace(credits[i])
+				}
+				slices.Sort(credits)
+				if credits[0] != "" {
+					result.AlbumArtists = slices.Compact(credits)
+				}
+			}
+			var id string
+			if json.Unmarshal(row.Track.Album.MusicBrainzID, &id) == nil && store.ValidMBID(id) {
+				result.ReleaseMBID = strings.ToLower(id)
+			}
 		}
 	}
 	if row.Duration != nil && *row.Duration >= 0 {
 		result.DurationSeconds = row.Duration
 	}
 	return result, nil
+}
+
+func TestConnection(ctx context.Context, client *maloja.Client) (bool, error) {
+	if _, err := client.ServerInfo(ctx); err != nil {
+		return false, err
+	}
+	page, err := client.LatestPage(ctx)
+	if err != nil || len(page.List) == 0 {
+		return false, err
+	}
+	_, err = normalize(page.List[0])
+	return err == nil, err
 }

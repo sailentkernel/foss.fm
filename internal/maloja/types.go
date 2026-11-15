@@ -1,5 +1,7 @@
 package maloja
 
+import "encoding/json"
+
 type ServerInfo struct {
 	Version  string `json:"versionstring"`
 	DBStatus struct {
@@ -26,7 +28,11 @@ type Scrobble struct {
 type Track struct {
 	Title   string    `json:"title"`
 	Artists []*string `json:"artists"`
-	Album   *struct {
-		Title string `json:"albumtitle"`
-	} `json:"album"`
+	Album   *Album    `json:"album"`
+}
+
+type Album struct {
+	Title         string          `json:"albumtitle"`
+	Artists       json.RawMessage `json:"artists"`
+	MusicBrainzID json.RawMessage `json:"musicbrainz_release_id"`
 }

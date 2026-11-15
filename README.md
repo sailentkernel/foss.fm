@@ -5,6 +5,59 @@ imports Maloja history into SQLite and serves the dashboard API. The React and
 TypeScript frontend reads the same-origin dashboard API; it includes no bundled
 listening history, artist catalogue, album-cover images, or production mock mode.
 
+## Set up Viewer
+
+Run `docker compose up --build` and open Viewer at
+[localhost:8080](http://localhost:8080). A fresh installation opens the setup
+screen. Enter the Maloja base URL reachable **from the Viewer container**, such as
+`http://maloja.local:42010/`, and the timezone configured on the Maloja server.
+Choose **Test connection** to check Maloja’s database readiness and scrobbles API.
+An empty history passes the test.
+
+**Import history from** sets the oldest source-local day to scan. Leave it
+blank for the last seven completed days plus elapsed time today. Set an earlier
+date to backfill more history. Overview opens after the first date window
+commits. Unscanned dates are marked in the activity charts and calendar.
+
+Use **Settings** to change the source or the oldest import day. Viewer keeps the
+initial source’s history at `DATABASE_PATH` and saves additional URL/timezone
+pairs in separate SQLite files beside it. Switching back reopens that history.
+Keep the full `dashboard-data` volume when upgrading or taking a backup. If you
+move the oldest day forward, earlier cached rows stay on disk and Viewer hides
+them until that range is scanned again.
+
+Viewer uses existing `MALOJA_URL`, `MALOJA_SOURCE_TIMEZONE`, and
+`SYNC_START_DATE` to initialize settings on upgrade. Saved settings take
+precedence after that. For HTTPS reverse-proxy Basic auth, set
+`MALOJA_BASIC_USER` and `MALOJA_BASIC_PASSWORD` alongside the matching
+`MALOJA_URL` in the server environment. Keep Viewer private or behind an
+authenticated reverse proxy. Compose binds Viewer to loopback by default.
+[Environment example](.env.example)
+
+## Sync and artwork
+
+**Sync now** starts a server-side import. Viewer runs automatic sync every
+**10 minutes** while its Go process is running, including when the browser is
+closed. An existing `SYNC_INTERVAL=5m` in `.env` or the service environment
+still sets a five-minute interval. Remove that override or set it to `10m` and
+restart Viewer to use the new default. The dashboard shows coverage, the latest
+successful import, active windows, and retry status. Committed history remains
+visible during refresh failures.
+
+**Online artwork** starts off. When enabled, Viewer queues the items displayed
+in the dashboard. Provider requests contain only the album titles, album artist
+credits, artist names, or public identifiers needed for a match. Viewer caches
+images locally, so the browser loads them from Viewer. Cached and uploaded
+images remain available with online lookups disabled.
+
+Click an album cover, artist photo, or its placeholder to manage artwork. You
+can upload a JPEG or PNG up to 2 MiB, hide an incorrect image, enter the
+MusicBrainz release or artist ID, or restore automatic lookup. Automatic photos
+include the creator or requested credit, license, and Commons file link.
+[MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API),
+[Cover Art Archive API](https://musicbrainz.org/doc/Cover_Art_Archive/API),
+[Wikimedia Commons image metadata](https://www.mediawiki.org/wiki/API:Imageinfo)
+
 ## Run the backend locally
 
 From the repository root, use Go 1.24 or newer. Start the synthetic Maloja server
@@ -38,11 +91,8 @@ for pagination and outage checks and [.env.example](.env.example) for settings.
 With the dashboard stopped, run the local [rescan command](docs/sync.md#manual-recovery)
 using the same source and database settings.
 
-For Docker, copy `.env.example` to `.env` and configure a Maloja URL reachable from
-the container. Run `docker compose up --build`. Compose publishes on loopback
-and persists SQLite, including its sidecars, in the `dashboard-data` volume. The
-image builds the locked React frontend in a Node 24 stage and serves its assets
-with the Go API. A local `web/dist` is not required.
+For a Docker build, the image builds the locked React frontend in a Node 24
+stage and serves the assets with the Go API.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the team Git workflow.
 
@@ -70,7 +120,4 @@ from the repository root so it can serve `web/dist`. `docker compose up --build`
 builds both components automatically.
 
 The overview, search, artist map, and calendar use committed imported history.
-Calendar sleeves are neutral labels, because the current contract has no artwork
-or genre metadata. These fields stay unavailable instead of substituting album
-images or invented genres. The map links only artists credited together on an
-imported listen. Settings contains appearance themes only.
+The map links artists credited together on an imported listen.

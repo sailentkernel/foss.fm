@@ -4,17 +4,23 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/sailentkernel/maloja-viewer/internal/calendar"
 	"github.com/sailentkernel/maloja-viewer/internal/store"
 	"github.com/sailentkernel/maloja-viewer/internal/syncer"
 )
 
 type syncWindow struct {
-	Start string `json:"start_at"`
-	End   string `json:"end_at"`
+	Kind      string `json:"kind"`
+	FromDate  string `json:"from_date"`
+	UntilDate string `json:"until_date"`
+	Start     string `json:"start_at"`
+	End       string `json:"end_at"`
 }
 
 type syncStatus struct {
 	State           string      `json:"state"`
+	SourceID        string      `json:"source_id"`
+	Revision        int64       `json:"data_revision"`
 	ImportStartAt   string      `json:"import_start_at"`
 	Coverage        coverage    `json:"coverage"`
 	BackfillPending bool        `json:"backfill_pending"`
@@ -22,10 +28,12 @@ type syncStatus struct {
 	LastAttemptAt   *string     `json:"last_attempt_at"`
 	LastSuccessAt   *string     `json:"last_success_at"`
 	LastError       *apiError   `json:"last_error"`
+	RetryAt         *string     `json:"retry_at"`
 }
 
 var syncMessages = map[string]string{
-	"upstream_unavailable": "The Maloja history request failed.",
+	"upstream_unavailable": "Maloja could not be reached or did not respond successfully from Viewer.",
+	"upstream_not_ready":   "Maloja is responding, but its database is not ready.",
 	"upstream_auth":        "Maloja rejected the configured authentication.",
 	"upstream_contract":    "Maloja returned an incompatible response.",
 	"unstable_window":      "The Maloja history window did not settle.",
@@ -47,10 +55,15 @@ func (a api) syncStatus(w http.ResponseWriter, r *http.Request, _ url.Values) {
 	}
 	status := syncStatus{
 		State: "idle", ImportStartAt: instant(checkpoint.ImportStartAt),
+		Revision:        checkpoint.Revision,
 		Coverage:        wireCoverage(checkpoint.Coverage),
 		BackfillPending: checkpoint.Coverage.From == nil || *checkpoint.Coverage.From > checkpoint.ImportStartAt,
 		LastAttemptAt:   nullableInstant(checkpoint.LastAttemptAt),
 		LastSuccessAt:   nullableInstant(checkpoint.LastSuccessAt),
+		RetryAt:         nullableInstant(snapshot.RetryAt),
+	}
+	if a.source != nil {
+		status.SourceID = a.source.ID
 	}
 	var code string
 	if checkpoint.LastError != nil {
@@ -60,8 +73,13 @@ func (a api) syncStatus(w http.ResponseWriter, r *http.Request, _ url.Values) {
 	if snapshot.State != "" && (snapshot.State != "idle" || code == "") {
 		status.State = snapshot.State
 	}
-	if window := snapshot.ActiveWindow; window != nil && snapshot.State == "syncing" {
-		status.ActiveWindow = &syncWindow{Start: instant(window.Start), End: instant(window.End)}
+	window := snapshot.ActiveWindow
+	if window == nil && status.State != "idle" {
+		window = checkpoint.Pending
+	}
+	if window != nil {
+		status.ActiveWindow = &syncWindow{window.Kind, window.From.Format(calendar.DateLayout),
+			window.Until.Format(calendar.DateLayout), instant(window.Start), instant(window.End)}
 	}
 	if snapshot.LastAttemptAt != nil {
 		status.LastAttemptAt = nullableInstant(snapshot.LastAttemptAt)
@@ -73,4 +91,17 @@ func (a api) syncStatus(w http.ResponseWriter, r *http.Request, _ url.Values) {
 		status.LastError = &apiError{Code: code, Message: message}
 	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+func (a api) runSync(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	if !readJSON(w, r, 1024, &struct{}{}) {
+		return
+	}
+	if a.source == nil || !a.source.Sync.RequestSync() {
+		writeError(w, http.StatusConflict, "sync_busy", "A sync is already queued, running, or waiting for Maloja to allow a retry.")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, struct {
+		Status string `json:"status"`
+	}{"accepted"})
 }

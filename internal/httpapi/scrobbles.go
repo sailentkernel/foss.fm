@@ -28,6 +28,8 @@ type listen struct {
 	Title           string   `json:"title"`
 	Artists         []string `json:"artists"`
 	Album           *string  `json:"album"`
+	AlbumArtists    []string `json:"album_artists,omitempty"`
+	ReleaseMBID     string   `json:"release_mbid,omitempty"`
 	DurationSeconds *int64   `json:"duration_seconds"`
 }
 
@@ -107,6 +109,7 @@ func (a api) readListens(r *http.Request, query store.ListenQuery) (listenPage, 
 		result.Items = append(result.Items, listen{
 			ID: item.ID, PlayedAt: instant(item.PlayedAtUnix), Title: item.Title,
 			Artists: item.Artists, Album: item.Album, DurationSeconds: item.DurationSeconds,
+			AlbumArtists: item.AlbumArtists, ReleaseMBID: item.ReleaseMBID,
 		})
 	}
 	if page.HasMore {

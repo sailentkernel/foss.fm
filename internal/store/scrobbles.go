@@ -16,6 +16,8 @@ type ListenInput struct {
 	Artists         []string
 	Album           *string
 	DurationSeconds *int64
+	AlbumArtists    []string
+	ReleaseMBID     string
 }
 
 func jsonTuple(value any) []byte {
@@ -32,6 +34,12 @@ func jsonTuple(value any) []byte {
 func (r ListenInput) Identity() string {
 	hash := sha256.Sum256(jsonTuple([]any{r.PlayedAtUnix, r.Title, r.Artists, r.Album, r.DurationSeconds}))
 	return hex.EncodeToString(hash[:])
+}
+
+// Keep the existing listen IDs stable across an upgrade, even when Maloja
+// starts providing artwork identifiers.
+func (r ListenInput) ScanIdentity() string {
+	return string(jsonTuple([]any{r.Identity(), r.AlbumArtists, r.ReleaseMBID}))
 }
 
 type Position struct {
@@ -88,7 +96,8 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, played_at_epoch, title, artists_json, album, duration_seconds FROM listens
+			SELECT id, played_at_epoch, title, artists_json, album, duration_seconds, album_artists_json, release_mbid
+			FROM covered_listens AS listens
 			WHERE `+strings.Join(condition, " AND ")+`
 			ORDER BY played_at_epoch DESC, id DESC LIMIT ?`, args...)
 		if err != nil {
@@ -97,11 +106,15 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 		defer rows.Close()
 		for rows.Next() {
 			var row Listen
-			var artists string
-			if err := rows.Scan(&row.ID, &row.PlayedAtUnix, &row.Title, &artists, &row.Album, &row.DurationSeconds); err != nil {
+			var artists, albumArtists string
+			if err := rows.Scan(&row.ID, &row.PlayedAtUnix, &row.Title, &artists, &row.Album, &row.DurationSeconds,
+				&albumArtists, &row.ReleaseMBID); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(artists), &row.Artists); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(albumArtists), &row.AlbumArtists); err != nil {
 				return err
 			}
 			result.Items = append(result.Items, row)

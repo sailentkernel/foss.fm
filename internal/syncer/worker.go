@@ -31,6 +31,7 @@ type Snapshot struct {
 	ActiveWindow  *store.Window
 	ErrorCode     string
 	LastAttemptAt *int64
+	RetryAt       *int64
 }
 
 type Worker struct {
@@ -39,13 +40,28 @@ type Worker struct {
 	zone     *time.Location
 	interval time.Duration
 	now      func() time.Time
+	wake     chan struct{}
 
-	mu       sync.RWMutex
-	snapshot Snapshot
+	mu           sync.RWMutex
+	snapshot     Snapshot
+	manualQueued bool
+	retryBlocked bool
 }
 
 func New(db Database, source Source, zone *time.Location, interval time.Duration) *Worker {
-	return &Worker{db: db, source: source, zone: zone, interval: interval, now: time.Now}
+	return &Worker{db: db, source: source, zone: zone, interval: interval, now: time.Now, wake: make(chan struct{}, 1)}
+}
+
+// RequestSync wakes the one worker used for startup, scheduled and manual work.
+func (w *Worker) RequestSync() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.snapshot.State == "syncing" || w.manualQueued || w.retryBlocked {
+		return false
+	}
+	w.manualQueued = true
+	w.wake <- struct{}{}
+	return true
 }
 
 // ReadStatus reads the checkpoint and worker state under the same lock used
@@ -55,6 +71,10 @@ func (w *Worker) ReadStatus(ctx context.Context) (store.Checkpoint, Snapshot, er
 	defer w.mu.RUnlock()
 	checkpoint, err := w.db.LoadSyncCheckpoint(ctx)
 	result := w.snapshot
+	if w.manualQueued && !w.retryBlocked {
+		result.State = "syncing"
+		result.RetryAt = nil
+	}
 	if result.LastAttemptAt != nil {
 		at := *result.LastAttemptAt
 		result.LastAttemptAt = &at
@@ -85,7 +105,7 @@ func (w *Worker) setSnapshotLocked(snapshot Snapshot) {
 // ImportFloor resolves the initial floor before the HTTP server starts.
 func ImportFloor(now time.Time, zone *time.Location, requested *time.Time) (int64, *int64, error) {
 	today := calendar.Date(now, zone)
-	defaultDate := today.AddDate(0, 0, -6)
+	defaultDate := today.AddDate(0, 0, -7)
 	if !calendar.ValidYear(defaultDate) {
 		defaultDate, _ = calendar.ParseDate("0001-01-01")
 	}
@@ -97,11 +117,11 @@ func ImportFloor(now time.Time, zone *time.Location, requested *time.Time) (int6
 		return floor.Unix(), nil, nil
 	}
 	if requested.After(today) {
-		return 0, nil, errors.New("SYNC_START_DATE is after today in the Maloja source timezone")
+		return 0, nil, errors.New("The oldest day to import cannot be after today in the Maloja source timezone.")
 	}
 	requestedStart := calendar.Boundary(*requested, zone)
 	if !calendar.ValidYear(requestedStart) {
-		return 0, nil, errors.New("SYNC_START_DATE resolves outside supported UTC years")
+		return 0, nil, errors.New("The oldest day to import falls outside the supported UTC years.")
 	}
 	epoch := requestedStart.Unix()
 	return floor.Unix(), &epoch, nil
@@ -121,7 +141,7 @@ type forwardJob struct {
 
 func (w *Worker) poll(checkpoint store.Checkpoint, now time.Time) forwardJob {
 	today := calendar.Date(now, w.zone)
-	kind, from := "initial", today.AddDate(0, 0, -6)
+	kind, from := "initial", today.AddDate(0, 0, -7)
 	if checkpoint.Coverage.To != nil {
 		kind = "poll"
 		from = today.AddDate(0, 0, -2)
@@ -187,6 +207,13 @@ func (w *Worker) Run(ctx context.Context) {
 		if err != nil {
 			return
 		}
+		if job == nil {
+			select {
+			case <-w.wake:
+				nextPoll = time.Time{}
+			default:
+			}
+		}
 		if job == nil && !w.now().Before(nextPoll) {
 			now := w.now()
 			if checkpoint.Coverage.To == nil || now.Unix() >= *checkpoint.Coverage.To {
@@ -198,6 +225,9 @@ func (w *Worker) Run(ctx context.Context) {
 					nextPoll = w.now().Add(w.interval)
 				}
 			} else {
+				w.mu.Lock()
+				w.clearRequest()
+				w.mu.Unlock()
 				nextPoll = now.Add(w.interval)
 			}
 		}
@@ -207,7 +237,6 @@ func (w *Worker) Run(ctx context.Context) {
 					forward = []store.Window{window}
 				} else {
 					job = nil
-					w.finishPoll()
 					nextPoll = w.now().Add(w.interval)
 				}
 			}
@@ -231,8 +260,13 @@ func (w *Worker) Run(ctx context.Context) {
 			}
 			continue
 		}
-		if !wait(ctx, nextPoll.Sub(w.now())) {
+		w.finishPoll()
+		manual, ok := w.waitForWork(ctx, nextPoll.Sub(w.now()), w.wake)
+		if !ok {
 			return
+		}
+		if manual {
+			nextPoll = time.Time{}
 		}
 	}
 }
@@ -244,11 +278,9 @@ func (w *Worker) loadWithRetry(ctx context.Context) (store.Checkpoint, error) {
 		if err == nil || ctx.Err() != nil {
 			return checkpoint, err
 		}
-		w.fail(ctx, storeFailure())
-		if !wait(ctx, delay) {
+		if err := w.retry(ctx, storeFailure(), true, &delay); err != nil {
 			return checkpoint, ctx.Err()
 		}
-		delay = min(2*delay, 5*time.Minute)
 	}
 }
 
@@ -260,6 +292,7 @@ func (w *Worker) finishWindows(ctx context.Context, windows []store.Window, retr
 			return err
 		}
 	}
+	w.finishPoll()
 	return nil
 }
 
@@ -332,8 +365,17 @@ func (w *Worker) begin(ctx context.Context, checkReady bool) error {
 func (w *Worker) recordAttempt(ctx context.Context, at int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.clearRequest()
 	w.setSnapshotLocked(Snapshot{State: "syncing", LastAttemptAt: &at})
 	return w.db.BeginSyncAttempt(ctx, at)
+}
+
+func (w *Worker) clearRequest() {
+	w.manualQueued = false
+	select {
+	case <-w.wake:
+	default:
+	}
 }
 
 func (w *Worker) finishPoll() {
@@ -369,22 +411,26 @@ func (w *Worker) retry(ctx context.Context, err error, enabled bool, delay *time
 		w.setSnapshot(Snapshot{State: "idle"})
 		return ctx.Err()
 	}
-	failure := w.fail(ctx, err)
+	failure, pause := w.fail(ctx, err, enabled, *delay)
 	if !enabled {
 		return failure
 	}
-	pause := max(*delay, failure.RetryAfter)
-	if failure.Code == "upstream_auth" || failure.Code == "upstream_contract" {
-		pause = max(pause, w.interval)
+	wake := w.wake
+	if failure.RetryAfter > 0 {
+		wake = nil
 	}
-	if !wait(ctx, pause) {
+	_, ok := w.waitForWork(ctx, pause, wake)
+	w.mu.Lock()
+	w.retryBlocked = false
+	w.mu.Unlock()
+	if !ok {
 		return ctx.Err()
 	}
 	*delay = min(2*(*delay), 5*time.Minute)
 	return nil
 }
 
-func (w *Worker) fail(ctx context.Context, err error) *maloja.Error {
+func (w *Worker) fail(ctx context.Context, err error, retry bool, delay time.Duration) (*maloja.Error, time.Duration) {
 	var failure *maloja.Error
 	if !errors.As(err, &failure) {
 		failure = &maloja.Error{Code: "upstream_contract"}
@@ -394,21 +440,34 @@ func (w *Worker) fail(ctx context.Context, err error) *maloja.Error {
 	if w.db.RecordSyncFailure(ctx, failure.Code) != nil {
 		failure = &maloja.Error{Code: "store_unavailable", RetryAfter: failure.RetryAfter}
 	}
-	w.setSnapshotLocked(Snapshot{State: "error", ErrorCode: failure.Code})
+	snapshot := Snapshot{State: "error", ErrorCode: failure.Code}
+	var pause time.Duration
+	if retry {
+		pause = max(delay, failure.RetryAfter)
+		if failure.Code == "upstream_auth" || failure.Code == "upstream_contract" {
+			pause = max(pause, w.interval)
+		}
+		at := w.now().Add(pause).Unix()
+		snapshot.RetryAt = &at
+		w.retryBlocked = failure.RetryAfter > 0
+	}
+	w.setSnapshotLocked(snapshot)
 	log.Printf("Maloja sync: %s", failure.Code)
-	return failure
+	return failure, pause
 }
 
 func storeFailure() error { return &maloja.Error{Code: "store_unavailable"} }
 
-func wait(ctx context.Context, delay time.Duration) bool {
+func (w *Worker) waitForWork(ctx context.Context, delay time.Duration, wake <-chan struct{}) (manual, ok bool) {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return false
+		return false, false
+	case <-wake:
+		return true, true
 	case <-timer.C:
-		return true
+		return false, true
 	}
 }
 

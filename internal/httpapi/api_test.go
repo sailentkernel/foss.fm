@@ -42,7 +42,7 @@ func testStore(t *testing.T, start int64) *store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if err := db.InitializeSource(t.Context(), "http://fixture", "Europe/Helsinki", start, nil); err != nil {
+	if err := db.SaveSource(t.Context(), store.SourceIdentity{URL: "http://fixture", Timezone: "Europe/Helsinki"}, store.SourceSettings{}, start); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -90,6 +90,10 @@ func commit(t *testing.T, db *store.Store, w store.Window, rows []store.ListenIn
 	}
 }
 
+func readHandler(db *store.Store) http.Handler {
+	return api{db: db, now: time.Now}.handler(nil)
+}
+
 func request(h http.Handler, method, path string) *httptest.ResponseRecorder {
 	result := httptest.NewRecorder()
 	h.ServeHTTP(result, httptest.NewRequest(method, path, nil))
@@ -110,7 +114,7 @@ func get[T any](t *testing.T, h http.Handler, path string) T {
 }
 
 func TestDemoStatisticsAndHistory(t *testing.T) {
-	h := New(seedDemo(t, false), nil, nil)
+	h := readHandler(seedDemo(t, false))
 	const dates = "?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki"
 	recent := get[listenPage](t, h, "/listens/recent?limit=2")
 	if len(recent.Items) != 2 || recent.Items[0].Title != "Magnet Kites" ||
@@ -167,7 +171,7 @@ func TestDemoStatisticsAndHistory(t *testing.T) {
 }
 
 func TestPartialAndSkippedDays(t *testing.T) {
-	h := New(seedDemo(t, true), nil, nil)
+	h := readHandler(seedDemo(t, true))
 	const dates = "?start_date=2026-02-11&end_date=2026-02-15&timezone=Europe/Helsinki"
 	daily := get[activity](t, h, "/stats/activity"+dates)
 	if len(daily.Days) != 4 || daily.Days[0].ScanStatus != "partial" ||
@@ -183,7 +187,7 @@ func TestPartialAndSkippedDays(t *testing.T) {
 	db := testStore(t, collapse-86400)
 	commit(t, db, store.Window{Kind: "initial", From: parseDate(t, "2011-12-29"), Until: parseDate(t, "2011-12-29"),
 		Start: collapse - 86400, End: collapse}, nil)
-	daily = get[activity](t, New(db, nil, nil), "/stats/activity?start_date=2011-12-30&end_date=2011-12-31&timezone=Pacific/Apia")
+	daily = get[activity](t, readHandler(db), "/stats/activity?start_date=2011-12-30&end_date=2011-12-31&timezone=Pacific/Apia")
 	if len(daily.Days) != 1 || daily.Range.StartAt != daily.Range.EndAt ||
 		daily.Days[0].ScanStatus != "scanned" || daily.Days[0].Plays == nil || *daily.Days[0].Plays != 0 {
 		t.Fatalf("unexpected skipped day %#v", daily)
@@ -192,7 +196,7 @@ func TestPartialAndSkippedDays(t *testing.T) {
 
 func TestQueryAndReadErrors(t *testing.T) {
 	db := testStore(t, 0)
-	h := New(db, nil, nil)
+	h := readHandler(db)
 	empty := get[listenPage](t, h, "/listens/recent")
 	if empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != nil || empty.Coverage != (coverage{}) {
 		t.Fatalf("unexpected fresh store %#v", empty)
@@ -209,7 +213,7 @@ func TestQueryAndReadErrors(t *testing.T) {
 		"/listens/recent?limit=1&limit=1", "/listens/recent?cursor=", "/listens/recent?cursor=%zz",
 		"/listens/recent?cursor=" + badCursor("null"), "/listens/recent?cursor=" + badCursor("1.3"),
 		"/listens/recent?cursor=" + badCursor("253402300800"), "/listens?timezone=Local",
-		"/listens?timezone=%2B02:00", "/listens?start_date=2026-01-01", "/listens?q=" + strings.Repeat("é", 101),
+		"/listens?timezone=%2B24:00", "/listens?start_date=2026-01-01", "/listens?q=" + strings.Repeat("é", 101),
 		"/stats/overview?start_date=2026-02-30&end_date=2026-03-02",
 		"/stats/overview?start_date=2024-01-01&end_date=2025-01-02",
 		"/stats/comparison?start_date=0001-01-01&end_date=0001-01-02",
@@ -245,7 +249,7 @@ func TestRankingTieOrderAndUnicodeSearch(t *testing.T) {
 		{PlayedAtUnix: w.Start, Title: "Ångström %_\x00Mix", Artists: []string{"A"}},
 		{PlayedAtUnix: w.Start, Title: "Ångström %_\x00Mix", Artists: []string{"A\""}},
 	})
-	h := New(db, nil, nil)
+	h := readHandler(db)
 	const dates = "?start_date=2026-02-11&end_date=2026-02-12"
 	rank := get[rankings](t, h, "/stats/rankings"+dates)
 	var credits [][]string
@@ -277,7 +281,7 @@ func TestComparisonRoundingAndDefaultRange(t *testing.T) {
 	}
 	commit(t, db, w, rows)
 	const dates = "?start_date=2026-02-11&end_date=2026-02-12"
-	cmp := get[comparison](t, New(db, nil, nil), "/stats/comparison"+dates)
+	cmp := get[comparison](t, readHandler(db), "/stats/comparison"+dates)
 	if cmp.PlayDelta == nil || *cmp.PlayDelta != -1 || cmp.PlayDeltaPct == nil || *cmp.PlayDeltaPct != -3.13 {
 		t.Fatalf("unexpected rounded comparison %#v", cmp)
 	}
@@ -304,7 +308,7 @@ func TestActivityWhenClocksRollBackAcrossMidnight(t *testing.T) {
 		{PlayedAtUnix: parseInstant(t, "2010-11-07T02:45:00Z"), Title: "Late Evening", Artists: []string{"Glass Harbor"}},
 		{PlayedAtUnix: parseInstant(t, "2010-11-07T03:30:00Z"), Title: "Second Midnight", Artists: []string{"Glass Harbor"}},
 	})
-	h := New(db, nil, nil)
+	h := readHandler(db)
 	for _, tc := range []struct {
 		start, end, status string
 		plays              int64
@@ -330,7 +334,7 @@ func TestDurationTotalsSaturate(t *testing.T) {
 		{PlayedAtUnix: current, Title: "Quiet Relay", Artists: []string{"Glass Harbor"}, DurationSeconds: &maximum},
 		{PlayedAtUnix: current + 1, Title: "Quiet Relay", Artists: []string{"Glass Harbor"}, DurationSeconds: &one},
 	})
-	h := New(db, nil, nil)
+	h := readHandler(db)
 	const dates = "?start_date=2026-02-11&end_date=2026-02-12"
 	overview := get[overview](t, h, "/stats/overview"+dates)
 	if overview.Totals.KnownDurationSeconds != maximum || overview.Totals.PlaysWithDuration != 2 {

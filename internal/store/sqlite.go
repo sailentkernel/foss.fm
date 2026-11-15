@@ -11,13 +11,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sailentkernel/maloja-viewer/migrations"
 	"modernc.org/sqlite"
 )
 
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	writeMu sync.Mutex
 }
 
 func init() {
@@ -99,14 +101,29 @@ func migrate(ctx context.Context, db *sql.DB) error {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) CheckReady(ctx context.Context) error {
-	return s.db.QueryRowContext(ctx, `
-		SELECT (SELECT played_at_epoch FROM listens LIMIT 1)
-		FROM sync_checkpoint WHERE id = 1
-	`).Scan(new(sql.NullInt64))
+	return s.db.QueryRowContext(ctx, "SELECT (SELECT played_at_epoch FROM listens LIMIT 1)").
+		Scan(new(sql.NullInt64))
 }
 
 func (s *Store) read(ctx context.Context, query func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	return s.transaction(ctx, &sql.TxOptions{ReadOnly: true}, query)
+}
+
+func (s *Store) write(ctx context.Context, query func(*sql.Tx) error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.transaction(ctx, nil, query)
+}
+
+func (s *Store) exec(ctx context.Context, query string, args ...any) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+func (s *Store) transaction(ctx context.Context, options *sql.TxOptions, query func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, options)
 	if err != nil {
 		return err
 	}

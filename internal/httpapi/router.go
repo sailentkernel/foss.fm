@@ -3,13 +3,17 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/sailentkernel/maloja-viewer/internal/store"
 	"github.com/sailentkernel/maloja-viewer/internal/syncer"
+	"github.com/sailentkernel/maloja-viewer/internal/viewer"
 )
 
 type Reader interface {
@@ -29,26 +33,38 @@ type SyncState interface {
 type api struct {
 	db     Reader
 	worker SyncState
+	viewer *viewer.Viewer
+	source *viewer.Source
 	now    func() time.Time
 }
 
 type endpoint struct {
 	keys   string
-	handle func(http.ResponseWriter, *http.Request, url.Values)
+	handle func(api, http.ResponseWriter, *http.Request, url.Values)
+	source bool
 }
 
-func New(db Reader, worker SyncState, assets http.Handler) http.Handler {
-	a := api{db: db, worker: worker, now: time.Now}
+func New(v *viewer.Viewer, assets http.Handler) http.Handler {
+	return api{viewer: v, now: time.Now}.handler(assets)
+}
+
+func (a api) handler(assets http.Handler) http.Handler {
 	const dates = "start_date end_date timezone"
-	routes := map[string]endpoint{
-		"/api/v1/health":           {"", a.health},
-		"/api/v1/listens/recent":   {"limit cursor", a.recent},
-		"/api/v1/sync/status":      {"", a.syncStatus},
-		"/api/v1/listens":          {dates + " q limit cursor", a.history},
-		"/api/v1/stats/overview":   {dates, a.statsRoute(a.overview)},
-		"/api/v1/stats/rankings":   {dates + " limit", a.statsRoute(a.rankings)},
-		"/api/v1/stats/activity":   {dates, a.statsRoute(a.activity)},
-		"/api/v1/stats/comparison": {dates, a.statsRoute(a.comparison)},
+	routes := map[string]map[string]endpoint{
+		"/api/v1/health":           {"GET": {"", api.health, false}},
+		"/api/v1/listens/recent":   {"GET": {"limit cursor", api.recent, true}},
+		"/api/v1/listens":          {"GET": {dates + " q limit cursor", api.history, true}},
+		"/api/v1/stats/overview":   {"GET": {dates, statsRoute(api.overview), true}},
+		"/api/v1/stats/rankings":   {"GET": {dates + " limit", statsRoute(api.rankings), true}},
+		"/api/v1/stats/activity":   {"GET": {dates, statsRoute(api.activity), true}},
+		"/api/v1/stats/comparison": {"GET": {dates, statsRoute(api.comparison), true}},
+		"/api/v1/settings":         {"GET": {"", api.getSettings, false}, "PUT": {"", api.saveSettings, false}},
+		"/api/v1/settings/test":    {"POST": {"", api.testConnection, false}},
+		"/api/v1/sync/status":      {"GET": {"", api.syncStatus, true}},
+		"/api/v1/sync/run":         {"POST": {"", api.runSync, true}},
+		"/api/v1/artwork/lookup":   {"POST": {"", api.lookupArtwork, true}},
+		"/api/v1/artwork/override": {"PUT": {"", api.overrideArtwork, true}},
+		"/api/v1/artwork/image":    {"GET": {"source_id key revision", api.artworkImage, true}},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
@@ -61,14 +77,20 @@ func New(db Reader, worker SyncState, assets http.Handler) http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		route, ok := routes[path]
+		methods, ok := routes[path]
 		if !ok {
 			writeError(w, http.StatusNotFound, "not_found", "The API route was not found.")
 			return
 		}
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Use GET for this route.")
+		route, ok := methods[r.Method]
+		if !ok {
+			allowed := make([]string, 0, len(methods))
+			for method := range methods {
+				allowed = append(allowed, method)
+			}
+			slices.Sort(allowed)
+			w.Header().Set("Allow", strings.Join(allowed, ", "))
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "The method is not supported for this route.")
 			return
 		}
 		query, err := url.ParseQuery(r.URL.RawQuery)
@@ -94,7 +116,17 @@ func New(db Reader, worker SyncState, assets http.Handler) http.Handler {
 				return
 			}
 		}
-		route.handle(w, r, query)
+		target := a
+		if route.source && a.viewer != nil {
+			source, release := a.viewer.Active()
+			defer release()
+			if source == nil {
+				writeError(w, http.StatusConflict, "setup_required", "Set up a Maloja source first.")
+				return
+			}
+			target.source, target.db, target.worker = source, source.DB, source.Sync
+		}
+		route.handle(target, w, r, query)
 	})
 }
 
@@ -122,6 +154,35 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 func invalidQuery(w http.ResponseWriter, message string) {
 	writeError(w, http.StatusBadRequest, "invalid_query", message)
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, size int64, value any) bool {
+	// The Viewer is a private single-user service. In particular, a site
+	// open in another tab must not configure or probe an upstream URL.
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Host != r.Host {
+			writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
+			return false
+		}
+	}
+	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if contentType != "application/json" {
+		invalidQuery(w, "Send a JSON request body.")
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, size)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil || decoder.Decode(new(any)) != io.EOF {
+		invalidQuery(w, "The JSON request body is invalid or too large.")
+		return false
+	}
+	return true
 }
 
 func unavailable(w http.ResponseWriter) {

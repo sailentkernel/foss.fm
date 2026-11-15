@@ -34,14 +34,14 @@ type overview struct {
 	Totals totals `json:"totals"`
 }
 
-func (a api) statsRoute(handler func(http.ResponseWriter, *http.Request, url.Values, selection)) func(http.ResponseWriter, *http.Request, url.Values) {
-	return func(w http.ResponseWriter, r *http.Request, query url.Values) {
+func statsRoute(handler func(api, http.ResponseWriter, *http.Request, url.Values, selection)) func(api, http.ResponseWriter, *http.Request, url.Values) {
+	return func(a api, w http.ResponseWriter, r *http.Request, query url.Values) {
 		selected, err := selectDates(query, true, a.now())
 		if err != nil {
 			invalidQuery(w, err.Error())
 			return
 		}
-		handler(w, r, query, *selected)
+		handler(a, w, r, query, *selected)
 	}
 }
 

@@ -3,6 +3,7 @@ package calendar
 
 import (
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -56,6 +57,25 @@ func LoadZone(name string) (*time.Location, error) {
 		return nil, errors.New("expected UTC or an IANA timezone")
 	}
 	return time.LoadLocation(name)
+}
+
+func LoadSourceZone(name string) (*time.Location, error) {
+	if len(name) != 6 || (name[0] != '+' && name[0] != '-') || name[3] != ':' {
+		return LoadZone(name)
+	}
+	hours, hErr := strconv.ParseUint(name[1:3], 10, 8)
+	minutes, mErr := strconv.ParseUint(name[4:], 10, 8)
+	if hErr != nil || mErr != nil || hours > 23 || minutes > 59 {
+		return nil, errors.New("invalid timezone offset")
+	}
+	offset := int(hours*60+minutes) * 60
+	if name[0] == '-' {
+		offset = -offset
+	}
+	if offset == 0 {
+		return time.UTC, nil
+	}
+	return time.FixedZone(name, offset), nil
 }
 
 // DateIntervals returns every half-open UTC interval belonging to the civil

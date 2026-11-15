@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -25,8 +23,6 @@ type Config struct {
 	ImportStartDate *time.Time
 }
 
-var fixedOffset = regexp.MustCompile(`^[+-][0-9]{2}:[0-9]{2}$`)
-
 func Load() (Config, error) {
 	return load(os.Getenv)
 }
@@ -37,24 +33,24 @@ func load(get func(string) string) (Config, error) {
 		ListenAddr:    get("LISTEN_ADDR"),
 		BasicUser:     get("MALOJA_BASIC_USER"),
 		BasicPassword: get("MALOJA_BASIC_PASSWORD"),
-		SyncInterval:  5 * time.Minute,
+		SyncInterval:  10 * time.Minute,
 	}
-	rawURL := get("MALOJA_URL")
-	base, err := url.Parse(rawURL)
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") ||
-		base.Hostname() == "" || base.User != nil || base.ForceQuery || base.RawQuery != "" ||
-		strings.Contains(rawURL, "#") {
-		return Config{}, errors.New("MALOJA_URL must be an HTTP or HTTPS base URL without credentials, query or fragment")
+	var err error
+	if value := strings.TrimSpace(get("MALOJA_URL")); value != "" {
+		config.MalojaURL, err = ParseURL(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("MALOJA_URL: %w", err)
+		}
 	}
-	prefix := strings.TrimRight(base.EscapedPath(), "/")
-	base.Path, _ = url.PathUnescape(prefix)
-	base.RawPath = prefix
-	config.MalojaURL = base
 	if (config.BasicUser == "") != (config.BasicPassword == "") ||
-		(config.BasicUser != "" && (base.Scheme != "https" || strings.Contains(config.BasicUser, ":"))) {
+		(config.BasicUser != "" && (config.MalojaURL == nil || config.MalojaURL.Scheme != "https" || strings.Contains(config.BasicUser, ":"))) {
 		return Config{}, errors.New("Maloja Basic authentication requires a username and password and an HTTPS MALOJA_URL")
 	}
-	config.SourceZone, err = sourceZone(get("MALOJA_SOURCE_TIMEZONE"))
+	zone := strings.TrimSpace(get("MALOJA_SOURCE_TIMEZONE"))
+	if zone == "" {
+		zone = "UTC"
+	}
+	config.SourceZone, err = calendar.LoadSourceZone(zone)
 	if err != nil {
 		return Config{}, fmt.Errorf("MALOJA_SOURCE_TIMEZONE: %w", err)
 	}
@@ -80,21 +76,16 @@ func load(get func(string) string) (Config, error) {
 	return config, nil
 }
 
-func sourceZone(name string) (*time.Location, error) {
-	if !fixedOffset.MatchString(name) {
-		return calendar.LoadZone(name)
+func ParseURL(raw string) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	base, err := url.Parse(raw)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") ||
+		base.Hostname() == "" || base.User != nil || base.ForceQuery || base.RawQuery != "" ||
+		strings.Contains(raw, "#") || len(raw) > 2048 {
+		return nil, errors.New("Enter an HTTP or HTTPS Maloja base URL without credentials, a query or a fragment.")
 	}
-	hours, _ := strconv.Atoi(name[1:3])
-	minutes, _ := strconv.Atoi(name[4:])
-	if hours > 23 || minutes > 59 {
-		return nil, errors.New("invalid timezone offset")
-	}
-	offset := (hours*60 + minutes) * 60
-	if name[0] == '-' {
-		offset = -offset
-	}
-	if offset == 0 {
-		return time.UTC, nil
-	}
-	return time.FixedZone(name, offset), nil
+	prefix := strings.TrimRight(base.EscapedPath(), "/")
+	base.Path, _ = url.PathUnescape(prefix)
+	base.RawPath = prefix
+	return base, nil
 }

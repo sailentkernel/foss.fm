@@ -10,16 +10,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/sailentkernel/maloja-viewer/internal/calendar"
 	"github.com/sailentkernel/maloja-viewer/internal/config"
 	"github.com/sailentkernel/maloja-viewer/internal/httpapi"
-	"github.com/sailentkernel/maloja-viewer/internal/maloja"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
-	"github.com/sailentkernel/maloja-viewer/internal/syncer"
+	"github.com/sailentkernel/maloja-viewer/internal/viewer"
 )
 
 func main() {
@@ -49,48 +46,37 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	floor, requested, err := syncer.ImportFloor(time.Now(), cfg.SourceZone, cfg.ImportStartDate)
+	app, err := viewer.Open(ctx, cfg, dates == nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("open Viewer data: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(cfg.DatabasePath), 0750); err != nil {
-		return fmt.Errorf("create database directory: %w", err)
-	}
-	db, err := store.Open(ctx, cfg.DatabasePath)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if err := db.InitializeSource(ctx, cfg.MalojaURL.String(), cfg.SourceZone.String(), floor, requested); err != nil {
-		return err
-	}
-	source := maloja.NewClient(cfg.MalojaURL, cfg.BasicUser, cfg.BasicPassword)
-	worker := syncer.New(db, source, cfg.SourceZone, cfg.SyncInterval)
+	defer app.Close()
 	if dates != nil {
-		if err := worker.Rescan(ctx, dates.start, dates.end); err != nil {
+		source, release := app.Active()
+		defer release()
+		if source == nil {
+			return errors.New("configure a Maloja source before running rescan")
+		}
+		if err := source.Sync.Rescan(ctx, dates.start, dates.end); err != nil {
 			return err
 		}
 		log.Printf("Rescanned %s through %s (exclusive)", dates.start.Format(calendar.DateLayout), dates.end.Format(calendar.DateLayout))
 		return nil
 	}
-	return serve(ctx, cfg.ListenAddr, db, worker)
+	return serve(ctx, cfg.ListenAddr, app)
 }
 
-func serve(ctx context.Context, addr string, db *store.Store, worker *syncer.Worker) error {
+func serve(ctx context.Context, addr string, app *viewer.Viewer) error {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		worker.Run(ctx)
-	}()
 	server := &http.Server{
-		Handler:           httpapi.New(db, worker, httpapi.Assets("web/dist")),
+		Handler:           httpapi.New(app, httpapi.Assets("web/dist")),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
@@ -108,7 +94,6 @@ func serve(ctx context.Context, addr string, db *store.Store, worker *syncer.Wor
 	err = server.Serve(listener)
 	cancel()
 	<-stopped
-	<-done
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
