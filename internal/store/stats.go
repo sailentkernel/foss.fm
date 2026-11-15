@@ -12,6 +12,7 @@ import (
 type Totals struct {
 	Plays, UniqueTracks, UniqueArtists                            int64
 	KnownDurationSeconds, PlaysWithDuration, PlaysWithoutDuration int64
+	EstimatedDurationSeconds, PlaysWithEstimatedDuration          int64
 }
 
 type Overview struct {
@@ -23,16 +24,18 @@ func totals(ctx context.Context, tx *sql.Tx, bounds Bounds) (Totals, error) {
 	var result Totals
 	err := tx.QueryRowContext(ctx, `
 		WITH selected AS (
-			SELECT id, title, artists_json, duration_seconds FROM covered_listens
+			SELECT id, title, artists_json, duration_seconds, track_length_seconds FROM covered_listens
 			WHERE played_at_epoch >= ? AND played_at_epoch < ?
 		)
 		SELECT count(*),
 			(SELECT count(*) FROM (SELECT DISTINCT title, artists_json FROM selected)),
 			(SELECT count(DISTINCT artist) FROM selected JOIN listen_artists ON listen_id = id),
-			coalesce(viewer_duration_sum(duration_seconds), 0), count(duration_seconds), count(*) - count(duration_seconds)
+			coalesce(viewer_duration_sum(duration_seconds), 0), count(duration_seconds), count(*) - count(duration_seconds),
+			coalesce(viewer_duration_sum(track_length_seconds) FILTER (WHERE duration_seconds IS NULL), 0),
+			count(track_length_seconds) FILTER (WHERE duration_seconds IS NULL)
 		FROM selected`, bounds.Start, bounds.End).Scan(
 		&result.Plays, &result.UniqueTracks, &result.UniqueArtists, &result.KnownDurationSeconds,
-		&result.PlaysWithDuration, &result.PlaysWithoutDuration)
+		&result.PlaysWithDuration, &result.PlaysWithoutDuration, &result.EstimatedDurationSeconds, &result.PlaysWithEstimatedDuration)
 	return result, err
 }
 

@@ -15,9 +15,14 @@ Choose **Test connection** to check Maloja’s database readiness and scrobbles 
 An empty history passes the test.
 
 **Import history from** sets the oldest source-local day to scan. Leave it
-blank for the last seven completed days plus elapsed time today. Set an earlier
-date to backfill more history. Overview opens after the first date window
-commits. Unscanned dates are marked in the activity charts and calendar.
+blank to import all available Maloja history. Overview opens after the first
+date window commits. It defaults to **Lifetime**, which shows all imported
+plays as backfill runs. Choose a shorter timeframe or custom dates from the
+dropdown. Unscanned dates are marked in the activity charts and calendar.
+
+**Total listening time** uses recorded time when supplied, estimates missing
+durations from Maloja's track lengths, and reports plays for which neither value
+is available.
 
 Use **Settings** to change the source or the oldest import day. Viewer keeps the
 initial source’s history at `DATABASE_PATH` and saves additional URL/timezone
@@ -45,10 +50,12 @@ successful import, active windows, and retry status. Committed history remains
 visible during refresh failures.
 
 **Online artwork** starts off. When enabled, Viewer queues the items displayed
-in the dashboard. Provider requests contain only the album titles, album artist
+in the dashboard. It uses images served by your Maloja first, including custom
+artwork. If there is no usable local image, provider requests contain only the album titles, album artist
 credits, artist names, or public identifiers needed for a match. Viewer caches
 images locally, so the browser loads them from Viewer. Cached and uploaded
-images remain available with online lookups disabled.
+images remain available with online lookups disabled. Enable it under **Settings**
+to fetch missing images.
 
 Click an album cover, artist photo, or its placeholder to manage artwork. You
 can upload a JPEG or PNG up to 2 MiB, hide an incorrect image, enter the

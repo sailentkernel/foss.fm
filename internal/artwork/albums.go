@@ -109,8 +109,17 @@ func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject)
 		if !sameName(candidate.Title, item.Name) || !creditNamesMatch(candidate.Credits, item.Credits) {
 			continue
 		}
-		if match.ID != "" || !store.ValidMBID(candidate.ID) || !ordinaryRelease(candidate) {
-			return mbRelease{}, nil
+		if !store.ValidMBID(candidate.ID) || !ordinaryRelease(candidate) {
+			continue
+		}
+		if match.ID != "" {
+			// Multiple pressings are fine if they refer to the same album
+			// and the same credited artists. Different albums are ambiguous.
+			if !store.ValidMBID(match.Group.ID) || match.Group.ID != candidate.Group.ID ||
+				!sameCredits(match.Credits, candidate.Credits) {
+				return mbRelease{}, nil
+			}
+			continue
 		}
 		match = candidate
 	}

@@ -80,3 +80,34 @@ func TestClientRejectsInvalidEnvelopes(t *testing.T) {
 		}
 	}
 }
+
+func TestArtworkFollowsOnlyImagePathsOnTheMalojaOrigin(t *testing.T) {
+	base, _ := url.Parse("https://fixture.test/nested")
+	client := NewClient(base, "fixture-user", "fixture-secret")
+	for _, location := range []string{"https://fixture.test/cacheimages/fixture.jpg", "https://other.test/cacheimages/fixture.jpg", "/apis/mlj_1/irrelevant"} {
+		var requests []string
+		client.http.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
+			requests = append(requests, req.URL.String())
+			if req.URL.Host != base.Host || req.Header.Get("Authorization") == "" {
+				t.Fatalf("unexpected artwork request %s", req.URL)
+			}
+			reply := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("pixels"))}
+			if len(requests) == 1 {
+				reply.StatusCode = 307
+				reply.Header = http.Header{"Location": {location}}
+			}
+			return reply, nil
+		})
+		data, err := client.ArtworkImage(t.Context(), "/image?artist_id=12", "artist", 128)
+		if err != nil || requests[0] != "https://fixture.test/nested/image?artist_id=12" {
+			t.Fatalf("unexpected artwork lookup: %v, %v", requests, err)
+		}
+		if strings.HasPrefix(location, "https://fixture.test/") {
+			if string(data) != "pixels" || len(requests) != 2 || requests[1] != "https://fixture.test/nested/cacheimages/fixture.jpg" {
+				t.Fatalf("image did not follow same-origin redirect: %v, %q", requests, data)
+			}
+		} else if len(requests) != 1 || data != nil {
+			t.Fatalf("artwork followed an unapproved redirect: %v", requests)
+		}
+	}
+}

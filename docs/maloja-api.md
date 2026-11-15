@@ -80,9 +80,10 @@ Synthetic response for a source configured with `Europe/Helsinki`:
 | `track.album.albumtitle`, `track.album.artists` | Use the optional title as `album`. A missing, null, or blank title becomes `null`. Use the album artist credits as artwork evidence. |
 | `track.album.musicbrainz_release_id` | Optional release identifier from a compatible upstream extension. Stock Maloja album serialization supplies the title and credits. Viewer also accepts a local MusicBrainz ID pin. |
 | `duration` | Use the optional per-listen seconds as `duration_seconds`. Missing, null, or negative means unknown. Zero is known. |
-| `track.length`, `origin`, extra fields | Ignore. Track length is distinct from listened duration. |
+| `track.length` | Use positive integer seconds as `track_length_seconds`. Track length is distinct from listened duration and only supplies an estimate when no recorded duration exists. |
+| `origin`, extra fields | Ignore. |
 
-Reject wrong types in consumed fields, including a non-numeric or fractional duration. Validate every row before committing the window. The serializer emits no scrobble ID. The checked SQLite implementation uses a timestamp primary key internally, a detail that can differ across instances or releases. Viewer supports several rows at the same second. [Upstream row serialization](https://github.com/krateng/maloja/blob/044ad034528db8732c40423d7ff2d65844ab6401/maloja/database/sqldb.py#L245-L281), [upstream schema](https://github.com/krateng/maloja/blob/044ad034528db8732c40423d7ff2d65844ab6401/maloja/database/sqldb.py#L33-L43)
+Reject wrong types in required fields and in recorded duration. Ignore malformed optional track lengths. Validate every row before committing the window. The serializer emits no scrobble ID. The checked SQLite implementation uses a timestamp primary key internally, a detail that can differ across instances or releases. Viewer supports several rows at the same second. [Upstream row serialization](https://github.com/krateng/maloja/blob/044ad034528db8732c40423d7ff2d65844ab6401/maloja/database/sqldb.py#L245-L281), [upstream schema](https://github.com/krateng/maloja/blob/044ad034528db8732c40423d7ff2d65844ab6401/maloja/database/sqldb.py#L33-L43)
 
 ### Filters, order, and pagination
 
@@ -111,3 +112,9 @@ Use a bounded HTTP client with a 10-second deadline per request, an 8 MiB respon
 - Confirm the effective source timezone with the operator and test a day boundary, including a DST transition if applicable. Check that a listen at the first midnight is included, the final second is included, and the following midnight is excluded. Use a synthetic fixture instance for controlled boundary records.
 - On a populated window, compare page `0` and `1` with a small `perpage`, then confirm that `perpage=100` is honored. Check `reverse=yes`, the `pagination` echoes, the terminal page, and missing metadata shapes. Any mismatch needs a documented adapter change plus fixtures before enabling scheduled sync on that instance.
 - Agree on the oldest date to import. The native routes used here supply no declaration of a complete history start or an instance identity that the Viewer can use to validate a replacement server.
+
+## History and artwork lookups
+
+For a blank import floor, Viewer requests the oldest row with `page=0&perpage=1&reverse=no`. On upgrade, it also uses the `tracks` catalog once to recover available lengths for already imported plays, keeping their existing IDs and recorded durations.
+
+With online artwork on, Viewer searches Maloja for the exact artist name or the album title and artist credits. It caches valid JPEG and PNG images served by that Maloja origin, including custom images and its proxy cache. Viewer does not forward its Maloja credentials to external image redirects. The public provider fallback runs if Maloja has no usable image. [Maloja search endpoint](https://github.com/krateng/maloja/blob/master/maloja/apis/native_v1.py#L666-L715)

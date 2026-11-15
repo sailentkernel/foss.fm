@@ -42,6 +42,7 @@ function keep(key: string, value: string) {
   }
 }
 const fmt = (n: number) => n.toLocaleString();
+const missingTime = (n: number) => `${fmt(n)} ${n === 1 ? "listen" : "listens"} without duration`;
 function Dialog({
   title,
   children,
@@ -146,10 +147,11 @@ function Details({
       {status !== "unscanned" && (
         <>
           <p className="notice">
-            {time.known
-              ? `${recordedTime(time.seconds, unit)} recorded ${unit}`
-              : "Listening time unavailable"}{" "}
-            · {time.missing} missing durations
+            {time.known || time.estimated
+              ? `${time.estimated ? "≈ " : ""}${recordedTime(time.seconds, unit)} ${unit}`
+              : list.length ? "Listening time unavailable" : `0 ${unit}`}
+            {time.estimated > 0 && ` · ${fmt(time.estimated)} estimated from track length`}
+            {time.missing > 0 && ` · ${missingTime(time.missing)}`}
           </p>
           <h3>The day’s top three</h3>
           <ArtistList
@@ -287,9 +289,9 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
     [unit, setUnit] = useState(stored("viewer-time-unit", "hours"));
   const [zone, setZone] = useState(settings.source_timezone),
     today = localDay(new Date().toISOString(), zone);
-  const [preset, setPreset] = useState("week"),
-    [start, setStart] = useState(shift(today, -7)),
-    [end, setEnd] = useState(today),
+  const [preset, setPreset] = useState("lifetime"),
+    [customStart, setCustomStart] = useState(""),
+    [customEnd, setCustomEnd] = useState(""),
     [reload, setReload] = useState(0);
   const [month, setMonth] = useState(today.slice(0, 7)),
     [weekOffset, setWeekOffset] = useState(0),
@@ -297,8 +299,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
   const [data, setData] = useState<{
       overview: Overview;
       rankings: Rankings;
-      activity: Activity;
-      comparison: Comparison;
+      comparison: Comparison | null;
     } | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -318,12 +319,28 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
   } | null>(null);
   const ready = !!sync?.coverage.covered_from;
   const dataRevision = sync?.data_revision;
+  const lifetime = preset === "lifetime";
+  const importedStart = sync?.coverage.covered_from
+    ? localDay(sync.coverage.covered_from, zone) : today;
+  const importedEnd = sync?.coverage.covered_to
+    ? shift(localDay(new Date(Date.parse(sync.coverage.covered_to) - 1000).toISOString(), zone), 1)
+    : shift(today, 1);
+  const start = lifetime ? importedStart
+    : preset === "custom" ? customStart
+    : preset === "month" ? today.slice(0, 7) + "-01"
+    : preset === "year" ? today.slice(0, 4) + "-01-01"
+    : shift(today, -6);
+  const end = lifetime ? importedEnd : preset === "custom" ? customEnd : shift(today, 1);
   const validDates =
     /^\d{4}-\d{2}-\d{2}$/.test(start) &&
     /^\d{4}-\d{2}-\d{2}$/.test(end) &&
     start < end &&
-    (Date.parse(end) - Date.parse(start)) / 86400000 <= 366;
+    (lifetime || (Date.parse(end) - Date.parse(start)) / 86400000 <= 366);
   const filters: Filters = { start_date: start, end_date: end, timezone: zone };
+  const maxWeekOffset = validDates ? Math.floor((Date.parse(end) - Date.parse(start) - 1) / 604800000) : 0;
+  const chartEnd = validDates ? shift(end, -Math.min(weekOffset, maxWeekOffset) * 7) : today;
+  const weekStart = shift(chartEnd, -7);
+  const chartStart = validDates && weekStart < start ? start : weekStart;
   useEffect(() => {
     const change = () => {
       setPage(pageName());
@@ -342,19 +359,12 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
     keep("viewer-time-unit", unit);
   }, [unit]);
   useEffect(() => {
-    if (preset === "custom") return;
-    setEnd(today);
-    setStart(preset === "month" ? today.slice(0, 7) + "-01"
-      : preset === "year" ? today.slice(0, 4) + "-01-01"
-      : shift(today, -7));
-  }, [today, preset]);
-  useEffect(() => {
     setDetail(null);
     setData(null);
     setWeekOffset(0);
-  }, [start, end, zone]);
+  }, [preset, start, end, zone]);
   useEffect(() => {
-    if (!ready || !validDates) {
+    if (!ready || !validDates || page !== "overview") {
       setBusy(false);
       return;
     }
@@ -363,12 +373,11 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
     setError("");
     Promise.all([
       get<Overview>("stats/overview", filters, abort.signal),
-      get<Rankings>("stats/rankings", { ...filters, limit: 50 }, abort.signal),
-      get<Activity>("stats/activity", filters, abort.signal),
-      get<Comparison>("stats/comparison", filters, abort.signal),
+      get<Rankings>("stats/rankings", { ...filters, limit: 6 }, abort.signal),
+      lifetime ? Promise.resolve(null) : get<Comparison>("stats/comparison", filters, abort.signal),
     ])
-      .then(([overview, rankings, activity, comparison]) => {
-        if (!abort.signal.aborted) setData({ overview, rankings, activity, comparison });
+      .then(([overview, rankings, comparison]) => {
+        if (!abort.signal.aborted) setData({ overview, rankings, comparison });
       })
       .catch((e) => {
         if (!abort.signal.aborted)
@@ -378,9 +387,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
         if (!abort.signal.aborted) setBusy(false);
       });
     return () => abort.abort();
-  }, [start, end, zone, reload, ready, dataRevision]);
-  const chartEnd = shift(end, -weekOffset * 7),
-    chartStart = shift(chartEnd, -7) < start ? start : shift(chartEnd, -7);
+  }, [page, preset, start, end, zone, reload, ready, dataRevision]);
   const monthStart = month + "-01",
     monthEnd = (() => {
       const d = new Date(monthStart + "T12:00:00Z");
@@ -391,12 +398,12 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
       page === "calendar" ? monthStart : page === "atlas" ? start : chartStart,
     historyEnd =
       page === "calendar" ? monthEnd : page === "atlas" ? end : chartEnd;
-  const [calendarActivity, setCalendarActivity] = useState<Activity | null>(
+  const [periodActivity, setPeriodActivity] = useState<Activity | null>(
     null,
   );
   useEffect(() => {
     setRows(null);
-    setCalendarActivity(null);
+    setPeriodActivity(null);
   }, [page, historyStart, historyEnd, zone]);
   useEffect(() => {
     if (!ready || page === "settings" || (page !== "calendar" && !validDates)) {
@@ -412,14 +419,14 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
     };
     Promise.all([
       allListens(f, abort.signal, setProgress),
-      page === "calendar"
+      page !== "atlas"
         ? get<Activity>("stats/activity", f, abort.signal)
         : Promise.resolve(null),
     ])
       .then(([items, activity]) => {
         if (!abort.signal.aborted) {
           setRows(items);
-          setCalendarActivity(activity);
+          setPeriodActivity(activity);
         }
       })
       .catch((e) => {
@@ -429,10 +436,10 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
           );
       });
     return () => abort.abort();
-  }, [page, historyStart, historyEnd, zone, reload, ready, dataRevision]);
+  }, [page, preset, historyStart, historyEnd, zone, reload, ready, dataRevision, validDates]);
   useEffect(() => {
     setFeed(null);
-  }, [start, end, zone, query, page]);
+  }, [preset, start, end, zone, query, page]);
   useEffect(() => {
     if (!ready || page !== "overview" || !validDates) {
       setFeedBusy(false);
@@ -456,8 +463,13 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
       clearTimeout(timer);
       abort.abort();
     };
-  }, [start, end, zone, query, reload, page, ready, dataRevision]);
+  }, [preset, start, end, zone, query, reload, page, ready, dataRevision, validDates]);
   function choosePreset(value: string) {
+    if (value === "custom") {
+      setCustomStart(lifetime ? shift(importedEnd, -7) : start);
+      setCustomEnd(lifetime ? importedEnd : end);
+    }
+    setWeekOffset(0);
     setPreset(value);
     setDetail(null);
     setSelected(null);
@@ -494,15 +506,12 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
       setFeedBusy(false);
     }
   }
-  const days =
-      page === "calendar"
-        ? calendarActivity?.days
-        : data?.activity.days.filter(
-            (d) => d.date >= chartStart && d.date < chartEnd,
-          ),
+  const days = periodActivity?.days,
     max = Math.max(1, ...(days || []).map((d) => d.plays || 0));
   const summary = data?.overview.totals;
-  function dateForm(onlyZone = false) {
+  const estimatedPlays = summary?.plays_with_estimated_duration ?? 0;
+  const missingDurations = (summary?.plays_without_duration ?? 0) - estimatedPlays;
+  function dateForm(showDates: boolean) {
     return (
       <form
         className="custom-dates"
@@ -519,17 +528,14 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
           }
         }}
       >
-        {!onlyZone && (
+        {showDates && (
           <>
             <label>
               From (inclusive)
               <input
                 type="date"
                 value={start}
-                onChange={(e) => {
-                  setPreset("custom");
-                  setStart(e.target.value);
-                }}
+                onChange={(e) => setCustomStart(e.target.value)}
                 required
               />
             </label>
@@ -538,10 +544,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
               <input
                 type="date"
                 value={end}
-                onChange={(e) => {
-                  setPreset("custom");
-                  setEnd(e.target.value);
-                }}
+                onChange={(e) => setCustomEnd(e.target.value)}
                 required
               />
             </label>
@@ -555,7 +558,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
           />
         </label>
         <button>Apply timezone</button>
-        {((!onlyZone && !validDates) || dateError) && (
+        {((showDates && !validDates) || dateError) && (
           <p role="alert">
             {dateError ||
               "Choose 1–366 calendar days, with the end after the start."}
@@ -566,7 +569,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
   }
   const calendarAlbums = useMemo(() => {
     const result = new Map<string, ReturnType<typeof topAlbum>>();
-    if (page !== "calendar" || !rows || !calendarActivity) return result;
+    if (page !== "calendar" || !rows || !periodActivity) return result;
     const grouped = new Map<string, Listen[]>();
     for (const row of rows) {
       const date = localDay(row.played_at, zone);
@@ -574,9 +577,9 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
       list.push(row);
       grouped.set(date, list);
     }
-    for (const date of calendarActivity.days) result.set(date.date, topAlbum(grouped.get(date.date) ?? []));
+    for (const date of periodActivity.days) result.set(date.date, topAlbum(grouped.get(date.date) ?? []));
     return result;
-  }, [page, rows, calendarActivity, zone]);
+  }, [page, rows, periodActivity, zone]);
   const atlasNodes = useMemo(() => page === "atlas" && rows ? artists(rows).slice(0, 24) : [], [page, rows]);
   const activeArtist = atlasNodes.find((artist) => artist.name === selectedArtist) ?? atlasNodes[0];
   const albumIDs = page === "overview"
@@ -713,9 +716,12 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                       : "Listening calendar"}
                 </h1>
                 <p>
-                  {label(page === "calendar" ? monthStart : start)} —{" "}
-                  {label(page === "calendar" ? monthEnd : end)} (end exclusive)
-                  · {zone}
+                  {page === "calendar"
+                    ? `${label(monthStart, true)} – ${label(shift(monthEnd, -1), true)}`
+                    : lifetime
+                      ? `Imported history · ${label(start, true)} – ${label(shift(end, -1), true)}`
+                      : validDates ? `${label(start, true)} – ${label(shift(end, -1), true)}` : "Select a valid date range"}
+                  {" · "}{zone}
                 </p>
               </div>
               {page !== "calendar" && (
@@ -726,21 +732,22 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                     value={preset}
                     onChange={(e) => choosePreset(e.target.value)}
                   >
-                    <option value="week">Last 7 completed days</option>
-                    <option value="month">This month, completed days</option>
-                    <option value="year">This year, completed days</option>
+                    <option value="lifetime">Lifetime</option>
+                    <option value="week">Last 7 days</option>
+                    <option value="month">This month</option>
+                    <option value="year">This year</option>
                     <option value="custom">Custom dates</option>
                   </select>
                 </div>
               )}
             </div>
-            {dateForm(page === "calendar")}
+            {dateForm(page !== "calendar" && preset === "custom")}
             {busy && !data && (
               <p role="status" className="notice">
                 Loading imported statistics…
               </p>
             )}
-            {error && (
+            {page === "overview" && error && (
               <p role="alert" className="notice">
                 {error}{" "}
                 <button onClick={() => setReload((n) => n + 1)}>Retry</button>
@@ -748,9 +755,8 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
             )}
             <section className="sync-notice" aria-label="Import coverage">
               {syncDetails}
-              {(page === "calendar" ? calendarActivity?.days : data?.activity.days)?.some(
-                (day) => day.scan_status !== "scanned",
-              ) && (
+              {!settings.online_artwork && <span>Enable online artwork in <a href="#settings">Settings</a> to fetch missing images.</span>}
+              {days?.some((day) => day.scan_status !== "scanned") && (
                 <span>Selected totals include only imported history. Partial and unscanned dates are marked below.</span>
               )}
             </section>
@@ -768,20 +774,23 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                       setUnit(unit === "hours" ? "minutes" : "hours")
                     }
                     aria-label={
-                      "Show recorded time in " +
+                      "Show listening time in " +
                       (unit === "hours" ? "minutes" : "hours")
                     }
                   >
-                    <span className="stat-label">RECORDED LISTENING TIME</span>
-                    <strong>
-                      {summary.plays_with_duration
-                        ? recordedTime(summary.known_duration_seconds, unit)
-                        : "Unavailable"}
-                      <small>{summary.plays_with_duration ? unit : ""}</small>
-                    </strong>
+                    <span className="stat-label">TOTAL LISTENING TIME</span>
+                    {(!summary.plays || summary.plays_with_duration || estimatedPlays) ? (
+                      <strong>
+                        {estimatedPlays > 0 && "≈"}
+                        {recordedTime(summary.known_duration_seconds + (summary.estimated_duration_seconds ?? 0), unit)}
+                        <small>{unit}</small>
+                      </strong>
+                    ) : <strong className="unavailable">Unavailable</strong>}
                     <small>
-                      {summary.plays_without_duration} listens without duration
-                      · click to switch
+                      {[
+                        estimatedPlays > 0 && `${fmt(estimatedPlays)} estimated from track length`,
+                        missingDurations > 0 && missingTime(missingDurations),
+                      ].filter(Boolean).join(" · ") || "Click to switch units"}
                     </small>
                   </button>
                   <div className="stat">
@@ -800,7 +809,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                     </small>
                   </div>
                 </section>
-                <p className="notice">
+                {data.comparison && <p className="notice">
                   Previous period:{" "}
                   {data.comparison.play_delta === null
                     ? "Comparison unavailable until both periods are scanned"
@@ -808,7 +817,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                   {data.comparison.play_delta_pct !== null
                     ? ` (${data.comparison.play_delta_pct}%)`
                     : ""}
-                </p>
+                </p>}
                 <div className="overview-middle">
                   <section className="panel week-panel">
                     <div className="section-heading">
@@ -818,14 +827,13 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                         </span>
                         <h2>A week, accounted for.</h2>
                         <p>
-                          {label(chartStart)} — {label(chartEnd)} (end
-                          exclusive)
+                          {label(chartStart)} – {label(shift(chartEnd, -1))}
                         </p>
                       </div>
                       <div className="week-nav">
                         <button
                           aria-label="Previous week"
-                          disabled={chartStart <= start}
+                          disabled={!days || chartStart <= start}
                           onClick={() => setWeekOffset((n) => n + 1)}
                         >
                           ‹
@@ -921,17 +929,17 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                       </>
                     )}
                   </section>
-                  <section className="panel">
-                    <h2>In rotation</h2>
+                  <section className="panel rotation-panel">
+                    <div className="section-heading"><div><h2>In rotation</h2></div></div>
                     {data.rankings.artists.length ? (
                       data.rankings.artists.slice(0, 6).map((a, i) => (
                         <div className="rotation-row" key={a.artist}>
-                          <span>{i + 1}</span>
+                          <span className="rank-number">{i + 1}</span>
                           {editableArtwork("artist", a.artist, a.artist)}
                           <span className="rotation-name">
                             <strong>{a.artist}</strong>
                           </span>
-                          <span>{a.plays} plays</span>
+                          <span className="rank-count">{fmt(a.plays)} plays</span>
                         </div>
                       ))
                     ) : (
@@ -976,11 +984,11 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                       </span>
                       <span>{row.album || "Album not supplied"}</span>
                       <small>
-                        {row.duration_seconds === null
-                          ? "Duration unavailable"
-                          : Math.floor(row.duration_seconds / 60) +
-                            ":" +
-                            String(row.duration_seconds % 60).padStart(2, "0")}
+                        {(() => {
+                          const seconds = row.duration_seconds ?? row.track_length_seconds;
+                          if (seconds == null) return "Duration unavailable";
+                          return `${row.duration_seconds === null ? "≈" : ""}${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+                        })()}
                       </small>
                     </div>
                   ))}
@@ -996,7 +1004,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                 </section>
               </>
             )}
-            {page !== "overview" && historyError && (
+            {historyError && (
               <p className="notice" role="alert">
                 {historyError}{" "}
                 <button onClick={() => setReload((n) => n + 1)}>Retry</button>
@@ -1160,7 +1168,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
                           <div className="blank-day" key={"blank" + i} />
                         ),
                       )}
-                      {calendarActivity?.days.map((day) => {
+                      {periodActivity?.days.map((day) => {
                         const album = calendarAlbums.get(day.date);
                         return (
                           <button
@@ -1242,10 +1250,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
           rows={rows}
           zone={zone}
           status={
-            (page === "calendar"
-              ? calendarActivity?.days
-              : data?.activity.days
-            )?.find((d) => d.date === detail)?.scan_status || "partial"
+            days?.find((d) => d.date === detail)?.scan_status || "partial"
           }
           onClose={() => setDetail(null)}
           unit={unit}

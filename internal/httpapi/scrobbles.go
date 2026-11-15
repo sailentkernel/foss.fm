@@ -23,14 +23,15 @@ var (
 )
 
 type listen struct {
-	ID              string   `json:"id"`
-	PlayedAt        string   `json:"played_at"`
-	Title           string   `json:"title"`
-	Artists         []string `json:"artists"`
-	Album           *string  `json:"album"`
-	AlbumArtists    []string `json:"album_artists,omitempty"`
-	ReleaseMBID     string   `json:"release_mbid,omitempty"`
-	DurationSeconds *int64   `json:"duration_seconds"`
+	ID                 string   `json:"id"`
+	PlayedAt           string   `json:"played_at"`
+	Title              string   `json:"title"`
+	Artists            []string `json:"artists"`
+	Album              *string  `json:"album"`
+	AlbumArtists       []string `json:"album_artists,omitempty"`
+	ReleaseMBID        string   `json:"release_mbid,omitempty"`
+	DurationSeconds    *int64   `json:"duration_seconds"`
+	TrackLengthSeconds *int64   `json:"track_length_seconds,omitempty"`
 }
 
 type listenPage struct {
@@ -109,7 +110,7 @@ func (a api) readListens(r *http.Request, query store.ListenQuery) (listenPage, 
 		result.Items = append(result.Items, listen{
 			ID: item.ID, PlayedAt: instant(item.PlayedAtUnix), Title: item.Title,
 			Artists: item.Artists, Album: item.Album, DurationSeconds: item.DurationSeconds,
-			AlbumArtists: item.AlbumArtists, ReleaseMBID: item.ReleaseMBID,
+			AlbumArtists: item.AlbumArtists, ReleaseMBID: item.ReleaseMBID, TrackLengthSeconds: item.TrackLengthSeconds,
 		})
 	}
 	if page.HasMore {
@@ -132,7 +133,7 @@ func (a api) history(w http.ResponseWriter, r *http.Request, query url.Values) {
 		invalidQuery(w, err.Error())
 		return
 	}
-	selected, err := selectDates(query, false, a.now())
+	selected, err := selectDates(query, false, false, a.now())
 	if err != nil {
 		invalidQuery(w, err.Error())
 		return

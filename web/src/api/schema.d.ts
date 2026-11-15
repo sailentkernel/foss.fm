@@ -53,8 +53,8 @@ export interface paths {
         };
         /**
          * Search imported listening history
-         * @description With no dates, search the entire imported interval. With dates, require a span
-         *     of 1 to 366 calendar dates. The API echoes the applied range, or null when
+         * @description With no dates, search the entire imported interval. The API echoes any
+         *     applied date range, or null when
          *     searching all imported history. Query text, dates and cursor combine with AND.
          */
         get: operations["searchListens"];
@@ -75,8 +75,8 @@ export interface paths {
         };
         /**
          * Count plays, distinct tracks and artists, and listened seconds
-         * @description Use 1 to 366 calendar dates. With no dates use the last 30 completed dates
-         *     in timezone. Totals use only observed plays.
+         * @description With no dates use the last 30 completed dates in timezone. Totals use
+         *     only observed plays. Explicit ranges can span the full import.
          */
         get: operations["getOverview"];
         put?: never;
@@ -96,7 +96,7 @@ export interface paths {
         };
         /**
          * List top artists and tracks by plays
-         * @description Use 1 to 366 calendar dates. With no dates use the last 30 completed dates.
+         * @description With no dates use the last 30 completed dates. Explicit ranges can span the full import.
          *     Return up to limit rows per list. Credit each distinct artist once per play
          *     and group tracks by title and canonical artist list. Both lists sort by plays
          *     descending. Break ties by artist name, or track title then artist list, in
@@ -401,6 +401,11 @@ export interface components {
             release_mbid?: string;
             /** Format: int64 */
             duration_seconds: number | null;
+            /**
+             * Format: int64
+             * @description Full track length reported by Maloja when available.
+             */
+            track_length_seconds?: number;
         };
         ListenPage: {
             items: components["schemas"]["Listen"][];
@@ -436,6 +441,13 @@ export interface components {
             plays_with_duration: number;
             /** Format: int64 */
             plays_without_duration: number;
+            /**
+             * Format: int64
+             * @description Sum of track lengths for plays missing a recorded duration, capped at the maximum signed 64-bit integer.
+             */
+            estimated_duration_seconds: number;
+            /** Format: int64 */
+            plays_with_estimated_duration: number;
         };
         Overview: {
             range: components["schemas"]["DateRange"];
@@ -507,6 +519,8 @@ export interface components {
             coverage: components["schemas"]["Coverage"];
             /** @description True until scanned coverage reaches import_start_at. */
             backfill_pending: boolean;
+            /** @description A manually requested forward poll is waiting to run. */
+            manual_queued: boolean;
             /** @description Current or retrying window. Source-local dates are inclusive. UTC start is inclusive and UTC end is exclusive. */
             active_window: {
                 /** @enum {string} */

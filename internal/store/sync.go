@@ -124,8 +124,8 @@ func commitWindow(ctx context.Context, tx *sql.Tx, w Window, rows []ListenInput,
 
 func insertListens(ctx context.Context, tx *sql.Tx, w Window, rows []ListenInput) error {
 	listen, err := tx.PrepareContext(ctx, `
-		INSERT INTO listens (id, played_at_epoch, title, artists_json, album, duration_seconds, album_artists_json, release_mbid)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+		INSERT INTO listens (id, played_at_epoch, title, artists_json, album, duration_seconds, album_artists_json, release_mbid, track_length_seconds)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -144,7 +144,7 @@ func insertListens(ctx context.Context, tx *sql.Tx, w Window, rows []ListenInput
 		occurrences[key]++
 		id := fmt.Sprintf("%s.%d", key, occurrences[key])
 		if _, err := listen.ExecContext(ctx, id, row.PlayedAtUnix, row.Title, string(jsonTuple(row.Artists)), row.Album, row.DurationSeconds,
-			string(jsonTuple(row.AlbumArtists)), row.ReleaseMBID); err != nil {
+			string(jsonTuple(row.AlbumArtists)), row.ReleaseMBID, row.TrackLengthSeconds); err != nil {
 			return err
 		}
 		for _, artist := range row.Artists {

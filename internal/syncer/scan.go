@@ -101,7 +101,7 @@ func normalize(row maloja.Scrobble) (store.ListenInput, error) {
 	}
 	slices.Sort(artists)
 	artists = slices.Compact(artists)
-	result := store.ListenInput{PlayedAtUnix: *row.Time, Title: title, Artists: artists}
+	result := store.ListenInput{PlayedAtUnix: *row.Time, Title: title, Artists: artists, TrackLengthSeconds: trackLength(row.Track)}
 	if row.Track.Album != nil {
 		if title := strings.TrimSpace(row.Track.Album.Title); title != "" {
 			result.Album = &title
@@ -137,4 +137,12 @@ func TestConnection(ctx context.Context, client *maloja.Client) (bool, error) {
 	}
 	_, err = normalize(page.List[0])
 	return err == nil, err
+}
+
+func trackLength(track maloja.Track) *int64 {
+	var length int64
+	if json.Unmarshal(track.Length, &length) != nil || length <= 0 {
+		return nil
+	}
+	return &length
 }

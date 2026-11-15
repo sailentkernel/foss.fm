@@ -71,7 +71,7 @@ export function SourceForm({
         Import history from
         <input type="date" min="0001-01-01" max="9999-12-31" value={start}
           onChange={(event) => setStart(event.target.value)} disabled={!!working} />
-        <small>Oldest day to import. Leave blank to start with the last seven completed days plus today.</small>
+        <small>Oldest day to import. Leave blank to import all available Maloja history.</small>
       </label>
       <label>
         Maloja source timezone
@@ -84,7 +84,7 @@ export function SourceForm({
           onChange={(event) => setOnline(event.target.checked)} />
         <span>
           Online artwork
-          <small>Viewer sends album titles, album artist credits, artist names, or public IDs to MusicBrainz, Cover Art Archive, Wikidata, and Wikimedia Commons as needed. Cached and uploaded images are available with this setting off.</small>
+          <small>Viewer uses artwork from your Maloja server first. If unavailable, Viewer may send album titles, credits, artist names, or public IDs to MusicBrainz, Cover Art Archive, Wikidata, and Wikimedia Commons. Cached and uploaded images are available with this setting off.</small>
         </span>
       </label>
       <div className="settings-actions">
@@ -130,6 +130,8 @@ export function SyncDetails({
   const time = (value: string) => localTimestamp(value, zone);
   const window = status?.active_window;
   const coverage = status?.coverage;
+  const backfilling = window?.kind === "backfill";
+  const running = status?.state === "syncing" && !backfilling;
   return (
     <div className="sync-details">
       <div className="sync-line">
@@ -144,9 +146,9 @@ export function SyncDetails({
                 ? "Imported listening history"
                 : "Waiting for the first import"}
         </strong>
-        <button className="settings-button" disabled={working || status?.state === "syncing"}
+        <button className="settings-button" disabled={working || status?.manual_queued || running}
           onClick={() => void syncNow()}>
-          {working ? "Requesting sync…" : status?.state === "syncing" ? "Sync running" : "Sync now"}
+          {working ? "Requesting sync…" : status?.manual_queued ? "Sync queued" : running ? "Sync running" : "Sync now"}
         </button>
       </div>
       {window && <span>{window.kind === "backfill" ? "Backfill" : "Import window"} {window.from_date} through {window.until_date}</span>}

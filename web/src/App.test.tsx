@@ -74,11 +74,11 @@ it("renders contract counts, null durations/metadata and cached data despite an 
   ).toBeTruthy();
   expect(document.querySelectorAll("img")).toHaveLength(0);
   const toggle = screen.getByRole("button", {
-    name: "Show recorded time in minutes",
+    name: "Show listening time in minutes",
   });
   fireEvent.click(toggle);
   expect(
-    screen.getByRole("button", { name: "Show recorded time in hours" }),
+    screen.getByRole("button", { name: "Show listening time in hours" }),
   ).toBeTruthy();
   await waitFor(() =>
     expect(document.querySelector(".stat-grid")?.textContent).toContain(
@@ -188,4 +188,46 @@ it("renders a failed live API as an error, never fixture counts or albums", asyn
   expect((await screen.findAllByRole("alert")).length).toBeGreaterThan(0);
   expect(document.querySelector(".stat-grid")).toBeNull();
   expect(document.body.textContent).not.toContain("In Rainbows");
+});
+
+it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent timeframe", async () => {
+  mockTheme();
+  const overviewRanges: URLSearchParams[] = [];
+  const chartRanges: URLSearchParams[] = [];
+  const comparisons = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    const params = new URL(url, "http://localhost").searchParams;
+    if (path === "sync/status") return json({
+      ...defaults[path] as object,
+      coverage: { covered_from: "2022-01-01T00:00:00Z", covered_to: "2026-02-14T12:00:00Z" },
+    });
+    if (path === "stats/activity") chartRanges.push(params);
+    if (path === "stats/comparison") comparisons();
+    if (path === "stats/overview") {
+      overviewRanges.push(params);
+      return json({
+        range,
+        totals: { plays: 2, unique_artists: 1, unique_tracks: 2, known_duration_seconds: 0,
+          plays_with_duration: 0, plays_without_duration: 2, estimated_duration_seconds: 180, plays_with_estimated_duration: 1 },
+      });
+    }
+    return json(defaults[path]);
+  }));
+  render(<App />);
+  const timeframe = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Timeframe" });
+  expect(timeframe.value).toBe("lifetime");
+  await screen.findByText("TOTAL LISTENING TIME");
+  expect(document.querySelector(".time-stat")?.textContent).toContain("≈0.05");
+  expect(screen.getByText(/1 estimated from track length · 1 listen without duration/)).toBeTruthy();
+  expect(overviewRanges[0].get("start_date")).toBe("2022-01-01");
+  expect(overviewRanges[0].get("end_date")).toBe("2026-02-15");
+  expect(chartRanges[0].get("start_date")).toBe("2026-02-08");
+  expect(comparisons).not.toHaveBeenCalled();
+  fireEvent.change(timeframe, { target: { value: "week" } });
+  await waitFor(() => expect(comparisons).toHaveBeenCalledOnce());
+  const last = overviewRanges.at(-1)!;
+  expect(Date.parse(last.get("end_date")!) - Date.parse(last.get("start_date")!)).toBe(7 * 86400000);
+  fireEvent.change(timeframe, { target: { value: "custom" } });
+  expect(screen.getByLabelText("From (inclusive)")).toBeTruthy();
 });

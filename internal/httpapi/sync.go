@@ -24,6 +24,7 @@ type syncStatus struct {
 	ImportStartAt   string      `json:"import_start_at"`
 	Coverage        coverage    `json:"coverage"`
 	BackfillPending bool        `json:"backfill_pending"`
+	ManualQueued    bool        `json:"manual_queued"`
 	ActiveWindow    *syncWindow `json:"active_window"`
 	LastAttemptAt   *string     `json:"last_attempt_at"`
 	LastSuccessAt   *string     `json:"last_success_at"`
@@ -56,6 +57,7 @@ func (a api) syncStatus(w http.ResponseWriter, r *http.Request, _ url.Values) {
 	status := syncStatus{
 		State: "idle", ImportStartAt: instant(checkpoint.ImportStartAt),
 		Revision:        checkpoint.Revision,
+		ManualQueued:    snapshot.ManualQueued,
 		Coverage:        wireCoverage(checkpoint.Coverage),
 		BackfillPending: checkpoint.Coverage.From == nil || *checkpoint.Coverage.From > checkpoint.ImportStartAt,
 		LastAttemptAt:   nullableInstant(checkpoint.LastAttemptAt),

@@ -128,3 +128,24 @@ dialog{padding:0;overflow:hidden}.dialog-content{padding:36px;max-height:calc(10
 .calendar-cell .artwork-image { object-fit: cover; align-self: center; }
 .atlas-detail:has(.editable-artwork) { display: block; }
 .atlas-detail .photo-credit, .artwork-editor .photo-credit { margin: 7px 0; }
+
+/* Match control labels to the text in their fields. */
+.timeframe, .custom-dates, .feed-search { font: 400 0.875rem/1.4 var(--sans, "DM Sans", sans-serif); }
+.timeframe label, .timeframe select,
+.custom-dates label, .custom-dates input, .custom-dates button,
+.feed-search input { font: inherit; letter-spacing: normal; }
+.timeframe label, .custom-dates label, .feed-search { color: var(--muted); }
+.timeframe { gap: 12px; padding: 5px 12px; }
+.timeframe select { min-height: 40px; max-width: 100%; }
+.source-form input, .artwork-editor input { font: inherit; }
+.sync-notice a { color: var(--accent); text-decoration: underline; }
+.stat-label, .live-label { font-size: 0.6875rem; }
+.stat > small { font-size: 0.75rem; }
+.live-feed-row, .rotation-name strong, .rank-count { font-size: 0.875rem; }
+.live-feed-row time, .live-feed-row small { font-size: 0.75rem; }
+
+.rotation-row:has(.artist-artwork) { grid-template-columns: 1.1rem 36px minmax(0, 1fr) auto; }
+@media (max-width: 700px) {
+  .timeframe { flex-wrap: nowrap; }
+  .live-feed-row time, .live-feed-row small { font-size: 0.6875rem; }
+}

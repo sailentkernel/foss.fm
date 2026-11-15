@@ -119,8 +119,8 @@ paths:
       tags: [First release]
       summary: Search imported listening history
       description: |
-        With no dates, search the entire imported interval. With dates, require a span
-        of 1 to 366 calendar dates. The API echoes the applied range, or null when
+        With no dates, search the entire imported interval. The API echoes any
+        applied date range, or null when
         searching all imported history. Query text, dates and cursor combine with AND.
       parameters:
         - $ref: '#/components/parameters/StartDate'
@@ -169,8 +169,8 @@ paths:
       tags: [First release]
       summary: Count plays, distinct tracks and artists, and listened seconds
       description: |
-        Use 1 to 366 calendar dates. With no dates use the last 30 completed dates
-        in timezone. Totals use only observed plays.
+        With no dates use the last 30 completed dates in timezone. Totals use
+        only observed plays. Explicit ranges can span the full import.
       parameters:
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
@@ -195,6 +195,8 @@ paths:
                       known_duration_seconds: 360
                       plays_with_duration: 3
                       plays_without_duration: 2
+                      estimated_duration_seconds: 0
+                      plays_with_estimated_duration: 0
         '400':
           $ref: '#/components/responses/InvalidQuery'
         '500':
@@ -207,7 +209,7 @@ paths:
       tags: [First release]
       summary: List top artists and tracks by plays
       description: |
-        Use 1 to 366 calendar dates. With no dates use the last 30 completed dates.
+        With no dates use the last 30 completed dates. Explicit ranges can span the full import.
         Return up to limit rows per list. Credit each distinct artist once per play
         and group tracks by title and canonical artist list. Both lists sort by plays
         descending. Break ties by artist name, or track title then artist list, in
@@ -331,7 +333,7 @@ paths:
                         timezone: Europe/Helsinki
                         start_at: '2026-02-07T22:00:00Z'
                         end_at: '2026-02-10T22:00:00Z'
-                      totals: {plays: 0, unique_tracks: 0, unique_artists: 0, known_duration_seconds: 0, plays_with_duration: 0, plays_without_duration: 0}
+                      totals: {plays: 0, unique_tracks: 0, unique_artists: 0, known_duration_seconds: 0, plays_with_duration: 0, plays_without_duration: 0, estimated_duration_seconds: 0, plays_with_estimated_duration: 0}
                     coverage: *scannedInterval
                     play_delta: 5
                     play_delta_pct: null
@@ -459,6 +461,7 @@ paths:
                     import_start_at: '2026-02-07T22:00:00Z'
                     coverage: *scannedInterval
                     backfill_pending: false
+                    manual_queued: false
                     active_window: null
                     last_attempt_at: '2026-02-13T22:00:00Z'
                     last_success_at: '2026-02-13T22:00:02Z'
@@ -473,6 +476,7 @@ paths:
                     import_start_at: '2026-02-07T22:00:00Z'
                     coverage: {covered_from: null, covered_to: null}
                     backfill_pending: true
+                    manual_queued: false
                     active_window: {kind: initial, from_date: '2026-02-08', until_date: '2026-02-13', start_at: '2026-02-07T22:00:00Z', end_at: '2026-02-13T07:00:00Z'}
                     last_attempt_at: '2026-02-13T07:00:00Z'
                     last_success_at: null
@@ -487,6 +491,7 @@ paths:
                     import_start_at: '2026-02-07T22:00:00Z'
                     coverage: {covered_from: '2026-02-07T22:00:00Z', covered_to: '2026-02-13T07:00:00Z'}
                     backfill_pending: false
+                    manual_queued: false
                     active_window: null
                     last_attempt_at: '2026-02-13T07:05:00Z'
                     last_success_at: '2026-02-13T07:00:02Z'
@@ -836,6 +841,7 @@ components:
           format: uuid
           description: MusicBrainz release ID when present in source metadata.
         duration_seconds: {type: integer, format: int64, minimum: 0, nullable: true}
+        track_length_seconds: {type: integer, format: int64, minimum: 1, description: Full track length reported by Maloja when available.}
     ListenPage:
       type: object
       additionalProperties: false
@@ -877,7 +883,7 @@ components:
     Totals:
       type: object
       additionalProperties: false
-      required: [plays, unique_tracks, unique_artists, known_duration_seconds, plays_with_duration, plays_without_duration]
+      required: [plays, unique_tracks, unique_artists, known_duration_seconds, plays_with_duration, plays_without_duration, estimated_duration_seconds, plays_with_estimated_duration]
       properties:
         plays: {type: integer, format: int64, minimum: 0}
         unique_tracks: {type: integer, format: int64, minimum: 0}
@@ -889,6 +895,12 @@ components:
           description: Sum of recorded listened seconds, capped at the maximum signed 64-bit integer. Use plays_with_duration to identify a missing sum.
         plays_with_duration: {type: integer, format: int64, minimum: 0}
         plays_without_duration: {type: integer, format: int64, minimum: 0}
+        estimated_duration_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of track lengths for plays missing a recorded duration, capped at the maximum signed 64-bit integer.
+        plays_with_estimated_duration: {type: integer, format: int64, minimum: 0}
     Overview:
       type: object
       additionalProperties: false
@@ -993,7 +1005,7 @@ components:
     SyncStatus:
       type: object
       additionalProperties: false
-      required: [state, source_id, data_revision, import_start_at, coverage, backfill_pending, active_window, last_attempt_at, last_success_at, last_error, retry_at]
+      required: [state, source_id, data_revision, import_start_at, coverage, backfill_pending, manual_queued, active_window, last_attempt_at, last_success_at, last_error, retry_at]
       properties:
         state:
           type: string
@@ -1012,6 +1024,9 @@ components:
         backfill_pending:
           type: boolean
           description: True until scanned coverage reaches import_start_at.
+        manual_queued:
+          type: boolean
+          description: A manually requested forward poll is waiting to run.
         active_window:
           type: object
           additionalProperties: false

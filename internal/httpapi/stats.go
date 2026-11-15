@@ -8,19 +8,22 @@ import (
 )
 
 type totals struct {
-	Plays                int64 `json:"plays"`
-	UniqueTracks         int64 `json:"unique_tracks"`
-	UniqueArtists        int64 `json:"unique_artists"`
-	KnownDurationSeconds int64 `json:"known_duration_seconds"`
-	PlaysWithDuration    int64 `json:"plays_with_duration"`
-	PlaysWithoutDuration int64 `json:"plays_without_duration"`
+	Plays                      int64 `json:"plays"`
+	UniqueTracks               int64 `json:"unique_tracks"`
+	UniqueArtists              int64 `json:"unique_artists"`
+	KnownDurationSeconds       int64 `json:"known_duration_seconds"`
+	PlaysWithDuration          int64 `json:"plays_with_duration"`
+	PlaysWithoutDuration       int64 `json:"plays_without_duration"`
+	EstimatedDurationSeconds   int64 `json:"estimated_duration_seconds"`
+	PlaysWithEstimatedDuration int64 `json:"plays_with_estimated_duration"`
 }
 
 func wireTotals(value store.Totals) totals {
 	return totals{
 		Plays: value.Plays, UniqueTracks: value.UniqueTracks, UniqueArtists: value.UniqueArtists,
 		KnownDurationSeconds: value.KnownDurationSeconds, PlaysWithDuration: value.PlaysWithDuration,
-		PlaysWithoutDuration: value.PlaysWithoutDuration,
+		PlaysWithoutDuration: value.PlaysWithoutDuration, EstimatedDurationSeconds: value.EstimatedDurationSeconds,
+		PlaysWithEstimatedDuration: value.PlaysWithEstimatedDuration,
 	}
 }
 
@@ -34,9 +37,9 @@ type overview struct {
 	Totals totals `json:"totals"`
 }
 
-func statsRoute(handler func(api, http.ResponseWriter, *http.Request, url.Values, selection)) func(api, http.ResponseWriter, *http.Request, url.Values) {
+func statsRoute(limitSpan bool, handler func(api, http.ResponseWriter, *http.Request, url.Values, selection)) func(api, http.ResponseWriter, *http.Request, url.Values) {
 	return func(a api, w http.ResponseWriter, r *http.Request, query url.Values) {
-		selected, err := selectDates(query, true, a.now())
+		selected, err := selectDates(query, true, limitSpan, a.now())
 		if err != nil {
 			invalidQuery(w, err.Error())
 			return
