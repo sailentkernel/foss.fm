@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { get, allListens } from "./api/client";
 import type {
@@ -9,18 +9,23 @@ import type {
   Listen,
   Overview,
   Rankings,
+  Settings,
   SyncStatus,
 } from "./api/client";
+import { SourceForm, SyncDetails } from "./components/SourceSettings";
+import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "./components/Artwork";
 import {
   artists,
   connections,
   duration,
   label,
   localDay,
+  localTimestamp,
   segments,
   shift,
   topAlbum,
   recordedTime,
+  validZone,
 } from "./model";
 function stored(key: string, fallback: string) {
   try {
@@ -37,24 +42,6 @@ function keep(key: string, value: string) {
   }
 }
 const fmt = (n: number) => n.toLocaleString();
-function Sleeve({ title, large = false }: { title: string; large?: boolean }) {
-  return (
-    <span
-      className={"sleeve-fallback " + (large ? "large" : "")}
-      role="img"
-      aria-label={"Artwork unavailable for " + title}
-    >
-      <b>
-        {title
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((s) => s[0])
-          .join("")}
-      </b>
-      <small>Artwork unavailable</small>
-    </span>
-  );
-}
 function Dialog({
   title,
   children,
@@ -193,6 +180,94 @@ function Details({
   );
 }
 export default function App() {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [error, setError] = useState("");
+  const [loadVersion, setLoadVersion] = useState(0);
+  const [sync, setSync] = useState<SyncStatus | null>(null);
+  const [syncError, setSyncError] = useState("");
+  const [pollVersion, setPollVersion] = useState(0);
+  const refresh = useCallback(() => setPollVersion((version) => version + 1), []);
+  const sourceID = settings?.source_id;
+  useEffect(() => {
+    const controller = new AbortController();
+    setError("");
+    get<Settings>("settings", {}, controller.signal)
+      .then((current) => { if (!controller.signal.aborted) setSettings(current); })
+      .catch((err) => { if (!controller.signal.aborted) setError((err as Error).message); });
+    return () => controller.abort();
+  }, [loadVersion]);
+  useEffect(() => {
+    if (!sourceID) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      let delay = 4000;
+      try {
+        const status = await get<SyncStatus>("sync/status", {}, controller.signal);
+        if (controller.signal.aborted) return;
+        if (status.source_id !== sourceID) {
+          setSettings(null);
+          setSync(null);
+          setLoadVersion((version) => version + 1);
+          return;
+        }
+        setSync((prior) => JSON.stringify(prior) === JSON.stringify(status) ? prior : status);
+        setSyncError("");
+        if (status.state === "syncing") delay = 1000;
+      } catch (err) {
+        if (!controller.signal.aborted) setSyncError((err as Error).message);
+      }
+      if (!controller.signal.aborted) timer = setTimeout(poll, delay);
+    }
+    void poll();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [sourceID, pollVersion]);
+
+  function saved(next: Settings) {
+    if (next.source_id !== sourceID) {
+      location.hash = "overview";
+      setSync(null);
+      setSyncError("");
+    }
+    setSettings(next);
+    refresh();
+  }
+
+  if (!settings || !settings.configured) {
+    return (
+      <main className="page setup-page">
+        <div className="brand"><span>maloja<b>.</b></span></div>
+        {settings ? (
+          <>
+            <h1>Connect to Maloja</h1>
+            <SourceForm settings={settings} onSaved={saved} />
+          </>
+        ) : error ? (
+          <div>
+            <p role="alert" className="settings-error">{error}</p>
+            <button className="settings-button" onClick={() => setLoadVersion((version) => version + 1)}>Retry</button>
+          </div>
+        ) : <p role="status">Loading Viewer settings…</p>}
+      </main>
+    );
+  }
+  return (
+    <Dashboard key={settings.source_id} settings={settings} onSaved={saved}
+      sync={sync?.source_id === settings.source_id ? sync : null}
+      syncError={syncError} refreshSync={refresh} />
+  );
+}
+
+function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
+  settings: Settings;
+  onSaved: (value: Settings) => void;
+  sync: SyncStatus | null;
+  syncError: string;
+  refreshSync: () => void;
+}) {
   const pageName = () =>
     ["overview", "atlas", "calendar", "settings"].includes(
       location.hash.slice(1),
@@ -210,7 +285,7 @@ export default function App() {
       }
     }),
     [unit, setUnit] = useState(stored("viewer-time-unit", "hours"));
-  const [zone, setZone] = useState("UTC"),
+  const [zone, setZone] = useState(settings.source_timezone),
     today = localDay(new Date().toISOString(), zone);
   const [preset, setPreset] = useState("week"),
     [start, setStart] = useState(shift(today, -7)),
@@ -224,7 +299,6 @@ export default function App() {
       rankings: Rankings;
       activity: Activity;
       comparison: Comparison;
-      sync: SyncStatus;
     } | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -239,6 +313,11 @@ export default function App() {
   const [detail, setDetail] = useState<string | null>(null),
     [zoneDraft, setZoneDraft] = useState(zone),
     [dateError, setDateError] = useState("");
+  const [editingArtwork, setEditingArtwork] = useState<{
+    kind: "album" | "artist"; title: string; reference: string;
+  } | null>(null);
+  const ready = !!sync?.coverage.covered_from;
+  const dataRevision = sync?.data_revision;
   const validDates =
     /^\d{4}-\d{2}-\d{2}$/.test(start) &&
     /^\d{4}-\d{2}-\d{2}$/.test(end) &&
@@ -250,6 +329,7 @@ export default function App() {
       setPage(pageName());
       setDetail(null);
       setSelected(null);
+      setEditingArtwork(null);
     };
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
@@ -262,27 +342,34 @@ export default function App() {
     keep("viewer-time-unit", unit);
   }, [unit]);
   useEffect(() => {
-    if (!validDates) {
-      setData(null);
+    if (preset === "custom") return;
+    setEnd(today);
+    setStart(preset === "month" ? today.slice(0, 7) + "-01"
+      : preset === "year" ? today.slice(0, 4) + "-01-01"
+      : shift(today, -7));
+  }, [today, preset]);
+  useEffect(() => {
+    setDetail(null);
+    setData(null);
+    setWeekOffset(0);
+  }, [start, end, zone]);
+  useEffect(() => {
+    if (!ready || !validDates) {
       setBusy(false);
       return;
     }
     const abort = new AbortController();
-    setDetail(null);
     setBusy(true);
-    setData(null);
     setError("");
-    setWeekOffset(0);
     Promise.all([
       get<Overview>("stats/overview", filters, abort.signal),
       get<Rankings>("stats/rankings", { ...filters, limit: 50 }, abort.signal),
       get<Activity>("stats/activity", filters, abort.signal),
       get<Comparison>("stats/comparison", filters, abort.signal),
-      get<SyncStatus>("sync/status", {}, abort.signal),
     ])
-      .then(([overview, rankings, activity, comparison, sync]) =>
-        setData({ overview, rankings, activity, comparison, sync }),
-      )
+      .then(([overview, rankings, activity, comparison]) => {
+        if (!abort.signal.aborted) setData({ overview, rankings, activity, comparison });
+      })
       .catch((e) => {
         if (!abort.signal.aborted)
           setError(e instanceof Error ? e.message : "Unable to load history.");
@@ -291,7 +378,7 @@ export default function App() {
         if (!abort.signal.aborted) setBusy(false);
       });
     return () => abort.abort();
-  }, [start, end, zone, reload]);
+  }, [start, end, zone, reload, ready, dataRevision]);
   const chartEnd = shift(end, -weekOffset * 7),
     chartStart = shift(chartEnd, -7) < start ? start : shift(chartEnd, -7);
   const monthStart = month + "-01",
@@ -308,15 +395,16 @@ export default function App() {
     null,
   );
   useEffect(() => {
-    if (page === "settings" || (page !== "calendar" && !validDates)) {
-      setRows(null);
+    setRows(null);
+    setCalendarActivity(null);
+  }, [page, historyStart, historyEnd, zone]);
+  useEffect(() => {
+    if (!ready || page === "settings" || (page !== "calendar" && !validDates)) {
       return;
     }
     const abort = new AbortController();
-    setRows(null);
     setHistoryError("");
     setProgress(0);
-    setCalendarActivity(null);
     const f = {
       start_date: historyStart,
       end_date: historyEnd,
@@ -329,8 +417,10 @@ export default function App() {
         : Promise.resolve(null),
     ])
       .then(([items, activity]) => {
-        setRows(items);
-        setCalendarActivity(activity);
+        if (!abort.signal.aborted) {
+          setRows(items);
+          setCalendarActivity(activity);
+        }
       })
       .catch((e) => {
         if (!abort.signal.aborted)
@@ -339,20 +429,21 @@ export default function App() {
           );
       });
     return () => abort.abort();
-  }, [page, historyStart, historyEnd, zone, reload]);
+  }, [page, historyStart, historyEnd, zone, reload, ready, dataRevision]);
   useEffect(() => {
-    if (!validDates) {
-      setFeed(null);
+    setFeed(null);
+  }, [start, end, zone, query, page]);
+  useEffect(() => {
+    if (!ready || page !== "overview" || !validDates) {
       setFeedBusy(false);
       return;
     }
     const abort = new AbortController();
-    setFeed(null);
     setFeedError("");
     setFeedBusy(true);
     const timer = setTimeout(() => {
       get<History>("listens", { ...filters, q: query, limit: 20 }, abort.signal)
-        .then(setFeed)
+        .then((result) => { if (!abort.signal.aborted) setFeed(result); })
         .catch((e) => {
           if (!abort.signal.aborted)
             setFeedError(e instanceof Error ? e.message : "Search failed.");
@@ -365,20 +456,11 @@ export default function App() {
       clearTimeout(timer);
       abort.abort();
     };
-  }, [start, end, zone, query, reload]);
+  }, [start, end, zone, query, reload, page, ready, dataRevision]);
   function choosePreset(value: string) {
     setPreset(value);
     setDetail(null);
     setSelected(null);
-    if (value === "custom") return;
-    setEnd(today);
-    setStart(
-      value === "month"
-        ? today.slice(0, 7) + "-01"
-        : value === "year"
-          ? today.slice(0, 4) + "-01-01"
-          : shift(today, -7),
-    );
   }
   async function more() {
     if (!feed?.next_cursor || feedBusy) return;
@@ -426,13 +508,13 @@ export default function App() {
         className="custom-dates"
         onSubmit={(e) => {
           e.preventDefault();
-          try {
-            new Intl.DateTimeFormat("en", { timeZone: zoneDraft }).format();
-            setZone(zoneDraft);
+          const selected = zoneDraft.trim();
+          if (validZone(selected)) {
+            setZone(selected);
             setDateError("");
-          } catch {
+          } else {
             setDateError(
-              "Enter a valid IANA timezone, such as UTC or Europe/Helsinki.",
+              "Enter an IANA timezone, UTC, or a fixed offset such as +02:00.",
             );
           }
         }}
@@ -482,7 +564,43 @@ export default function App() {
       </form>
     );
   }
-  const neutral = (title: string) => <Sleeve title={title} />;
+  const calendarAlbums = useMemo(() => {
+    const result = new Map<string, ReturnType<typeof topAlbum>>();
+    if (page !== "calendar" || !rows || !calendarActivity) return result;
+    const grouped = new Map<string, Listen[]>();
+    for (const row of rows) {
+      const date = localDay(row.played_at, zone);
+      const list = grouped.get(date) ?? [];
+      list.push(row);
+      grouped.set(date, list);
+    }
+    for (const date of calendarActivity.days) result.set(date.date, topAlbum(grouped.get(date.date) ?? []));
+    return result;
+  }, [page, rows, calendarActivity, zone]);
+  const atlasNodes = useMemo(() => page === "atlas" && rows ? artists(rows).slice(0, 24) : [], [page, rows]);
+  const activeArtist = atlasNodes.find((artist) => artist.name === selectedArtist) ?? atlasNodes[0];
+  const albumIDs = page === "overview"
+    ? feed?.items.filter((row) => row.album).map((row) => row.id) ?? []
+    : Array.from(calendarAlbums.values()).flatMap((album) => album ? [album.listenID] : []);
+  const artistNames = page === "overview"
+    ? data?.rankings.artists.slice(0, 6).map((artist) => artist.artist) ?? []
+    : activeArtist ? [activeArtist.name] : [];
+  const artwork = useArtwork(settings.source_id, settings.online_artwork, albumIDs, artistNames, dataRevision);
+  const currentArtwork = editingArtwork
+    ? artwork.batch[editingArtwork.kind === "album" ? "albums" : "artists"][editingArtwork.reference]
+    : undefined;
+  function editableArtwork(kind: "album" | "artist", title: string, reference: string, large = false) {
+    const item = artwork.batch[kind === "album" ? "albums" : "artists"][reference];
+    const image = <ArtworkImage title={title} kind={kind} item={item} large={large} />;
+    return (
+      <div className="editable-artwork">
+        {item ? <button className="artwork-button" aria-label={`Edit artwork for ${title}`}
+          onClick={() => setEditingArtwork({ kind, title, reference })}>{image}</button> : image}
+        {kind === "artist" && <PhotoCredit item={item} />}
+      </div>
+    );
+  }
+  const syncDetails = <SyncDetails status={sync} error={syncError} zone={settings.source_timezone} refresh={refreshSync} />;
   return (
     <>
       <a className="skip" href="#main">
@@ -513,6 +631,18 @@ export default function App() {
             <div className="page-heading">
               <h1>Settings</h1>
             </div>
+            <section className="settings-panel">
+              <h2>Maloja source</h2>
+              <p>A different server URL or source timezone uses a separate history database.</p>
+              <SourceForm settings={settings} onSaved={onSaved} />
+            </section>
+            <section className="settings-panel">
+              <h2>Sync</h2>
+              <p>Automatic sync runs every {settings.sync_interval_seconds >= 60
+                ? `${fmt(settings.sync_interval_seconds / 60)} minutes`
+                : `${fmt(settings.sync_interval_seconds)} seconds`} while Viewer is running.</p>
+              {syncDetails}
+            </section>
             <section className="appearance">
               <h2>Theme</h2>
               <fieldset className="theme-options">
@@ -562,6 +692,14 @@ export default function App() {
               </fieldset>
             </section>
           </>
+        ) : !ready ? (
+          <section className="settings-panel import-panel" aria-label="Initial history import">
+            <h1>Importing listening history</h1>
+            {sync?.state !== "error" && !syncError && <progress aria-label="Import in progress" />}
+            <p>Overview opens after the first date window commits.</p>
+            {syncDetails}
+            <a className="settings-link" href="#settings">Edit Maloja settings</a>
+          </section>
         ) : (
           <>
             <div className="page-heading">
@@ -593,14 +731,11 @@ export default function App() {
                     <option value="year">This year, completed days</option>
                     <option value="custom">Custom dates</option>
                   </select>
-                  <button onClick={() => setReload((n) => n + 1)}>
-                    Refresh
-                  </button>
                 </div>
               )}
             </div>
             {dateForm(page === "calendar")}
-            {busy && (
+            {busy && !data && (
               <p role="status" className="notice">
                 Loading imported statistics…
               </p>
@@ -611,42 +746,14 @@ export default function App() {
                 <button onClick={() => setReload((n) => n + 1)}>Retry</button>
               </p>
             )}
-            {data && (
-              <section className="sync-notice" aria-label="Import coverage">
-                <strong>
-                  {data.sync.state === "error"
-                    ? "Maloja refresh failed; showing committed history"
-                    : data.sync.state === "syncing"
-                      ? "Import in progress"
-                      : "Imported listening history"}
-                </strong>
-                <span>
-                  Last success:{" "}
-                  {data.sync.last_success_at
-                    ? new Date(data.sync.last_success_at).toLocaleString(
-                        undefined,
-                        { timeZone: zone },
-                      )
-                    : "Not imported yet"}{" "}
-                  · Scanned through:{" "}
-                  {data.sync.coverage.covered_to || "Not scanned"}
-                </span>
-                {data.sync.last_error && (
-                  <span>{data.sync.last_error.message}</span>
-                )}
-                {data.sync.backfill_pending && (
-                  <span>Older history is still being imported.</span>
-                )}
-                {data.activity.days.some(
-                  (d) => d.scan_status !== "scanned",
-                ) && (
-                  <span>
-                    Selected totals are provisional: this range includes partial
-                    or unscanned dates.
-                  </span>
-                )}
-              </section>
-            )}
+            <section className="sync-notice" aria-label="Import coverage">
+              {syncDetails}
+              {(page === "calendar" ? calendarActivity?.days : data?.activity.days)?.some(
+                (day) => day.scan_status !== "scanned",
+              ) && (
+                <span>Selected totals include only imported history. Partial and unscanned dates are marked below.</span>
+              )}
+            </section>
             {page === "overview" && data && summary && (
               <>
                 <section className="stat-grid">
@@ -820,6 +927,7 @@ export default function App() {
                       data.rankings.artists.slice(0, 6).map((a, i) => (
                         <div className="rotation-row" key={a.artist}>
                           <span>{i + 1}</span>
+                          {editableArtwork("artist", a.artist, a.artist)}
                           <span className="rotation-name">
                             <strong>{a.artist}</strong>
                           </span>
@@ -857,11 +965,11 @@ export default function App() {
                   {feed?.items.map((row) => (
                     <div className="live-feed-row" key={row.id}>
                       <time dateTime={row.played_at}>
-                        {new Date(row.played_at).toLocaleString(undefined, {
-                          timeZone: zone,
-                        })}
+                        {localTimestamp(row.played_at, zone)}
                       </time>
-                      {neutral(row.album || row.title)}
+                      {row.album
+                        ? editableArtwork("album", row.album, row.id)
+                        : <ArtworkImage title={row.title} />}
                       <span>
                         <strong>{row.title}</strong>
                         <small>{row.artists.join(" · ")}</small>
@@ -903,10 +1011,9 @@ export default function App() {
             {page === "atlas" &&
               rows !== null &&
               (() => {
-                const nodes = artists(rows).slice(0, 24),
+                const nodes = atlasNodes,
                   edges = connections(rows),
-                  active =
-                    nodes.find((a) => a.name === selectedArtist) || nodes[0],
+                  active = activeArtist,
                   points = new Map(
                     nodes.map((a, i) => [
                       a.name,
@@ -930,9 +1037,7 @@ export default function App() {
                   <>
                     <p className="notice">
                       Up to 24 most-played artists in the selected range. Lines
-                      represent shared artist credits in imported listens; they
-                      are not recommendations. Artwork and genres are not
-                      supplied by the current API.
+                      represent shared artist credits in imported listens.
                     </p>
                     {nodes.length === 0 ? (
                       <p className="empty">
@@ -992,6 +1097,7 @@ export default function App() {
                         </section>
                         <aside className="atlas-detail">
                           <h2>{active?.name}</h2>
+                          {active && editableArtwork("artist", active.name, active.name, true)}
                           <ArtistList
                             rows={rows}
                             names={active ? [active.name] : []}
@@ -1031,9 +1137,7 @@ export default function App() {
                   </h2>
                 </div>
                 <p className="notice">
-                  Album names come from imported listens. The API does not
-                  provide artwork; neutral sleeves identify albums without
-                  inventing images. Unscanned dates are unavailable, not zero.
+                  A date shows its most-played album when Maloja supplies an album.
                 </p>
                 <div className="calendar-layout">
                   <section className="month-view">
@@ -1057,11 +1161,7 @@ export default function App() {
                         ),
                       )}
                       {calendarActivity?.days.map((day) => {
-                        const list =
-                            rows?.filter(
-                              (r) => localDay(r.played_at, zone) === day.date,
-                            ) || [],
-                          album = topAlbum(list);
+                        const album = calendarAlbums.get(day.date);
                         return (
                           <button
                             key={day.date}
@@ -1079,7 +1179,7 @@ export default function App() {
                             ) : rows === null ? (
                               <span>Loading…</span>
                             ) : album ? (
-                              <Sleeve title={album.title} />
+                              <ArtworkImage title={album.title} item={artwork.batch.albums[album.listenID]} />
                             ) : (
                               <span>
                                 {day.plays === 0
@@ -1098,16 +1198,13 @@ export default function App() {
                   <aside className="calendar-detail">
                     {selected && rows ? (
                       (() => {
-                        const list = rows.filter(
-                            (r) => localDay(r.played_at, zone) === selected,
-                          ),
-                          album = topAlbum(list);
+                        const album = calendarAlbums.get(selected);
                         return (
                           <>
                             <h2>{label(selected)}</h2>
                             {album ? (
                               <>
-                                <Sleeve title={album.title} large />
+                                {editableArtwork("album", album.title, album.listenID, true)}
                                 <h3>{album.title}</h3>
                                 <p>
                                   {album.artists.join(" · ")} · {album.plays}{" "}
@@ -1138,9 +1235,6 @@ export default function App() {
       </main>
       <footer className="app-footer">
         <span>Maloja Viewer · Imported history</span>
-        <span>
-          Read-only · Metadata unavailable when not supplied by the API
-        </span>
       </footer>
       {detail && rows && (
         <Details
@@ -1156,6 +1250,13 @@ export default function App() {
           onClose={() => setDetail(null)}
           unit={unit}
         />
+      )}
+      {editingArtwork && currentArtwork && (
+        <Dialog title={`Artwork for ${editingArtwork.title}`} onClose={() => setEditingArtwork(null)}>
+          <ArtworkEditor title={editingArtwork.title} kind={editingArtwork.kind}
+            item={currentArtwork} sourceID={settings.source_id}
+            onSaved={() => { setEditingArtwork(null); artwork.refresh(); }} />
+        </Dialog>
       )}
     </>
   );

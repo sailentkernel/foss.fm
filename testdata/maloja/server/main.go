@@ -23,7 +23,8 @@ type track struct {
 }
 
 type album struct {
-	Title string `json:"albumtitle"`
+	Title   string   `json:"albumtitle"`
+	Artists []string `json:"artists"`
 }
 
 type scrobble struct {
@@ -35,10 +36,11 @@ type scrobble struct {
 func seconds(value int) *int { return &value }
 
 func fixtureRows(times []int64) []scrobble {
+	release := &album{"Folded Maps", []string{"Glass Harbor"}}
 	return []scrobble{
-		{times[0], track{"Paper Satellites", []string{"Glass Harbor", "North Circuit"}, &album{"Folded Maps"}, 180}, seconds(120)},
+		{times[0], track{"Paper Satellites", []string{"Glass Harbor", "North Circuit"}, release, 180}, seconds(120)},
 		{times[1], track{"Quiet Relay", []string{"Glass Harbor"}, nil, 210}, nil},
-		{times[2], track{"Paper Satellites", []string{"North Circuit", "Glass Harbor"}, &album{"Folded Maps"}, 180}, seconds(150)},
+		{times[2], track{"Paper Satellites", []string{"North Circuit", "Glass Harbor"}, release, 180}, seconds(150)},
 	}
 }
 
@@ -64,7 +66,7 @@ func main() {
 	})
 	mux.HandleFunc("GET "+prefix+"serverinfo", func(w http.ResponseWriter, _ *http.Request) {
 		write(w, http.StatusOK, map[string]any{
-			"name": "Fixture Maloja", "version": []string{"3", "2", "9"}, "versionstring": "3.2.9",
+			"name": "Fixture Maloja", "version": []string{"3", "2", "6"}, "versionstring": "3.2.6",
 			"db_status": map[string]bool{"healthy": true, "rebuildinprogress": false, "complete": true},
 		})
 	})
@@ -72,9 +74,10 @@ func main() {
 		q := r.URL.Query()
 		from, startErr := time.Parse("2006/01/02", q.Get("from"))
 		until, endErr := time.Parse("2006/01/02", q.Get("until"))
+		all := !q.Has("from") && !q.Has("until")
 		page, pageErr := strconv.Atoi(q.Get("page"))
 		size, sizeErr := strconv.Atoi(q.Get("perpage"))
-		if startErr != nil || endErr != nil || until.Before(from) || pageErr != nil ||
+		if (!all && (startErr != nil || endErr != nil || until.Before(from))) || pageErr != nil ||
 			sizeErr != nil || page < 0 || size < 1 || size > 5000 || q.Get("reverse") != "yes" {
 			write(w, http.StatusBadRequest, map[string]any{"status": "error"})
 			return
@@ -90,7 +93,7 @@ func main() {
 			if edit && i == 0 {
 				row.Track.Title = "Paper Satellites (Edit)"
 			}
-			if start <= row.Time && row.Time < end {
+			if all || (start <= row.Time && row.Time < end) {
 				matches = append(matches, row)
 			}
 		}
@@ -126,8 +129,12 @@ func main() {
 			"pagination": map[string]any{"page": page, "perpage": size, "next_page": next, "prev_page": prev},
 		})
 	})
-	log.Printf("Maloja fixture listening on 127.0.0.1:42010%s", prefix)
-	log.Fatal((&http.Server{Addr: "127.0.0.1:42010", Handler: mux, ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
+	addr := os.Getenv("FIXTURE_LISTEN_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:42010"
+	}
+	log.Printf("Maloja fixture listening on %s%s", addr, prefix)
+	log.Fatal((&http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
 }
 
 func write(w http.ResponseWriter, status int, body any) {

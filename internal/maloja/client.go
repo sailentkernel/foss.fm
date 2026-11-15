@@ -49,17 +49,26 @@ func (c *Client) ServerInfo(ctx context.Context) (ServerInfo, error) {
 		return info, &Error{Code: "upstream_contract"}
 	}
 	if !*info.DBStatus.Healthy || !*info.DBStatus.Complete {
-		return info, &Error{Code: "upstream_unavailable"}
+		return info, &Error{Code: "upstream_not_ready"}
 	}
 	return info, nil
 }
 
 // ScrobblesPage takes inclusive civil dates represented as calendar values.
 func (c *Client) ScrobblesPage(ctx context.Context, from, until time.Time, page, perPage int) (Page, error) {
-	query := url.Values{
+	return c.scrobblesPage(ctx, url.Values{
 		"from": {from.Format("2006/01/02")}, "until": {until.Format("2006/01/02")},
-		"page": {strconv.Itoa(page)}, "perpage": {strconv.Itoa(perPage)}, "reverse": {"yes"},
-	}
+	}, page, perPage)
+}
+
+func (c *Client) LatestPage(ctx context.Context) (Page, error) {
+	return c.scrobblesPage(ctx, url.Values{}, 0, 1)
+}
+
+func (c *Client) scrobblesPage(ctx context.Context, query url.Values, page, perPage int) (Page, error) {
+	query.Set("page", strconv.Itoa(page))
+	query.Set("perpage", strconv.Itoa(perPage))
+	query.Set("reverse", "yes")
 	var result Page
 	if err := c.read(ctx, "scrobbles", query, &result); err != nil {
 		return result, err

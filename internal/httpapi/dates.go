@@ -28,9 +28,9 @@ func selectDates(query url.Values, defaultStats bool, now time.Time) (*selection
 	if query.Has("timezone") {
 		name = query.Get("timezone")
 	}
-	zone, err := calendar.LoadZone(name)
+	zone, err := calendar.LoadSourceZone(name)
 	if err != nil {
-		return nil, errors.New("timezone must be UTC or a valid IANA timezone.")
+		return nil, errors.New("timezone must be UTC, an IANA timezone, or a fixed offset such as +02:00.")
 	}
 	if query.Has("start_date") != query.Has("end_date") {
 		return nil, errors.New("Supply both start_date and end_date.")

@@ -20,7 +20,7 @@ func TestReplaceWindowPreservesMultiplicityAndRollsBack(t *testing.T) {
 		return db
 	}
 	db := open()
-	if err := db.InitializeSource(ctx, "http://fixture", "UTC", 0, nil); err != nil {
+	if err := db.SaveSource(ctx, SourceIdentity{"http://fixture", "UTC"}, SourceSettings{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	day := time.Unix(0, 0).UTC()
@@ -75,41 +75,50 @@ func TestReplaceWindowPreservesMultiplicityAndRollsBack(t *testing.T) {
 	}
 }
 
-func TestFloorCanOnlyMoveEarlierForSameSource(t *testing.T) {
+func TestFloorChangesRetainRowsAndRejectOtherSources(t *testing.T) {
 	ctx := t.Context()
 	db, err := Open(ctx, filepath.Join(t.TempDir(), "listen.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, input := range []struct {
-		url, zone                     string
-		defaultFloor, requested, want int64
-		reject                        bool
-	}{
-		{"http://fixture/a", "UTC", 10, 0, 10, false},
-		{"http://fixture/a", "UTC", 30, 0, 10, false},
-		{"http://fixture/a", "UTC", 30, 40, 10, false},
-		{"http://fixture/a", "UTC", 30, 5, 5, false},
-		{"http://fixture/b", "UTC", 30, 3, 5, true},
-		{"http://fixture/a", "Europe/Helsinki", 30, 3, 5, true},
-	} {
-		var requested *int64
-		if input.requested != 0 {
-			requested = &input.requested
+	id := SourceIdentity{"http://fixture/a", "UTC"}
+	save := func(floor int64) {
+		t.Helper()
+		if err := db.SaveSource(ctx, id, SourceSettings{}, floor); err != nil {
+			t.Fatal(err)
 		}
-		err := db.InitializeSource(ctx, input.url, input.zone, input.defaultFloor, requested)
-		if (err != nil) != input.reject {
-			t.Fatalf("unexpected configured-source result for %v: %v", input, err)
-		}
-		checkpoint, err := db.LoadSyncCheckpoint(ctx)
-		if err != nil || checkpoint.ImportStartAt != input.want {
-			t.Fatalf("checkpoint %#v: %v", checkpoint, err)
+	}
+	save(0)
+	day := time.Unix(0, 0).UTC()
+	w := Window{Kind: "initial", From: day, Until: day, Start: 0, End: 100}
+	if err := db.SavePendingWindow(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CommitWindow(ctx, w, []ListenInput{
+		{PlayedAtUnix: 10, Title: "Paper Satellites", Artists: []string{"Glass Harbor"}},
+		{PlayedAtUnix: 30, Title: "Quiet Relay", Artists: []string{"North Circuit"}},
+	}, 100); err != nil {
+		t.Fatal(err)
+	}
+	save(20)
+	save(0)
+	var retained int
+	if err := db.db.QueryRowContext(ctx, "SELECT count(*) FROM listens").Scan(&retained); err != nil || retained != 2 {
+		t.Fatalf("floor change discarded cached rows: %d, %v", retained, err)
+	}
+	page, err := db.ListListens(ctx, ListenQuery{Limit: 10})
+	if err != nil || len(page.Items) != 1 || *page.Coverage.From != 20 {
+		t.Fatalf("floor incorrectly exposed unscanned rows: %+v, %v", page, err)
+	}
+	for _, different := range []SourceIdentity{{"http://fixture/b", "UTC"}, {id.URL, "Europe/Helsinki"}} {
+		if err := db.SaveSource(ctx, different, SourceSettings{}, 0); err == nil {
+			t.Fatal("accepted a source change within an existing database")
 		}
 	}
 }
 
-func TestInitializeExistingSourceWithWritesDisabled(t *testing.T) {
+func TestReadExistingSourceWithWritesDisabled(t *testing.T) {
 	ctx := t.Context()
 	db, err := Open(ctx, filepath.Join(t.TempDir(), "viewer.db"))
 	if err != nil {
@@ -117,15 +126,14 @@ func TestInitializeExistingSourceWithWritesDisabled(t *testing.T) {
 	}
 	defer db.Close()
 	db.db.SetMaxOpenConns(1)
-	if err := db.InitializeSource(ctx, "http://fixture", "UTC", 10, nil); err != nil {
+	if err := db.SaveSource(ctx, SourceIdentity{"http://fixture", "UTC"}, SourceSettings{}, 10); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.db.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
 		t.Fatal(err)
 	}
-	later := int64(20)
-	if err := db.InitializeSource(ctx, "http://fixture", "UTC", 30, &later); err != nil {
-		t.Fatal(err)
+	if saved, err := db.LoadSourceSettings(ctx); err != nil || saved == nil {
+		t.Fatalf("could not read stored settings: %+v, %v", saved, err)
 	}
 	if err := db.CheckReady(ctx); err != nil {
 		t.Fatal(err)

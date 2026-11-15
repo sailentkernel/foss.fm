@@ -5,15 +5,42 @@ export const shift = (key: string, n: number) => {
   return d.toISOString().slice(0, 10);
 };
 export function localDay(instant: string, zone: string) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: zone,
+  const parts = dateFormat(instant, zone, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(new Date(instant));
+  }, "en-CA");
   return ["year", "month", "day"]
-    .map((k) => parts.find((p) => p.type === k)!.value)
+    .map((k) => parts.find((p) => p.type === k)!.value.padStart(k === "year" ? 4 : 2, "0"))
     .join("-");
+}
+
+export function validZone(zone: string) {
+  if (/^[+-](0\d|1\d|2[0-3]):[0-5]\d$/.test(zone)) return true;
+  if (!zone || zone === "Local" || /^[+-]/.test(zone)) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function dateFormat(
+  instant: string, zone: string, options: Intl.DateTimeFormatOptions, locale?: string,
+) {
+  const date = new Date(instant);
+  if (/^[+-]\d\d:\d\d$/.test(zone)) {
+    const minutes = Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4));
+    date.setTime(date.getTime() + (zone[0] === "-" ? -minutes : minutes) * 60000);
+    zone = "UTC";
+  }
+  return new Intl.DateTimeFormat(locale, { ...options, timeZone: zone }).formatToParts(date);
+}
+
+export function localTimestamp(instant: string, zone: string) {
+  return dateFormat(instant, zone, { dateStyle: "medium", timeStyle: "short" })
+    .map((part) => part.value).join("");
 }
 export const label = (date: string) =>
   new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", {
@@ -82,14 +109,16 @@ export function segments(rows: Listen[]) {
 export function topAlbum(rows: Listen[]) {
   const albums = new Map<
     string,
-    { title: string; artists: string[]; plays: number }
+    { title: string; artists: string[]; plays: number; listenID: string }
   >();
   for (const row of rows) {
     if (row.album === null) continue;
-    const key = JSON.stringify([row.album, row.artists]),
+    const credits = row.album_artists ?? row.artists;
+    const key = row.release_mbid ?? JSON.stringify([row.album, credits]),
       a = albums.get(key) || {
         title: row.album,
-        artists: row.artists,
+        artists: credits,
+        listenID: row.id,
         plays: 0,
       };
     a.plays++;

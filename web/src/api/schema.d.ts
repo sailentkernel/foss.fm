@@ -158,6 +158,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the source settings and server-side sync interval */
+        get: operations["getSettings"];
+        /** Save settings and select the corresponding history database */
+        put: operations["saveSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check native Maloja server readiness and validate the first page of scrobbles */
+        post: operations["testConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sync/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request an immediate server-side sync */
+        post: operations["requestSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sync/status": {
         parameters: {
             query?: never;
@@ -178,10 +230,135 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/artwork/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read artwork for history on screen and queue eligible lookups */
+        post: operations["lookupArtwork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/artwork/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upload, hide, pin a MusicBrainz ID, or restore automatic artwork */
+        put: operations["overrideArtwork"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/artwork/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve a cached or locally uploaded image */
+        get: operations["getArtworkImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        SettingsInput: {
+            /**
+             * Format: uri
+             * @description HTTP or HTTPS Maloja base URL without credentials, query or fragment.
+             */
+            source_url: string;
+            /** @description The upstream Maloja timezone as UTC, an IANA name, or ±HH:MM. */
+            source_timezone: string;
+            /**
+             * Format: date
+             * @description Oldest source-local day to import. Leave blank for the seven most recent completed days plus elapsed time today.
+             */
+            import_start_date?: string | null;
+            /**
+             * @description Allow server-side lookup of artist names, album titles and credits, and public identifiers.
+             * @default false
+             */
+            online_artwork: boolean;
+        };
+        Settings: {
+            configured: boolean;
+            /** @description Stable source identifier, or an empty string before setup. */
+            source_id: string;
+            source_url: string;
+            source_timezone: string;
+            /** Format: date */
+            import_start_date: string | null;
+            online_artwork: boolean;
+            /** @default 600 */
+            sync_interval_seconds: number;
+        };
+        SourceID: string;
+        ArtworkKey: string;
+        ArtworkBatch: {
+            albums: {
+                [key: string]: components["schemas"]["ArtworkItem"];
+            };
+            artists: {
+                [key: string]: components["schemas"]["ArtworkItem"];
+            };
+        };
+        ArtworkItem: {
+            key: components["schemas"]["ArtworkKey"];
+            /** @enum {string} */
+            mode: "auto" | "local" | "hidden";
+            /** @enum {string} */
+            state: "pending" | "ready" | "missing" | "retrying" | "hidden" | "disabled";
+            /** @description Same-origin cached image. */
+            image_url: string | null;
+            /** @description Photo creator or requested attribution when available. */
+            credit: string;
+            license: string;
+            license_url: string;
+            /** @description Commons file page or MusicBrainz release. */
+            source_url: string;
+            /** @description Local MusicBrainz ID pin or an empty string. */
+            musicbrainz_id: string;
+        };
+        ArtworkOverride: {
+            source_id: components["schemas"]["SourceID"];
+            key: components["schemas"]["ArtworkKey"];
+            /** @enum {string} */
+            action: "upload" | "hide" | "pin" | "reset";
+            /**
+             * Format: byte
+             * @description JPEG or PNG up to 2 MiB required for upload.
+             */
+            image_base64?: string;
+            /**
+             * Format: uuid
+             * @description Release or artist ID required for pin.
+             */
+            musicbrainz_id?: string;
+        };
         Health: {
             /** @enum {string} */
             status: "ok";
@@ -216,6 +393,12 @@ export interface components {
             title: string;
             artists: components["schemas"]["ArtistCredits"];
             album: string | null;
+            album_artists?: components["schemas"]["ArtistCredits"];
+            /**
+             * Format: uuid
+             * @description MusicBrainz release ID when present in source metadata.
+             */
+            release_mbid?: string;
             /** Format: int64 */
             duration_seconds: number | null;
         };
@@ -314,28 +497,39 @@ export interface components {
              * @enum {string}
              */
             state: "idle" | "syncing" | "error";
+            source_id: components["schemas"]["SourceID"];
+            /**
+             * Format: int64
+             * @description Increments on every committed window or coverage change. Scoped to the source.
+             */
+            data_revision: number;
             import_start_at: components["schemas"]["Instant"];
             coverage: components["schemas"]["Coverage"];
             /** @description True until scanned coverage reaches import_start_at. */
             backfill_pending: boolean;
-            /** @description Effective UTC window being scanned, inclusive start and exclusive end. Null outside a window scan, including during the readiness check. */
+            /** @description Current or retrying window. Source-local dates are inclusive. UTC start is inclusive and UTC end is exclusive. */
             active_window: {
+                /** @enum {string} */
+                kind: "initial" | "poll" | "backfill" | "rescan";
+                from_date: components["schemas"]["CalendarDate"];
+                until_date: components["schemas"]["CalendarDate"];
                 start_at: components["schemas"]["Instant"];
                 end_at: components["schemas"]["Instant"];
             } | null;
             last_attempt_at: components["schemas"]["NullableInstant"];
             last_success_at: components["schemas"]["NullableInstant"];
+            retry_at: components["schemas"]["NullableInstant"];
             /** @description Most recent sanitized sync error. Retained during a retry and cleared after a window commit. */
             last_error: {
                 /** @enum {string} */
-                code: "upstream_unavailable" | "upstream_auth" | "upstream_contract" | "unstable_window" | "store_unavailable";
+                code: "upstream_unavailable" | "upstream_not_ready" | "upstream_auth" | "upstream_contract" | "unstable_window" | "store_unavailable";
                 message: string;
             } | null;
         };
         ErrorResponse: {
             error: {
                 /** @enum {string} */
-                code: "invalid_query" | "not_found" | "method_not_allowed" | "store_unavailable" | "internal_error";
+                code: "invalid_query" | "not_found" | "method_not_allowed" | "store_unavailable" | "internal_error" | "forbidden" | "setup_required" | "sync_busy" | "source_changed" | "upstream_unavailable" | "upstream_not_ready" | "upstream_auth" | "upstream_contract";
                 message: string;
             };
         };
@@ -392,6 +586,15 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
+        /** @description Setup is required, the source changed, or a sync is already queued, active or throttled. */
+        SourceConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
     };
     parameters: {
         /**
@@ -405,7 +608,7 @@ export interface components {
          */
         EndDate: components["schemas"]["CalendarDate"];
         /**
-         * @description IANA timezone name or UTC. Unknown names, Local and numeric offsets are invalid.
+         * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
          * @example Europe/Helsinki
          */
         Timezone: string;
@@ -497,7 +700,7 @@ export interface operations {
                  */
                 end_date?: components["parameters"]["EndDate"];
                 /**
-                 * @description IANA timezone name or UTC. Unknown names, Local and numeric offsets are invalid.
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
                  * @example Europe/Helsinki
                  */
                 timezone?: components["parameters"]["Timezone"];
@@ -545,7 +748,7 @@ export interface operations {
                  */
                 end_date?: components["parameters"]["EndDate"];
                 /**
-                 * @description IANA timezone name or UTC. Unknown names, Local and numeric offsets are invalid.
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
                  * @example Europe/Helsinki
                  */
                 timezone?: components["parameters"]["Timezone"];
@@ -584,7 +787,7 @@ export interface operations {
                  */
                 end_date?: components["parameters"]["EndDate"];
                 /**
-                 * @description IANA timezone name or UTC. Unknown names, Local and numeric offsets are invalid.
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
                  * @example Europe/Helsinki
                  */
                 timezone?: components["parameters"]["Timezone"];
@@ -625,7 +828,7 @@ export interface operations {
                  */
                 end_date?: components["parameters"]["EndDate"];
                 /**
-                 * @description IANA timezone name or UTC. Unknown names, Local and numeric offsets are invalid.
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
                  * @example Europe/Helsinki
                  */
                 timezone?: components["parameters"]["Timezone"];
@@ -664,7 +867,7 @@ export interface operations {
                  */
                 end_date?: components["parameters"]["EndDate"];
                 /**
-                 * @description IANA timezone name or UTC. Unknown names, Local and numeric offsets are invalid.
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
                  * @example Europe/Helsinki
                  */
                 timezone?: components["parameters"]["Timezone"];
@@ -689,6 +892,128 @@ export interface operations {
             503: components["responses"]["StoreUnavailable"];
         };
     };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Persisted settings, or defaults for a blank installation. Credentials are server-side only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+        };
+    };
+    saveSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsInput"];
+            };
+        };
+        responses: {
+            /** @description Saved settings. A new source starts importing immediately. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    testConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uri */
+                    source_url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The native endpoints are healthy. An empty list is valid. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        has_scrobbles: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            /** @description Unreachable server, authentication failure, or incompatible response. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Maloja reported that its database is unready. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    requestSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Queued on the same worker that runs scheduled imports. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "accepted";
+                    };
+                };
+            };
+            409: components["responses"]["SourceConflict"];
+        };
+    };
     getSyncStatus: {
         parameters: {
             query?: never;
@@ -708,8 +1033,106 @@ export interface operations {
                 };
             };
             400: components["responses"]["InvalidQuery"];
+            409: components["responses"]["SourceConflict"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    lookupArtwork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    source_id: components["schemas"]["SourceID"];
+                    album_listen_ids?: string[];
+                    artists?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Results keyed by listen ID or credited artist name. Unknown history references are omitted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkBatch"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            409: components["responses"]["SourceConflict"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    overrideArtwork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtworkOverride"];
+            };
+        };
+        responses: {
+            /** @description Local artwork preference saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidQuery"];
+            /** @description Unknown artwork key. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["SourceConflict"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    getArtworkImage: {
+        parameters: {
+            query: {
+                source_id: components["schemas"]["SourceID"];
+                key: components["schemas"]["ArtworkKey"];
+                revision: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A validated JPEG or PNG. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            /** @description The image or revision is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["SourceConflict"];
         };
     };
 }

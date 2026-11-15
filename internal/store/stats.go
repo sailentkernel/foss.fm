@@ -23,7 +23,7 @@ func totals(ctx context.Context, tx *sql.Tx, bounds Bounds) (Totals, error) {
 	var result Totals
 	err := tx.QueryRowContext(ctx, `
 		WITH selected AS (
-			SELECT id, title, artists_json, duration_seconds FROM listens
+			SELECT id, title, artists_json, duration_seconds FROM covered_listens
 			WHERE played_at_epoch >= ? AND played_at_epoch < ?
 		)
 		SELECT count(*),
@@ -82,7 +82,7 @@ func (s *Store) ReadRankings(ctx context.Context, bounds Bounds, limit int) (res
 
 func rankedArtists(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]RankedArtist, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT artist, count(*) AS plays FROM listens JOIN listen_artists ON listen_id = id
+		SELECT artist, count(*) AS plays FROM covered_listens JOIN listen_artists ON listen_id = id
 		WHERE played_at_epoch >= ? AND played_at_epoch < ?
 		GROUP BY artist ORDER BY plays DESC, artist COLLATE BINARY LIMIT ?`, bounds.Start, bounds.End, limit)
 	if err != nil {
@@ -102,7 +102,7 @@ func rankedArtists(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([
 
 func rankedTracks(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]RankedTrack, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT title, artists_json, count(*) AS plays FROM listens
+		SELECT title, artists_json, count(*) AS plays FROM covered_listens
 		WHERE played_at_epoch >= ? AND played_at_epoch < ?
 		GROUP BY title, artists_json
 		ORDER BY plays DESC, title COLLATE BINARY, artists_json COLLATE viewer_artist_order LIMIT ?`,
@@ -202,7 +202,7 @@ func activityBounds(dates []DayBounds) Bounds {
 
 func activityCounts(ctx context.Context, tx *sql.Tx, bounds Bounds, zone *time.Location) (map[string]int64, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT played_at_epoch, count(*) FROM listens
+		SELECT played_at_epoch, count(*) FROM covered_listens
 		WHERE played_at_epoch >= ? AND played_at_epoch < ? GROUP BY played_at_epoch`, bounds.Start, bounds.End)
 	if err != nil {
 		return nil, err

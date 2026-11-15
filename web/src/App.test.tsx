@@ -11,50 +11,56 @@ import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { resolve } from "node:path";
 import App from "./App";
+import type { Settings } from "./api/client";
 const api = parse(
   readFileSync(resolve(process.cwd(), "../docs/openapi.yaml"), "utf8"),
 );
 const example = (path: string, key: string) =>
   api.paths["/api/v1/" + path].get.responses["200"].content["application/json"]
     .examples[key].value;
+const settings: Settings = {
+  configured: true,
+  source_id: example("sync/status", "idle").source_id,
+  source_url: "http://music.fixture",
+  source_timezone: "UTC",
+  import_start_date: null,
+  online_artwork: false,
+  sync_interval_seconds: 600,
+};
+const range = example("stats/overview", "threeDates").range;
+const historyPage = { ...example("listens/recent", "recent"), next_cursor: null, range };
+const defaults: Record<string, unknown> = {
+  "settings": settings,
+  "stats/overview": example("stats/overview", "threeDates"),
+  "stats/rankings": example("stats/rankings", "collaborations"),
+  "stats/activity": example("stats/activity", "threeDates"),
+  "stats/comparison": example("stats/comparison", "zeroBaseline"),
+  "sync/status": example("sync/status", "idle"),
+  "listens": historyPage,
+  "artwork/lookup": { albums: {}, artists: {} },
+};
+const apiPath = (url: string) => new URL(url, "http://localhost").pathname.replace("/api/v1/", "");
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+  headers: { "content-type": "application/json" },
+  status,
+});
+function mockTheme() {
+  vi.stubGlobal("THEMES", [{ id: "dark", label: "Signal", mode: "dark", colors: {} }]);
+  vi.stubGlobal("applyThemeChoice", () => ({ id: "dark" }));
+}
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  history.replaceState(null, "", "/");
+  localStorage.clear();
 });
 it("renders contract counts, null durations/metadata and cached data despite an upstream outage", async () => {
-  const range = example("stats/overview", "threeDates").range,
-    coverage = example("listens/recent", "recent").coverage;
-  const history = {
-    ...example("listens/recent", "recent"),
-    next_cursor: null,
-    range,
-  };
-  vi.stubGlobal("THEMES", [
-    { id: "dark", label: "Signal", mode: "dark", colors: {} },
-  ]);
-  vi.stubGlobal("applyThemeChoice", () => ({ id: "dark" }));
+  mockTheme();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string) => {
-      const path = new URL(input, "http://localhost").pathname.replace(
-        "/api/v1/",
-        "",
-      );
-      const body =
-        path === "listens"
-          ? history
-          : path === "sync/status"
-            ? example(path, "retryPending")
-            : path === "stats/overview"
-              ? example(path, "threeDates")
-              : path === "stats/rankings"
-                ? example(path, "collaborations")
-                : path === "stats/activity"
-                  ? example(path, "threeDates")
-                  : example("stats/comparison", "zeroBaseline");
-      return new Response(JSON.stringify(body), {
-        headers: { "content-type": "application/json" },
-      });
+      const path = apiPath(input);
+      return json(path === "sync/status" ? example(path, "retryPending") : defaults[path]);
     }),
   );
   render(<App />);
@@ -82,6 +88,86 @@ it("renders contract counts, null durations/metadata and cached data despite an 
   expect(document.querySelector(".stat-grid")?.textContent).toContain(
     "2 listens without duration",
   );
+});
+
+it("tests and saves a blank installation, then opens history during backfill", async () => {
+  mockTheme();
+  let firstWindowDone = false;
+  const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+    const path = apiPath(input);
+    if (path === "settings/test") {
+      expect(JSON.parse(String(init?.body))).toEqual({ source_url: settings.source_url });
+      return json({ has_scrobbles: false });
+    }
+    if (path === "settings") {
+      if (init?.method !== "PUT") return json({ ...settings, configured: false, source_url: "", source_id: "" });
+      expect(JSON.parse(String(init.body))).toMatchObject({ source_url: settings.source_url, import_start_date: null });
+      return json(settings);
+    }
+    if (path === "sync/status") return json(firstWindowDone
+      ? { ...example(path, "idle"), backfill_pending: true }
+      : example(path, "syncing"));
+    return json(defaults[path]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<App />);
+  await screen.findByRole("heading", { name: "Connect to Maloja" });
+  fireEvent.change(screen.getByLabelText("Maloja server URL"), { target: { value: settings.source_url } });
+  expect(screen.getByText(/Oldest day to import/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  await screen.findByText("Maloja is ready. The scrobbles endpoint returned an empty history.");
+  fireEvent.click(screen.getByRole("button", { name: "Save and import" }));
+  expect((await screen.findByRole("progressbar")).hasAttribute("value")).toBe(false);
+  await screen.findByText("Import window 2026-02-08 through 2026-02-13");
+  expect(screen.queryByText("Magnet Kites")).toBeNull();
+  firstWindowDone = true;
+  await screen.findByText("Older history is still being imported.", {}, { timeout: 2500 });
+  await screen.findByText("Magnet Kites");
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+it("requests a server-side sync and refreshes when the committed revision changes", async () => {
+  mockTheme();
+  let requested = false;
+  const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+    const path = apiPath(input);
+    if (path === "sync/run") {
+      expect(init?.method).toBe("POST");
+      requested = true;
+      return json({ status: "accepted" }, 202);
+    }
+    if (requested && path === "sync/status") return json({ ...example(path, "idle"), data_revision: 3 });
+    if (requested && path === "listens") return json({
+      ...historyPage,
+      items: [{ ...historyPage.items[0], title: "Paper Satellites (Edit)" }],
+    });
+    return json(defaults[path]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<App />);
+  await screen.findByText("Magnet Kites");
+  fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+  await screen.findByText("Paper Satellites (Edit)");
+  expect(requested).toBe(true);
+});
+
+it("shows photo attribution next to the cached artist image", async () => {
+  mockTheme();
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    if (path !== "artwork/lookup") return json(defaults[path]);
+    return json({ albums: {}, artists: { "Glass Harbor": {
+      key: "a".repeat(64), mode: "auto", state: "ready", image_url: "/api/v1/artwork/image?key=fixture",
+      credit: "Ada Example", license: "CC BY-SA 4.0",
+      license_url: "https://creativecommons.org/licenses/by-sa/4.0/",
+      source_url: "https://commons.wikimedia.org/wiki/File:Fixture.jpg", musicbrainz_id: "",
+    } } });
+  }));
+  render(<App />);
+  expect((await screen.findByRole("img", { name: "Photo of Glass Harbor" })).getAttribute("src")).toMatch(/^\/api\/v1\//);
+  expect(screen.getByText(/Ada Example/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "CC BY-SA 4.0" }).getAttribute("href")).toContain("creativecommons.org");
+  expect(screen.getByRole("link", { name: "Wikimedia Commons" }).getAttribute("href")).toContain("commons.wikimedia.org");
 });
 it("renders a failed live API as an error, never fixture counts or albums", async () => {
   vi.stubGlobal("THEMES", []);

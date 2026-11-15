@@ -2,12 +2,12 @@ services:
   dashboard:
     build: .
     environment:
-      MALOJA_URL: ${MALOJA_URL:?Set the Maloja base URL}
-      MALOJA_SOURCE_TIMEZONE: ${MALOJA_SOURCE_TIMEZONE:?Set the Maloja source timezone}
+      MALOJA_URL: ${MALOJA_URL:-}
+      MALOJA_SOURCE_TIMEZONE: ${MALOJA_SOURCE_TIMEZONE:-UTC}
       MALOJA_BASIC_USER: ${MALOJA_BASIC_USER:-}
       MALOJA_BASIC_PASSWORD: ${MALOJA_BASIC_PASSWORD:-}
       SYNC_START_DATE: ${SYNC_START_DATE:-}
-      SYNC_INTERVAL: ${SYNC_INTERVAL:-5m}
+      SYNC_INTERVAL: ${SYNC_INTERVAL:-10m}
       DATABASE_PATH: /data/dashboard.db
       LISTEN_ADDR: :8080
     ports:

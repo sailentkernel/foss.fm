@@ -48,7 +48,7 @@ func newDatabase(t *testing.T, floor int64) *store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if err := db.InitializeSource(t.Context(), "http://fixture", "UTC", floor, nil); err != nil {
+	if err := db.SaveSource(t.Context(), store.SourceIdentity{URL: "http://fixture", Timezone: "UTC"}, store.SourceSettings{}, floor); err != nil {
 		t.Fatal(err)
 	}
 	return db

@@ -1,0 +1,166 @@
+package httpapi
+
+import (
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/sailentkernel/maloja-viewer/internal/artwork"
+	"github.com/sailentkernel/maloja-viewer/internal/store"
+)
+
+var artworkKey = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+type artworkItem struct {
+	Key           string  `json:"key"`
+	Mode          string  `json:"mode"`
+	State         string  `json:"state"`
+	ImageURL      *string `json:"image_url"`
+	Credit        string  `json:"credit"`
+	License       string  `json:"license"`
+	LicenseURL    string  `json:"license_url"`
+	SourceURL     string  `json:"source_url"`
+	MusicBrainzID string  `json:"musicbrainz_id"`
+}
+
+func (a api) wireArtwork(values map[string]store.Artwork) map[string]artworkItem {
+	result := make(map[string]artworkItem, len(values))
+	for id, value := range values {
+		item := artworkItem{Key: value.Key, Mode: value.Mode, State: value.State,
+			Credit: value.Credit, License: value.License, LicenseURL: value.LicenseURL,
+			SourceURL: value.SourceURL, MusicBrainzID: value.PinnedMBID}
+		switch {
+		case value.HasImage:
+			query := url.Values{"source_id": {a.source.ID}, "key": {value.Key}, "revision": {strconv.FormatInt(value.Revision, 10)}}
+			src := "/api/v1/artwork/image?" + query.Encode()
+			item.ImageURL = &src
+		case value.Mode == "hidden":
+			item.State = "hidden"
+		case !a.source.Settings.OnlineArt:
+			item.State = "disabled"
+		}
+		result[id] = item
+	}
+	return result
+}
+
+func (a api) lookupArtwork(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	var input struct {
+		SourceID string   `json:"source_id"`
+		AlbumIDs []string `json:"album_listen_ids"`
+		Artists  []string `json:"artists"`
+	}
+	if !readJSON(w, r, 128<<10, &input) || !a.checkArtworkSource(w, input.SourceID) {
+		return
+	}
+	if len(input.AlbumIDs) > 100 || len(input.Artists) > 50 ||
+		slices.ContainsFunc(input.AlbumIDs, func(id string) bool { return !viewerID.MatchString(id) }) ||
+		slices.ContainsFunc(input.Artists, func(name string) bool { return strings.TrimSpace(name) == "" }) {
+		invalidQuery(w, "Select up to 100 listens and 50 artists for artwork.")
+		return
+	}
+	batch, err := a.source.DB.LookupArtwork(r.Context(), input.AlbumIDs, input.Artists, a.now().Unix())
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	if a.source.Artwork != nil {
+		a.source.Artwork.Notify()
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Albums  map[string]artworkItem `json:"albums"`
+		Artists map[string]artworkItem `json:"artists"`
+	}{a.wireArtwork(batch.Albums), a.wireArtwork(batch.Artists)})
+}
+
+func (a api) checkArtworkSource(w http.ResponseWriter, sourceID string) bool {
+	if a.source == nil || a.source.ID != sourceID {
+		writeError(w, http.StatusConflict, "source_changed", "The Maloja source has changed. Reload Viewer to edit its artwork.")
+		return false
+	}
+	return true
+}
+
+func (a api) overrideArtwork(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	var input struct {
+		SourceID      string `json:"source_id"`
+		Key           string `json:"key"`
+		Action        string `json:"action"`
+		MusicBrainzID string `json:"musicbrainz_id"`
+		Image         []byte `json:"image_base64"`
+	}
+	if !readJSON(w, r, 3<<20, &input) || !a.checkArtworkSource(w, input.SourceID) {
+		return
+	}
+	if !artworkKey.MatchString(input.Key) {
+		invalidQuery(w, "Select an artwork item.")
+		return
+	}
+	var mime, pin string
+	mode := "auto"
+	switch input.Action {
+	case "upload":
+		mime = artwork.ImageMIME(input.Image)
+		if mime == "" {
+			invalidQuery(w, "Choose a valid JPEG or PNG image up to 2 MiB and 16 megapixels.")
+			return
+		}
+		mode = "local"
+	case "hide":
+		mode = "hidden"
+	case "pin":
+		pin = strings.ToLower(strings.TrimSpace(input.MusicBrainzID))
+		if !store.ValidMBID(pin) {
+			invalidQuery(w, "Enter a valid MusicBrainz ID.")
+			return
+		}
+	case "reset":
+	default:
+		invalidQuery(w, "Choose an artwork action.")
+		return
+	}
+	if mode != "local" {
+		input.Image = nil
+	}
+	updated, err := a.source.DB.OverrideArtwork(r.Context(), input.Key, mode, pin, mime, input.Image, a.now().Unix())
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	if !updated {
+		writeError(w, http.StatusNotFound, "not_found", "The artwork item was not found.")
+		return
+	}
+	if a.source.Artwork != nil {
+		a.source.Artwork.Notify()
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a api) artworkImage(w http.ResponseWriter, r *http.Request, query url.Values) {
+	key, sourceID := query.Get("key"), query.Get("source_id")
+	revision, err := strconv.ParseInt(query.Get("revision"), 10, 64)
+	if err != nil || revision < 0 || !artworkKey.MatchString(key) || !artworkKey.MatchString(sourceID) {
+		invalidQuery(w, "The artwork image reference is invalid.")
+		return
+	}
+	if a.source == nil || a.source.ID != sourceID {
+		writeError(w, http.StatusNotFound, "not_found", "The artwork image was not found.")
+		return
+	}
+	image, mime, err := a.source.DB.ArtworkImage(r.Context(), key, revision)
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	if image == nil {
+		writeError(w, http.StatusNotFound, "not_found", "The artwork image was not found.")
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(image)
+}

@@ -24,6 +24,7 @@ RUN apk add --no-cache ca-certificates \
     && chown dashboard:dashboard /data
 WORKDIR /app
 COPY --from=build /out/ /app/
+ENV SYNC_INTERVAL=10m
 USER dashboard
 EXPOSE 8080
 VOLUME ["/data"]

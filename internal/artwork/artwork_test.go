@@ -1,0 +1,302 @@
+package artwork
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/png"
+	"io"
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sailentkernel/maloja-viewer/internal/calendar"
+	"github.com/sailentkernel/maloja-viewer/internal/store"
+)
+
+const (
+	releaseID = "0a000000-0000-4000-8000-000000000001"
+	groupID   = "0a000000-0000-4000-8000-000000000002"
+	artistID  = "0a000000-0000-4000-8000-000000000003"
+	otherID   = "0a000000-0000-4000-8000-000000000004"
+)
+
+type providerTransport func(*http.Request) (*http.Response, error)
+
+func (f providerTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type mockReply struct {
+	Status   int
+	Body     []byte
+	Location string
+}
+
+func jsonReply(value any) mockReply {
+	data, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return mockReply{Status: 200, Body: data}
+}
+
+func pngReply(t *testing.T) mockReply {
+	t.Helper()
+	var pixels bytes.Buffer
+	if err := png.Encode(&pixels, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return mockReply{Status: 200, Body: pixels.Bytes()}
+}
+
+func mockProviders(t *testing.T, replies map[string]mockReply, calls *[]string) *Providers {
+	t.Helper()
+	p := NewProviders()
+	p.gap = 0
+	p.http.Transport = providerTransport(func(r *http.Request) (*http.Response, error) {
+		route := r.URL.Host + r.URL.Path
+		*calls = append(*calls, route)
+		if r.Method != "GET" || r.URL.Scheme != "https" || r.Header.Get("User-Agent") != userAgent ||
+			r.Header.Get("Authorization") != "" || r.Header.Get("Referer") != "" {
+			t.Errorf("unexpected provider request metadata for %s", route)
+		}
+		reply, ok := replies[route]
+		if !ok {
+			t.Errorf("unexpected provider route %s", route)
+			reply.Status = 404
+		}
+		headers := make(http.Header)
+		if reply.Location != "" {
+			headers.Set("Location", reply.Location)
+		}
+		return &http.Response{StatusCode: reply.Status, Header: headers, Body: io.NopCloser(bytes.NewReader(reply.Body))}, nil
+	})
+	return p
+}
+
+func TestKnownAlbumUsesReleaseFront(t *testing.T) {
+	var calls []string
+	front := "coverartarchive.org/release/" + releaseID + "/front-500"
+	asset := "ia800123.us.archive.org/thumb.jpg"
+	p := mockProviders(t, map[string]mockReply{
+		front: {Status: 307, Location: "http://" + asset},
+		asset: pngReply(t),
+	}, &calls)
+	item := store.ArtworkSubject{Kind: "album", Name: "Folded Maps", MBID: releaseID}
+	result, err := p.Resolve(t.Context(), item)
+	if err != nil || result.MBID != releaseID || result.MIME != "image/png" || !reflect.DeepEqual(calls, []string{front, asset}) {
+		t.Fatalf("known release resolution: %+v, %v, %v", result, err, calls)
+	}
+}
+
+func TestProviderThrottleSuppressesMoreRequests(t *testing.T) {
+	p := NewProviders()
+	p.gap = 0
+	calls := 0
+	p.http.Transport = providerTransport(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"120"}},
+			Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	for range 2 {
+		_, err := p.fetch(t.Context(), musicBrainz+"artist", "application/json", 100)
+		var throttle *providerError
+		if !errors.As(err, &throttle) || throttle.retryAfter < 119*time.Second {
+			t.Fatalf("unexpected cooldown %v", err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("a throttled provider got %d requests", calls)
+	}
+}
+
+func TestAlbumSearchAndAmbiguity(t *testing.T) {
+	credits := []map[string]any{{"name": "Glass Harbor", "artist": map[string]string{"id": artistID, "name": "Glass Harbor"}}}
+	candidate := func(id string, types []string) map[string]any {
+		return map[string]any{
+			"id": id, "title": "Folded Maps", "status": "Official", "artist-credit": credits,
+			"release-group": map[string]any{"id": groupID, "primary-type": "Album", "secondary-types": types},
+		}
+	}
+	artist := func(id string) map[string]string { return map[string]string{"id": id, "name": "Glass Harbor"} }
+	const searchRelease, searchArtist = "musicbrainz.org/ws/2/release", "musicbrainz.org/ws/2/artist"
+	front := "coverartarchive.org/release/" + releaseID + "/front-500"
+	groupLookup := "musicbrainz.org/ws/2/release-group/" + groupID
+	groupFront := "coverartarchive.org/release-group/" + groupID + "/front-500"
+	group := map[string]any{
+		"id": groupID, "title": "Folded Maps", "primary-type": "Album", "artist-credit": credits,
+	}
+	for _, tc := range []struct {
+		name      string
+		releases  []map[string]any
+		artists   []map[string]string
+		wantCalls []string
+		wantID    string
+	}{
+		{"strong exact match and missing release front", []map[string]any{candidate(releaseID, nil)}, []map[string]string{artist(artistID)},
+			[]string{searchRelease, searchArtist, front, groupLookup, groupFront}, groupID},
+		{"alternate editions", []map[string]any{candidate(releaseID, nil), candidate(otherID, nil)}, nil, []string{searchRelease}, ""},
+		{"compilation", []map[string]any{candidate(releaseID, []string{"Compilation"})}, nil, []string{searchRelease}, ""},
+		{"same-name artist", []map[string]any{candidate(releaseID, nil)}, []map[string]string{artist(artistID), artist(otherID)}, []string{searchRelease, searchArtist}, ""},
+		{"missing release", nil, nil, []string{searchRelease}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			p := mockProviders(t, map[string]mockReply{
+				searchRelease: jsonReply(map[string]any{"count": len(tc.releases), "releases": tc.releases}),
+				searchArtist:  jsonReply(map[string]any{"count": len(tc.artists), "artists": tc.artists}),
+				front:         {Status: 404},
+				groupLookup:   jsonReply(group),
+				groupFront:    pngReply(t),
+			}, &calls)
+			item := store.ArtworkSubject{Kind: "album", Name: "Folded Maps", Credits: []string{"Glass Harbor"}}
+			result, err := p.Resolve(t.Context(), item)
+			if err != nil || result.MBID != tc.wantID || (result.Image != nil) != (tc.wantID != "") || !reflect.DeepEqual(calls, tc.wantCalls) {
+				t.Fatalf("album resolution: %+v, %v, calls %v", result, err, calls)
+			}
+		})
+	}
+}
+
+func TestArtistPhotoUsesReciprocalIdentityAndCredit(t *testing.T) {
+	artist := "musicbrainz.org/ws/2/artist/" + artistID
+	wikidata := "www.wikidata.org/w/api.php"
+	commons := "commons.wikimedia.org/w/api.php"
+	asset := "upload.wikimedia.org/example.jpg"
+	for _, scenario := range []struct{ match, ambiguous bool }{{true, false}, {false, false}, {true, true}} {
+		var calls []string
+		expected := artistID
+		if !scenario.match {
+			expected = otherID
+		}
+		claim := func(value string) map[string]any {
+			return map[string]any{"rank": "normal", "mainsnak": map[string]any{
+				"snaktype": "value", "datavalue": map[string]string{"value": value},
+			}}
+		}
+		photos := []map[string]any{claim("Artist photograph.jpg")}
+		if scenario.ambiguous {
+			photos = append(photos, claim("Another photograph.png"))
+		}
+		p := mockProviders(t, map[string]mockReply{
+			artist: jsonReply(map[string]any{"id": artistID, "name": "Glass Harbor", "relations": []map[string]any{
+				{"type": "wikidata", "url": map[string]string{"resource": "https://www.wikidata.org/wiki/Q123"}},
+			}}),
+			wikidata: jsonReply(map[string]any{"entities": map[string]any{"Q123": map[string]any{"claims": map[string]any{
+				"P18": photos, "P434": []map[string]any{claim(expected)},
+			}}}}),
+			commons: {Status: 200, Body: []byte(`{"query":{"pages":[{"imageinfo":[{"thumburl":"https://upload.wikimedia.org/example.jpg","descriptionurl":"https://commons.wikimedia.org/wiki/File:Artist.jpg","extmetadata":{"Artist":{"value":"<a href=\"/wiki/User:Example\">Ada &amp; Co</a>"},"LicenseShortName":{"value":"CC BY-SA 4.0"}}}]}]}}`)},
+			asset:   pngReply(t),
+		}, &calls)
+		result, err := p.Resolve(t.Context(), store.ArtworkSubject{Kind: "artist", Name: "Glass Harbor", MBID: artistID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !scenario.match || scenario.ambiguous {
+			if result.Image != nil || len(calls) != 2 {
+				t.Fatalf("uncertain artist got a photo or probed Commons: %+v, %v", result, calls)
+			}
+			continue
+		}
+		if result.MBID != artistID || result.Credit != "Ada & Co" || result.License != "CC BY-SA 4.0" ||
+			!strings.HasPrefix(result.SourceURL, "https://commons.wikimedia.org/") ||
+			result.LicenseURL != "https://creativecommons.org/licenses/by-sa/4.0/" ||
+			!reflect.DeepEqual(calls, []string{artist, wikidata, commons, asset}) {
+			t.Fatalf("photo attribution and identity: %+v, %v", result, calls)
+		}
+	}
+}
+
+type resolveFunc func(context.Context, store.ArtworkSubject) (store.ArtworkResult, error)
+
+func (f resolveFunc) Resolve(ctx context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
+	return f(ctx, item)
+}
+
+func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "viewer.db")
+	db, err := store.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	day, _ := calendar.ParseDate("2026-02-13")
+	w := store.Window{Kind: "initial", From: day, Until: day, Start: day.Unix(), End: day.AddDate(0, 0, 1).Unix()}
+	if err := db.SaveSource(t.Context(), store.SourceIdentity{URL: "http://fixture", Timezone: "UTC"}, store.SourceSettings{}, w.Start); err != nil {
+		t.Fatal(err)
+	}
+	album := "Folded Maps"
+	first := store.ListenInput{PlayedAtUnix: w.Start + 1, Title: "Paper Satellites", Artists: []string{"Artist One"},
+		Album: &album, AlbumArtists: []string{"Glass Harbor"}}
+	second := store.ListenInput{PlayedAtUnix: w.Start + 2, Title: "Quiet Relay", Artists: []string{"Artist Two"},
+		Album: &album, AlbumArtists: []string{"Glass Harbor"}}
+	if err := db.SavePendingWindow(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CommitWindow(t.Context(), w, []store.ListenInput{first, second}, w.End); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{first.Identity() + ".1", second.Identity() + ".1"}
+	now := time.Now().Unix()
+	batch, err := db.LookupArtwork(t.Context(), ids, nil, now)
+	if err != nil || batch.Albums[ids[0]].Key == "" || batch.Albums[ids[0]].Key != batch.Albums[ids[1]].Key {
+		t.Fatalf("two tracks queued twice for the same album: %+v %v", batch, err)
+	}
+	processed := make(chan store.ArtworkSubject, 2)
+	q := &Queue{db: db, providers: resolveFunc(func(_ context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
+		processed <- item
+		return store.ArtworkResult{}, nil
+	}), wake: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); q.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case item := <-processed:
+		if !reflect.DeepEqual(item.Credits, []string{"Glass Harbor"}) {
+			t.Fatalf("sent track credits to provider: %+v", item)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("artwork was not picked up by the queue")
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		batch, err := db.LookupArtwork(t.Context(), ids, nil, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if batch.Albums[ids[0]].State == "missing" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("missing result not committed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	if len(processed) != 0 {
+		t.Fatal("the same album ran more than once")
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saved.Close()
+	if job, err := saved.NextArtwork(t.Context(), now+3600); err != nil || job != nil {
+		t.Fatalf("negative cache did not survive restart: %+v, %v", job, err)
+	}
+	if job, err := saved.NextArtwork(t.Context(), now+int64(missingRetry.Seconds())+5); err != nil || job == nil {
+		t.Fatalf("missing result was not made eligible for retry: %+v, %v", job, err)
+	}
+	if state, delay, _ := artworkOutcome(store.ArtworkResult{}, &providerError{retryAfter: 90 * time.Second}, 0); state != "retrying" || delay != 90*time.Second {
+		t.Fatalf("ignored Retry-After: %s, %v", state, delay)
+	}
+}

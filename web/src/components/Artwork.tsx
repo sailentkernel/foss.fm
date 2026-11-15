@@ -1,0 +1,157 @@
+import { useEffect, useState } from "react";
+import { send } from "../api/client";
+import type { ArtworkBatch, ArtworkItem, ArtworkOverride } from "../api/client";
+
+const empty: ArtworkBatch = { albums: Object.create(null), artists: Object.create(null) };
+
+export function useArtwork(sourceID: string, online: boolean, albumIDs: string[], artists: string[], historyRevision?: number) {
+  const [batch, setBatch] = useState(empty);
+  const [revision, setRevision] = useState(0);
+  const selection = JSON.stringify([albumIDs, artists]);
+  useEffect(() => {
+    const [ids, names]: [string[], string[]] = JSON.parse(selection);
+    if (!ids.length && !names.length) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const groups = Array.from({ length: Math.max(1, Math.ceil(ids.length / 100)) }, (_, index) => ({
+          source_id: sourceID,
+          album_listen_ids: ids.slice(index * 100, (index + 1) * 100),
+          artists: index === 0 ? names : [],
+        }));
+        const results = await Promise.all(groups.map((group) =>
+          send<ArtworkBatch>("artwork/lookup", "POST", group, controller.signal)));
+        if (controller.signal.aborted) return;
+        const next: ArtworkBatch = {
+          albums: Object.assign(Object.create(null), ...results.map((part) => part.albums)),
+          artists: Object.assign(Object.create(null), ...results.map((part) => part.artists)),
+        };
+        setBatch(next);
+        const waiting = [...Object.values(next.albums), ...Object.values(next.artists)];
+        if (online && waiting.some((item) => item.state === "pending" || item.state === "retrying"))
+          timer = setTimeout(load, 4000);
+      } catch {
+        if (!controller.signal.aborted) timer = setTimeout(load, 15000);
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [sourceID, online, selection, revision, historyRevision]);
+  return { batch, refresh: () => setRevision((version) => version + 1) };
+}
+
+export function ArtworkImage({
+  title,
+  item,
+  large = false,
+  kind = "album",
+}: {
+  title: string;
+  item?: ArtworkItem;
+  large?: boolean;
+  kind?: "album" | "artist";
+}) {
+  const [failedURL, setFailedURL] = useState<string | null>(null);
+  const src = item?.image_url;
+  const className = (large ? " large" : "") + (kind === "artist" ? " artist-artwork" : "");
+  if (src && src !== failedURL) {
+    return <img className={"artwork-image" + className} src={src} loading="lazy"
+      alt={kind === "album" ? `Cover of ${title}` : `Photo of ${title}`}
+      onError={() => setFailedURL(src)} />;
+  }
+  return (
+    <span className={"sleeve-fallback" + className} role="img" aria-label={"Artwork unavailable for " + title}
+      title={item?.state === "pending" ? "Looking up artwork" : undefined}>
+      <b>{title.split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("")}</b>
+      <small>Artwork unavailable</small>
+    </span>
+  );
+}
+
+export function PhotoCredit({ item }: { item?: ArtworkItem }) {
+  if (!item?.image_url || !item.license) return null;
+  return (
+    <small className="photo-credit">
+      {item.credit && <span>{item.credit} · </span>}
+      <a href={item.license_url} target="_blank" rel="noreferrer">{item.license}</a>
+      {" · "}
+      <a href={item.source_url} target="_blank" rel="noreferrer">Wikimedia Commons</a>
+    </small>
+  );
+}
+
+const artworkStates: Record<ArtworkItem["state"], string> = {
+  pending: "Artwork lookup is queued.",
+  ready: "Artwork is available.",
+  missing: "Viewer could not find a confident match with usable artwork.",
+  retrying: "The artwork provider is temporarily unavailable.",
+  hidden: "Image hidden on this Viewer.",
+  disabled: "Online artwork is off.",
+};
+
+export function ArtworkEditor({
+  title, kind, item, sourceID, onSaved,
+}: {
+  title: string;
+  kind: "album" | "artist";
+  item: ArtworkItem;
+  sourceID: string;
+  onSaved: () => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [id, setID] = useState(item.musicbrainz_id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function change(action: ArtworkOverride["action"]) {
+    setBusy(true);
+    setError("");
+    try {
+      const input: ArtworkOverride = { source_id: sourceID, key: item.key, action };
+      if (action === "upload" && file) input.image_base64 = await imagePayload(file);
+      if (action === "pin") input.musicbrainz_id = id;
+      await send("artwork/override", "PUT", input);
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="artwork-editor">
+      <ArtworkImage title={title} kind={kind} item={item} large />
+      {kind === "artist" && <PhotoCredit item={item} />}
+      <p>{item.mode === "local" ? "Local image" : artworkStates[item.state]}</p>
+      <label>Local image
+        <input type="file" accept="image/jpeg,image/png" disabled={busy}
+          onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+      </label>
+      <button className="settings-button" disabled={busy || !file} onClick={() => void change("upload")}>Upload image</button>
+      <label>MusicBrainz {kind === "album" ? "release" : "artist"} ID
+        <input value={id} spellCheck={false} disabled={busy}
+          onChange={(event) => setID(event.target.value)} />
+      </label>
+      <button className="settings-button" disabled={busy || !id.trim()} onClick={() => void change("pin")}>Use this ID</button>
+      <div className="settings-actions">
+        <button className="settings-button" disabled={busy || item.mode === "hidden"} onClick={() => void change("hide")}>Hide image</button>
+        <button className="settings-button" disabled={busy} onClick={() => void change("reset")}>Restore automatic artwork</button>
+      </div>
+      {error && <p role="alert" className="settings-error">{error}</p>}
+    </div>
+  );
+}
+
+function imagePayload(file: File) {
+  if (file.size > 2 * 1024 * 1024) throw new Error("Choose an image up to 2 MiB.");
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("The image could not be read."));
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.readAsDataURL(file);
+  });
+}

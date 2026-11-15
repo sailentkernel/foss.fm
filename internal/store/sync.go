@@ -31,42 +31,7 @@ type Checkpoint struct {
 	LastAttemptAt *int64
 	LastSuccessAt *int64
 	LastError     *string
-}
-
-func (s *Store) InitializeSource(ctx context.Context, sourceURL, zone string, defaultFloor int64, requestedFloor *int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var savedURL, savedZone string
-	var savedFloor int64
-	err = tx.QueryRowContext(ctx, "SELECT source_url, source_timezone, import_start_at FROM sync_checkpoint WHERE id = 1").
-		Scan(&savedURL, &savedZone, &savedFloor)
-	if errors.Is(err, sql.ErrNoRows) {
-		floor := defaultFloor
-		if requestedFloor != nil {
-			floor = *requestedFloor
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO sync_checkpoint (id, source_url, source_timezone, import_start_at)
-			VALUES (1, ?, ?, ?)`, sourceURL, zone, floor); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
-	if err != nil {
-		return err
-	}
-	if savedURL != sourceURL || savedZone != zone {
-		return errors.New("the configured Maloja URL or timezone differs from this database; use a separate database")
-	}
-	if requestedFloor != nil && *requestedFloor < savedFloor {
-		if _, err := tx.ExecContext(ctx, "UPDATE sync_checkpoint SET import_start_at = ? WHERE id = 1", *requestedFloor); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	Revision      int64
 }
 
 type rowReader interface {
@@ -85,10 +50,10 @@ func readCheckpoint(ctx context.Context, db rowReader) (Checkpoint, error) {
 	var start, end *int64
 	err := db.QueryRowContext(ctx, `
 		SELECT import_start_at, covered_from, covered_to, pending_kind, pending_from,
-		       pending_until, pending_start, pending_end, last_attempt_at, last_success_at, last_error
+		       pending_until, pending_start, pending_end, last_attempt_at, last_success_at, last_error, commit_revision
 		FROM sync_checkpoint WHERE id = 1`).Scan(
 		&checkpoint.ImportStartAt, &checkpoint.Coverage.From, &checkpoint.Coverage.To, &kind, &from,
-		&until, &start, &end, &checkpoint.LastAttemptAt, &checkpoint.LastSuccessAt, &checkpoint.LastError)
+		&until, &start, &end, &checkpoint.LastAttemptAt, &checkpoint.LastSuccessAt, &checkpoint.LastError, &checkpoint.Revision)
 	if err != nil {
 		return checkpoint, err
 	}
@@ -111,29 +76,25 @@ func (s *Store) LoadSyncCheckpoint(ctx context.Context) (Checkpoint, error) {
 }
 
 func (s *Store) BeginSyncAttempt(ctx context.Context, at int64) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE sync_checkpoint SET last_attempt_at = ? WHERE id = 1", at)
-	return err
+	return s.exec(ctx, "UPDATE sync_checkpoint SET last_attempt_at = ? WHERE id = 1", at)
 }
 
 func (s *Store) SavePendingWindow(ctx context.Context, w Window) error {
-	_, err := s.db.ExecContext(ctx, `
+	return s.exec(ctx, `
 		UPDATE sync_checkpoint SET pending_kind = ?, pending_from = ?, pending_until = ?,
 			pending_start = ?, pending_end = ? WHERE id = 1`,
 		w.Kind, w.From.Format(calendar.DateLayout), w.Until.Format(calendar.DateLayout), w.Start, w.End)
-	return err
 }
 
 func (s *Store) RecordSyncFailure(ctx context.Context, code string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE sync_checkpoint SET last_error = ? WHERE id = 1", code)
-	return err
+	return s.exec(ctx, "UPDATE sync_checkpoint SET last_error = ? WHERE id = 1", code)
 }
 
 func (s *Store) CommitWindow(ctx context.Context, w Window, rows []ListenInput, successAt int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return s.write(ctx, func(tx *sql.Tx) error { return commitWindow(ctx, tx, w, rows, successAt) })
+}
+
+func commitWindow(ctx context.Context, tx *sql.Tx, w Window, rows []ListenInput, successAt int64) error {
 	checkpoint, err := readCheckpoint(ctx, tx)
 	if err != nil {
 		return err
@@ -155,19 +116,16 @@ func (s *Store) CommitWindow(ctx context.Context, w Window, rows []ListenInput, 
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `
-		UPDATE sync_checkpoint SET covered_from = ?, covered_to = ?, last_success_at = ?, last_error = NULL,
+		UPDATE sync_checkpoint SET covered_from = ?, covered_to = ?, last_success_at = ?, last_error = NULL, commit_revision = commit_revision + 1,
 			pending_kind = NULL, pending_from = NULL, pending_until = NULL, pending_start = NULL, pending_end = NULL
 		WHERE id = 1`, start, end, successAt)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	return err
 }
 
 func insertListens(ctx context.Context, tx *sql.Tx, w Window, rows []ListenInput) error {
 	listen, err := tx.PrepareContext(ctx, `
-		INSERT INTO listens (id, played_at_epoch, title, artists_json, album, duration_seconds)
-		VALUES (?, ?, ?, ?, ?, ?)`)
+		INSERT INTO listens (id, played_at_epoch, title, artists_json, album, duration_seconds, album_artists_json, release_mbid)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -185,7 +143,8 @@ func insertListens(ctx context.Context, tx *sql.Tx, w Window, rows []ListenInput
 		key := row.Identity()
 		occurrences[key]++
 		id := fmt.Sprintf("%s.%d", key, occurrences[key])
-		if _, err := listen.ExecContext(ctx, id, row.PlayedAtUnix, row.Title, string(jsonTuple(row.Artists)), row.Album, row.DurationSeconds); err != nil {
+		if _, err := listen.ExecContext(ctx, id, row.PlayedAtUnix, row.Title, string(jsonTuple(row.Artists)), row.Album, row.DurationSeconds,
+			string(jsonTuple(row.AlbumArtists)), row.ReleaseMBID); err != nil {
 			return err
 		}
 		for _, artist := range row.Artists {

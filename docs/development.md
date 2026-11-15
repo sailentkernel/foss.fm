@@ -25,7 +25,12 @@ HTTP/API encodes a cursor as unpadded base64url of the compact JSON array `[play
 
 The initial migration uses `listens` keyed by text `id`, with indexed `(played_at_epoch, id)`, `title`, nullable `album`, nullable `duration_seconds`, and a canonical JSON encoding of the artist array for track grouping. Use `listen_artists(listen_id, artist)` with a composite primary key and a foreign key that cascades on listen deletion. Read credits in binary order and use them for search and artist rankings. Add one `sync_checkpoint` row for the source and import state in [sync](sync.md#checkpoints-failure-and-restart). Use Go `database/sql` with `modernc.org/sqlite` and enable WAL, a bounded busy timeout, and foreign keys on each connection. For release search, register a deterministic SQLite function using Go `strings.ToLower` and use it with `instr` for literal matching. The store returns Go values and owns SQLite queries. The HTTP package owns JSON DTOs. Use the OpenAPI snake_case names in JSON tags, pointers for nullable scalars, and initialized empty slices for arrays. [SQLite driver documentation](https://pkg.go.dev/modernc.org/sqlite)
 
-Use a base `MALOJA_URL` with no embedded credentials, query, or fragment. The HTTP/API owner parses the planned settings in [.env.example](../.env.example). `MALOJA_SOURCE_TIMEZONE` is required. Optional proxy credentials must be supplied as a user and password pair with an HTTPS URL. `LISTEN_ADDR` defaults to `:8080`, `DATABASE_PATH` to `/data/dashboard.db`, and the positive `SYNC_INTERVAL` to `5m`. Use `127.0.0.1:8080` and an isolated ignored database file in development. `SYNC_START_DATE` is optional and uses the persisted-scope rules in [sync](sync.md#initial-import-and-polling).
+Set a source through Viewer or seed it with `MALOJA_URL` and
+`MALOJA_SOURCE_TIMEZONE`. Optional proxy credentials must be supplied as a
+user and password pair with an HTTPS URL. `LISTEN_ADDR` defaults to `:8080`,
+`DATABASE_PATH` to `/data/dashboard.db`, and `SYNC_INTERVAL` to `10m`.
+Use `127.0.0.1:8080` and an isolated database file in development.
+[Settings](../README.md#set-up-viewer)
 
 ## Implementation order and ownership
 
@@ -58,11 +63,9 @@ to exercise missing duration, cached rows during an upstream outage, pagination,
 errors, timezone grouping and multi-artist credits. Run `npm test` and
 `npm run build`. A live backend failure must show an error, never sample albums.
 
-The current contract contains neither artwork nor genres: display unavailable
-metadata rather than hardcoded covers or genre assignments. Browser QA should
-check an empty imported store, a fixture-backed populated store, a backend outage,
-and sync failure while cached history remains readable. Verify all pages at a
-phone width and confirm no third-party album-image requests occur.
+Browser QA should check fresh setup, a healthy empty fixture, a populated fixture,
+manual sync, and cached history during an upstream outage. Test online artwork
+against mocked providers. Verify the browser loads cached images from Viewer.
 
 ## Verify milestone one on one machine
 
