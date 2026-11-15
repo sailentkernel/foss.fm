@@ -23,7 +23,7 @@ type selection struct {
 	store.Bounds
 }
 
-func selectDates(query url.Values, defaultStats bool, now time.Time) (*selection, error) {
+func selectDates(query url.Values, defaultStats, limitSpan bool, now time.Time) (*selection, error) {
 	name := "UTC"
 	if query.Has("timezone") {
 		name = query.Get("timezone")
@@ -47,7 +47,10 @@ func selectDates(query url.Values, defaultStats bool, now time.Time) (*selection
 	if startErr != nil || endErr != nil {
 		return nil, errors.New("Use YYYY-MM-DD for start_date and end_date.")
 	}
-	if !start.Before(end) || end.After(start.AddDate(0, 0, 366)) {
+	if !start.Before(end) {
+		return nil, errors.New("end_date must be later than start_date.")
+	}
+	if limitSpan && end.After(start.AddDate(0, 0, 366)) {
 		return nil, errors.New("The date range must span 1 to 366 calendar dates.")
 	}
 	return resolveDates(start, end, zone)

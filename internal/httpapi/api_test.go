@@ -215,7 +215,7 @@ func TestQueryAndReadErrors(t *testing.T) {
 		"/listens/recent?cursor=" + badCursor("253402300800"), "/listens?timezone=Local",
 		"/listens?timezone=%2B24:00", "/listens?start_date=2026-01-01", "/listens?q=" + strings.Repeat("é", 101),
 		"/stats/overview?start_date=2026-02-30&end_date=2026-03-02",
-		"/stats/overview?start_date=2024-01-01&end_date=2025-01-02",
+		"/stats/activity?start_date=2024-01-01&end_date=2025-01-02",
 		"/stats/comparison?start_date=0001-01-01&end_date=0001-01-02",
 		"/stats/overview?start_date=0001-01-01&end_date=0001-01-02&timezone=Europe/Helsinki",
 		"/stats/rankings?limit=51",
@@ -289,7 +289,7 @@ func TestComparisonRoundingAndDefaultRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selected, err := selectDates(map[string][]string{"timezone": {"Europe/Helsinki"}}, true, now)
+	selected, err := selectDates(map[string][]string{"timezone": {"Europe/Helsinki"}}, true, true, now)
 	if err != nil || selected.days() != 30 || selected.wire().EndDate != "2026-04-10" ||
 		selected.wire().StartAt != "2026-03-10T22:00:00Z" || selected.wire().EndAt != "2026-04-09T21:00:00Z" {
 		t.Fatalf("unexpected default stats range %#v %v", selected, err)
@@ -343,5 +343,35 @@ func TestDurationTotalsSaturate(t *testing.T) {
 	cmp := get[comparison](t, h, "/stats/comparison"+dates)
 	if cmp.Current.Totals != overview.Totals || cmp.Previous.Totals != (totals{}) {
 		t.Fatalf("unexpected comparison %#v", cmp)
+	}
+}
+
+func TestLifetimeAggregatesRecordedAndEstimatedTime(t *testing.T) {
+	from, until := parseDate(t, "2022-01-01"), parseDate(t, "2026-02-13")
+	db := testStore(t, from.Unix())
+	length, recorded := int64(210), int64(120)
+	rows := []store.ListenInput{
+		{PlayedAtUnix: from.Unix(), Title: "Early Signal", Artists: []string{"Glass Harbor"}},
+		{PlayedAtUnix: until.Unix(), Title: "Paper Satellites", Artists: []string{"Glass Harbor"}, DurationSeconds: &recorded, TrackLengthSeconds: &length},
+		{PlayedAtUnix: until.Unix() + 1, Title: "Unmeasured", Artists: []string{"North Circuit"}},
+	}
+	commit(t, db, store.Window{Kind: "initial", From: from, Until: until, Start: from.Unix(), End: until.Unix() + 10}, rows)
+	if err := db.ImportTrackLengths(t.Context(), []store.TrackLength{
+		{Title: "Early Signal", Artists: []string{"Glass Harbor"}, Seconds: length},
+		{Title: "Unmeasured", Artists: []string{"Another Artist"}, Seconds: length},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := readHandler(db)
+	dates := "?start_date=2022-01-01&end_date=2026-02-14&timezone=UTC"
+	got := get[overview](t, h, "/stats/overview"+dates).Totals
+	if got.Plays != 3 || got.KnownDurationSeconds != 120 || got.EstimatedDurationSeconds != 210 ||
+		got.PlaysWithDuration != 1 || got.PlaysWithEstimatedDuration != 1 || got.PlaysWithoutDuration != 2 {
+		t.Fatalf("unexpected lifetime totals: %+v", got)
+	}
+	page := get[historyPage](t, h, "/listens"+dates+"&q=early")
+	if len(page.Items) != 1 || page.Items[0].TrackLengthSeconds == nil || *page.Items[0].TrackLengthSeconds != length ||
+		page.Items[0].ID != rows[0].Identity()+".1" || page.Items[0].DurationSeconds != nil {
+		t.Fatalf("unexpected updated listen: %+v", page.Items)
 	}
 }

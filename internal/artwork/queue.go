@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/sailentkernel/maloja-viewer/internal/maloja"
 	"github.com/sailentkernel/maloja-viewer/internal/store"
 )
 
@@ -20,8 +21,8 @@ type Queue struct {
 	wake      chan struct{}
 }
 
-func NewQueue(db *store.Store, providers *Providers) *Queue {
-	return &Queue{db: db, providers: providers, wake: make(chan struct{}, 1)}
+func NewQueue(db *store.Store, client *maloja.Client, providers *Providers) *Queue {
+	return &Queue{db: db, providers: sourceResolver{client, providers}, wake: make(chan struct{}, 1)}
 }
 
 func (q *Queue) Notify() {
@@ -50,11 +51,6 @@ func (q *Queue) Run(ctx context.Context) {
 		}
 		if err := q.db.FinishArtwork(ctx, *job, result, state, next, failures); err != nil {
 			q.wait(ctx)
-		}
-		if state == "retrying" {
-			// A provider outage affects other queue entries too. A new lookup
-			// must not bypass the provider's cooldown.
-			pause(ctx, delay)
 		}
 	}
 }

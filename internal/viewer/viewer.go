@@ -353,6 +353,7 @@ func (v *Viewer) malojaClient(base *url.URL) *maloja.Client {
 
 func (v *Viewer) startSync(source *Source) {
 	source.Sync = syncer.New(source.DB, source.client, source.zone, v.Interval())
+	source.Sync.ConfigureMetadata(source.DB, source.client, source.Settings.StartDate == nil)
 	source.stopSync = func() {}
 	if v.run {
 		source.stopSync = runWorker(v.ctx, source.Sync.Run)
@@ -363,7 +364,7 @@ func (v *Viewer) startArtwork(source *Source) {
 	source.Artwork = nil
 	source.stopArtwork = func() {}
 	if source.Settings.OnlineArt && v.run {
-		source.Artwork = artwork.NewQueue(source.DB, v.providers)
+		source.Artwork = artwork.NewQueue(source.DB, source.client, v.providers)
 		source.stopArtwork = runWorker(v.ctx, source.Artwork.Run)
 	}
 }

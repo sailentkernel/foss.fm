@@ -26,9 +26,10 @@ type Scrobble struct {
 }
 
 type Track struct {
-	Title   string    `json:"title"`
-	Artists []*string `json:"artists"`
-	Album   *Album    `json:"album"`
+	Title   string          `json:"title"`
+	Length  json.RawMessage `json:"length"`
+	Artists []*string       `json:"artists"`
+	Album   *Album          `json:"album"`
 }
 
 type Album struct {

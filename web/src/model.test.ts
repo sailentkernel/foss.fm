@@ -35,7 +35,7 @@ describe("documented shared listening fixture", () => {
     );
   });
   it("uses recorded duration only, and real album metadata", () => {
-    expect(duration(rows)).toEqual({ seconds: 360, known: 3, missing: 2 });
+    expect(duration(rows)).toEqual({ seconds: 360, known: 3, estimated: 0, missing: 2 });
     expect(topAlbum(rows)?.title).toBe("Folded Maps");
     expect(topAlbum(rows.filter((r) => r.album === null))).toBeNull();
     expect(

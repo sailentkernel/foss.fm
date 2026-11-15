@@ -65,9 +65,9 @@ export function ArtworkImage({
   }
   return (
     <span className={"sleeve-fallback" + className} role="img" aria-label={"Artwork unavailable for " + title}
-      title={item?.state === "pending" ? "Looking up artwork" : undefined}>
+      title={item?.state === "pending" || item?.state === "retrying" ? "Looking up artwork" : undefined}>
       <b>{title.split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("")}</b>
-      <small>Artwork unavailable</small>
+      <small>{item?.state === "pending" || item?.state === "retrying" ? "Looking up artwork…" : "Artwork unavailable"}</small>
     </span>
   );
 }

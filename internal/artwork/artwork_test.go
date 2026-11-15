@@ -139,7 +139,8 @@ func TestAlbumSearchAndAmbiguity(t *testing.T) {
 	}{
 		{"strong exact match and missing release front", []map[string]any{candidate(releaseID, nil)}, []map[string]string{artist(artistID)},
 			[]string{searchRelease, searchArtist, front, groupLookup, groupFront}, groupID},
-		{"alternate editions", []map[string]any{candidate(releaseID, nil), candidate(otherID, nil)}, nil, []string{searchRelease}, ""},
+		{"alternate editions", []map[string]any{candidate(releaseID, nil), candidate(otherID, nil)}, []map[string]string{artist(artistID)},
+			[]string{searchRelease, searchArtist, front, groupLookup, groupFront}, groupID},
 		{"compilation", []map[string]any{candidate(releaseID, []string{"Compilation"})}, nil, []string{searchRelease}, ""},
 		{"same-name artist", []map[string]any{candidate(releaseID, nil)}, []map[string]string{artist(artistID), artist(otherID)}, []string{searchRelease, searchArtist}, ""},
 		{"missing release", nil, nil, []string{searchRelease}, ""},

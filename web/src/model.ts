@@ -42,11 +42,12 @@ export function localTimestamp(instant: string, zone: string) {
   return dateFormat(instant, zone, { dateStyle: "medium", timeStyle: "short" })
     .map((part) => part.value).join("");
 }
-export const label = (date: string) =>
+export const label = (date: string, withYear = false) =>
   new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", {
     timeZone: "UTC",
     day: "numeric",
     month: "short",
+    year: withYear ? "numeric" : undefined,
   });
 export function binary(a: string, b: string) {
   const x = new TextEncoder().encode(a),
@@ -141,7 +142,9 @@ export function duration(rows: Listen[]) {
       known++;
       seconds += row.duration_seconds;
     }
-  return { seconds, known, missing: rows.length - known };
+  const estimated = rows.filter((row) => row.duration_seconds === null && row.track_length_seconds);
+  for (const row of estimated) seconds += row.track_length_seconds!;
+  return { seconds, known, estimated: estimated.length, missing: rows.length - known - estimated.length };
 }
 export function connections(rows: Listen[]) {
   const pairs = new Map<string, { a: string; b: string; plays: number }>();

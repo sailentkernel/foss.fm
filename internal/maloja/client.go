@@ -65,10 +65,31 @@ func (c *Client) LatestPage(ctx context.Context) (Page, error) {
 	return c.scrobblesPage(ctx, url.Values{}, 0, 1)
 }
 
+// EarliestPage requests the oldest source play without downloading history.
+func (c *Client) EarliestPage(ctx context.Context) (Page, error) {
+	return c.scrobblesPage(ctx, url.Values{"reverse": {"no"}}, 0, 1)
+}
+
+func (c *Client) Tracks(ctx context.Context) ([]Track, error) {
+	var result struct {
+		Status string
+		List   []Track
+	}
+	if err := c.read(ctx, "tracks", nil, &result); err != nil {
+		return nil, err
+	}
+	if result.Status != "ok" || result.List == nil {
+		return nil, &Error{Code: "upstream_contract"}
+	}
+	return result.List, nil
+}
+
 func (c *Client) scrobblesPage(ctx context.Context, query url.Values, page, perPage int) (Page, error) {
 	query.Set("page", strconv.Itoa(page))
 	query.Set("perpage", strconv.Itoa(perPage))
-	query.Set("reverse", "yes")
+	if !query.Has("reverse") {
+		query.Set("reverse", "yes")
+	}
 	var result Page
 	if err := c.read(ctx, "scrobbles", query, &result); err != nil {
 		return result, err

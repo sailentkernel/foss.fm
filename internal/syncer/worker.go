@@ -27,6 +27,7 @@ type Database interface {
 }
 
 type Snapshot struct {
+	ManualQueued  bool
 	State         string
 	ActiveWindow  *store.Window
 	ErrorCode     string
@@ -35,12 +36,13 @@ type Snapshot struct {
 }
 
 type Worker struct {
-	db       Database
-	source   Source
-	zone     *time.Location
-	interval time.Duration
-	now      func() time.Time
-	wake     chan struct{}
+	db              Database
+	source          Source
+	zone            *time.Location
+	interval        time.Duration
+	now             func() time.Time
+	wake            chan struct{}
+	refreshMetadata func(context.Context, time.Time)
 
 	mu           sync.RWMutex
 	snapshot     Snapshot
@@ -56,7 +58,8 @@ func New(db Database, source Source, zone *time.Location, interval time.Duration
 func (w *Worker) RequestSync() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.snapshot.State == "syncing" || w.manualQueued || w.retryBlocked {
+	backfilling := w.snapshot.ActiveWindow != nil && w.snapshot.ActiveWindow.Kind == "backfill"
+	if w.manualQueued || w.retryBlocked || (w.snapshot.State == "syncing" && !backfilling) {
 		return false
 	}
 	w.manualQueued = true
@@ -71,6 +74,7 @@ func (w *Worker) ReadStatus(ctx context.Context) (store.Checkpoint, Snapshot, er
 	defer w.mu.RUnlock()
 	checkpoint, err := w.db.LoadSyncCheckpoint(ctx)
 	result := w.snapshot
+	result.ManualQueued = w.manualQueued
 	if w.manualQueued && !w.retryBlocked {
 		result.State = "syncing"
 		result.RetryAt = nil
@@ -137,6 +141,7 @@ type forwardJob struct {
 	kind       string
 	next, last time.Time
 	cutoff     int64
+	started    time.Time
 }
 
 func (w *Worker) poll(checkpoint store.Checkpoint, now time.Time) forwardJob {
@@ -154,10 +159,9 @@ func (w *Worker) poll(checkpoint store.Checkpoint, now time.Time) forwardJob {
 	if from.Before(floor) {
 		from = floor
 	}
-	if now.Unix() == calendar.Boundary(today, w.zone).Unix() {
-		today = today.AddDate(0, 0, -1)
-	}
-	return forwardJob{kind: kind, next: from, last: today, cutoff: now.Unix()}
+	// Maloja timestamps are whole seconds. Include plays stamped in the
+	// second the poll starts, using the next second as the exclusive edge.
+	return forwardJob{kind: kind, next: from, last: today, cutoff: now.Unix() + 1, started: now}
 }
 
 func (w *Worker) nextWindow(job *forwardJob) (store.Window, bool) {
@@ -207,27 +211,14 @@ func (w *Worker) Run(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		if job == nil {
-			select {
-			case <-w.wake:
-				nextPoll = time.Time{}
-			default:
-			}
-		}
-		if job == nil && !w.now().Before(nextPoll) {
+		if job == nil && (w.hasManualRequest() || !w.now().Before(nextPoll)) {
 			now := w.now()
-			if checkpoint.Coverage.To == nil || now.Unix() >= *checkpoint.Coverage.To {
-				job, err = w.beginPoll(ctx, checkpoint, now)
-				if err != nil {
-					return
-				}
-				if job == nil {
-					nextPoll = w.now().Add(w.interval)
-				}
-			} else {
-				w.mu.Lock()
-				w.clearRequest()
-				w.mu.Unlock()
+			w.startPoll()
+			job, err = w.beginPoll(ctx, checkpoint, now)
+			if err != nil {
+				return
+			}
+			if job == nil {
 				nextPoll = now.Add(w.interval)
 			}
 		}
@@ -236,8 +227,9 @@ func (w *Worker) Run(ctx context.Context) {
 				if window, ok := w.nextWindow(job); ok {
 					forward = []store.Window{window}
 				} else {
+					nextPoll = job.started.Add(w.interval)
 					job = nil
-					nextPoll = w.now().Add(w.interval)
+					continue
 				}
 			}
 			if len(forward) != 0 {
@@ -334,12 +326,15 @@ func (w *Worker) runNext(ctx context.Context, windows []store.Window, retry, che
 func (w *Worker) beginPoll(ctx context.Context, checkpoint store.Checkpoint, now time.Time) (*forwardJob, error) {
 	delay := 30 * time.Second
 	for ctx.Err() == nil {
-		if checkpoint.Coverage.To != nil && now.Unix() < *checkpoint.Coverage.To {
+		if checkpoint.Coverage.To != nil && now.Unix()+1 < *checkpoint.Coverage.To {
 			return nil, nil
 		}
 		plan := w.poll(checkpoint, now)
 		err := w.begin(ctx, true)
 		if err == nil {
+			if w.refreshMetadata != nil {
+				w.refreshMetadata(ctx, now)
+			}
 			return &plan, nil
 		}
 		if err := w.retry(ctx, err, true, &delay); err != nil {
@@ -365,13 +360,23 @@ func (w *Worker) begin(ctx context.Context, checkReady bool) error {
 func (w *Worker) recordAttempt(ctx context.Context, at int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.clearRequest()
 	w.setSnapshotLocked(Snapshot{State: "syncing", LastAttemptAt: &at})
 	return w.db.BeginSyncAttempt(ctx, at)
 }
 
-func (w *Worker) clearRequest() {
+func (w *Worker) hasManualRequest() bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.manualQueued
+}
+
+// Take a manual request only when planning a new forward poll. A wake consumed
+// by a retry or backfill must still leave a fresh poll queued.
+func (w *Worker) startPoll() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.manualQueued = false
+	w.setSnapshotLocked(Snapshot{State: "syncing"})
 	select {
 	case <-w.wake:
 	default:
