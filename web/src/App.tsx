@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { get, allListens } from "./api/client";
+import { get, allListens, APIError, setSessionAccount } from "./api/client";
 import type {
   Activity,
   Comparison,
@@ -8,10 +8,12 @@ import type {
   History,
   Listen,
   Overview,
+  Profile,
   Rankings,
   Settings,
   SyncStatus,
 } from "./api/client";
+import { AccountSettings, SignIn } from "./components/Account";
 import { SourceForm, SyncDetails } from "./components/SourceSettings";
 import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "./components/Artwork";
 import {
@@ -182,6 +184,78 @@ function Details({
   );
 }
 export default function App() {
+  const [profile, setProfile] = useState<Profile | null | undefined>();
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const updateProfile = useCallback((next: Profile | null) => {
+    setSessionAccount(next?.username);
+    setProfile(next);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setError("");
+    get<Profile>("auth/session", {}, controller.signal, false).then((current) => {
+      if (!controller.signal.aborted) updateProfile(current);
+    }).catch((err) => {
+      if (controller.signal.aborted) return;
+      if (err instanceof APIError && err.status === 401) updateProfile(null);
+      else setError((err as Error).message);
+    });
+    return () => controller.abort();
+  }, [attempt, updateProfile]);
+
+  const username = profile?.username;
+  useEffect(() => {
+    if (!username) return;
+    const controller = new AbortController();
+    function check() {
+      if (document.visibilityState === "visible") {
+        void get<Profile>("auth/session", {}, controller.signal).catch(() => {});
+      }
+    }
+    const ended = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === username) updateProfile(null);
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pageshow", check);
+    window.addEventListener("viewer-session-ended", ended);
+    const timer = setInterval(check, 60_000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pageshow", check);
+      window.removeEventListener("viewer-session-ended", ended);
+    };
+  }, [username, updateProfile]);
+
+  useEffect(() => {
+    if (!username) applyThemeChoice("dark");
+  }, [username]);
+
+  if (profile === undefined) {
+    return <main className="auth-page">
+      <section className="auth-card">
+        <div className="brand"><span>maloja<b>.</b></span></div>
+        {error ? <>
+          <p className="settings-error" role="alert">{error}</p>
+          <button className="settings-button" onClick={() => setAttempt((value) => value + 1)}>Retry</button>
+        </> : <p role="status">Checking your session…</p>}
+      </section>
+    </main>;
+  }
+  if (!profile) return <SignIn onSignedIn={updateProfile} />;
+  return <SignedIn key={profile.username} profile={profile} onProfile={updateProfile} onSignOut={() => updateProfile(null)} />;
+}
+
+type AccountProps = {
+  profile: Profile;
+  onProfile: (next: Profile) => void;
+  onSignOut: () => void;
+};
+
+function SignedIn({ profile, onProfile, onSignOut }: AccountProps) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState("");
   const [loadVersion, setLoadVersion] = useState(0);
@@ -203,8 +277,9 @@ export default function App() {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
-      let delay = 4000;
+      let delay = 15_000 + Math.random() * 3000;
       try {
+        if (document.visibilityState === "hidden") return;
         const status = await get<SyncStatus>("sync/status", {}, controller.signal);
         if (controller.signal.aborted) return;
         if (status.source_id !== sourceID) {
@@ -218,15 +293,21 @@ export default function App() {
         if (status.state === "syncing") delay = 1000;
       } catch (err) {
         if (!controller.signal.aborted) setSyncError((err as Error).message);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, delay);
       }
-      if (!controller.signal.aborted) timer = setTimeout(poll, delay);
     }
+    function onVisibility() {
+      if (document.visibilityState === "visible") refresh();
+    }
+    document.addEventListener("visibilitychange", onVisibility);
     void poll();
     return () => {
       controller.abort();
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [sourceID, pollVersion]);
+  }, [sourceID, pollVersion, refresh]);
 
   function saved(next: Settings) {
     if (next.source_id !== sourceID) {
@@ -246,6 +327,7 @@ export default function App() {
           <>
             <h1>Connect to Maloja</h1>
             <SourceForm settings={settings} onSaved={saved} />
+            <div className="setup-account"><AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} /></div>
           </>
         ) : error ? (
           <div>
@@ -259,11 +341,11 @@ export default function App() {
   return (
     <Dashboard key={settings.source_id} settings={settings} onSaved={saved}
       sync={sync?.source_id === settings.source_id ? sync : null}
-      syncError={syncError} refreshSync={refresh} />
+      syncError={syncError} refreshSync={refresh} profile={profile} onProfile={onProfile} onSignOut={onSignOut} />
   );
 }
 
-function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
+function Dashboard({ settings, onSaved, sync, syncError, refreshSync, profile, onProfile, onSignOut }: AccountProps & {
   settings: Settings;
   onSaved: (value: Settings) => void;
   sync: SyncStatus | null;
@@ -276,17 +358,10 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
     )
       ? location.hash.slice(1)
       : "overview";
+  const preferenceKey = "viewer:" + profile.username + ":";
   const [page, setPage] = useState(pageName),
-    [theme, setTheme] = useState(() => {
-      const t = stored("maloja-theme", "dark");
-      try {
-        const parsed = JSON.parse(t);
-        return typeof parsed === "string" ? parsed : t;
-      } catch {
-        return t;
-      }
-    }),
-    [unit, setUnit] = useState(stored("viewer-time-unit", "hours"));
+    [theme, setTheme] = useState(() => stored(preferenceKey + "theme", "dark")),
+    [unit, setUnit] = useState(() => stored(preferenceKey + "time-unit", "hours"));
   const [zone, setZone] = useState(settings.source_timezone),
     today = localDay(new Date().toISOString(), zone);
   const [preset, setPreset] = useState("lifetime"),
@@ -353,11 +428,11 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
   }, []);
   useEffect(() => {
     const t = applyThemeChoice(theme);
-    keep("maloja-theme", JSON.stringify(t.id));
-  }, [theme]);
+    keep(preferenceKey + "theme", t.id);
+  }, [theme, preferenceKey]);
   useEffect(() => {
-    keep("viewer-time-unit", unit);
-  }, [unit]);
+    keep(preferenceKey + "time-unit", unit);
+  }, [unit, preferenceKey]);
   useEffect(() => {
     setDetail(null);
     setData(null);
@@ -634,6 +709,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync }: {
             <div className="page-heading">
               <h1>Settings</h1>
             </div>
+            <AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} />
             <section className="settings-panel">
               <h2>Maloja source</h2>
               <p>A different server URL or source timezone uses a separate history database.</p>

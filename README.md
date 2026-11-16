@@ -8,11 +8,14 @@ listening history, artist catalogue, album-cover images, or production mock mode
 ## Set up Viewer
 
 Run `docker compose up --build` and open Viewer at
-[localhost:8080](http://localhost:8080). A fresh installation opens the setup
-screen. Enter the Maloja base URL reachable **from the Viewer container**, such as
-`http://maloja.local:42010/`, and the timezone configured on the Maloja server.
-Choose **Test connection** to check Maloja’s database readiness and scrobbles API.
-An empty history passes the test.
+[localhost:8080](http://localhost:8080). Choose **Create an account**, then enter
+the Maloja URL reachable from Viewer and the source timezone. **Test connection**
+checks Maloja's readiness and scrobbles API. Empty histories pass the check.
+
+**Settings → Account** lets you upload or remove your profile picture and sign
+out. Viewer remembers the browser for 30 days from each sign-in and then asks
+you to sign in again. Each account manages its own Maloja server, optional
+HTTPS Basic credentials, timezone, sync interval, history, and artwork.
 
 **Import history from** sets the oldest source-local day to scan. Leave it
 blank to import all available Maloja history. Overview opens after the first
@@ -24,28 +27,57 @@ dropdown. Unscanned dates are marked in the activity charts and calendar.
 durations from Maloja's track lengths, and reports plays for which neither value
 is available.
 
-Use **Settings** to change the source or the oldest import day. Viewer keeps the
-initial source’s history at `DATABASE_PATH` and saves additional URL/timezone
-pairs in separate SQLite files beside it. Switching back reopens that history.
-Keep the full `dashboard-data` volume when upgrading or taking a backup. If you
-move the oldest day forward, earlier cached rows stay on disk and Viewer hides
-them until that range is scanned again.
+Each account can switch between servers or source timezones. Viewer keeps
+a separate history for each URL/timezone pair and restores it when switching
+back. Account state lives under `${DATABASE_PATH}.accounts/` on the local volume.
+Keep that entire directory, including its account database and history files,
+when backing up a stopped Viewer process. Protect the volume and backups
+because they contain session verifiers, listening history, and the Maloja
+credentials that Viewer needs to make upstream requests.
 
-Viewer uses existing `MALOJA_URL`, `MALOJA_SOURCE_TIMEZONE`, and
-`SYNC_START_DATE` to initialize settings on upgrade. Saved settings take
-precedence after that. For HTTPS reverse-proxy Basic auth, set
-`MALOJA_BASIC_USER` and `MALOJA_BASIC_PASSWORD` alongside the matching
-`MALOJA_URL` in the server environment. Keep Viewer private or behind an
-authenticated reverse proxy. Compose binds Viewer to loopback by default.
-[Environment example](.env.example)
+### HTTPS and reverse proxies
+
+Set `VIEWER_PUBLIC_ORIGIN` to the canonical HTTPS origin, for example
+`https://viewer.example.com`, and set `VIEWER_TRUSTED_PROXIES` to the CIDRs of
+the proxies in your trusted chain. Serve Viewer over HTTPS and restrict the
+backend port to your trusted proxies. Preserve the public `Host`, supply one
+`X-Forwarded-Proto: https` value, and have the edge replace incoming
+`X-Forwarded-For` with the real client address. Trusted inner proxies append
+their peer addresses. All proxies send requests to the same Viewer backend
+and share its SQLite rate limits. Registration allows five attempts per client
+per 15-minute window, with a shared per-minute budget. IPv6 clients share
+budgets by /64. Viewer uses one process per local SQLite volume.
+
+Set `VIEWER_MALOJA_ALLOWED_NETWORKS` to explicit CIDRs for private Maloja
+servers reachable from Viewer, preferably individual `/32` or `/128`
+addresses. Public Maloja servers work by default. Only allow private
+destinations that every registrant may connect to. Keep the default loopback
+bind for local use. [Environment example](.env.example)
+
+### Upgrade a single-account installation
+
+Register your account and open the initial **Connect to Maloja** screen to
+create its blank history database. Use a fresh account if you want to copy
+legacy history. Stop Viewer and back up its volume. On the host with that
+volume mounted, read the destination account ID from `${DATABASE_PATH}.accounts/accounts.db`
+with a local SQLite client, for example
+`SELECT id FROM accounts WHERE username = 'your-viewer-username';`.
+In that account's directory, replace the blank `history.db` with a consistent
+SQLite copy of the old `DATABASE_PATH` (use SQLite's `.backup` command).
+Copy any old `<database>.source-<hash>.db` files there as
+`history.db.source-<hash>.db` using the same backup method. Keep the original
+files and make sure the copies are writable by Viewer. Start Viewer, sign in,
+and save the owner's source settings once to schedule sync. Re-enter any
+Maloja Basic credentials in Settings. A new account starts with its own blank
+configuration.
 
 ## Sync and artwork
 
-**Sync now** starts a server-side import. Viewer runs automatic sync every
-**10 minutes** while its Go process is running, including when the browser is
-closed. An existing `SYNC_INTERVAL=5m` in `.env` or the service environment
-still sets a five-minute interval. Remove that override or set it to `10m` and
-restart Viewer to use the new default. The dashboard shows coverage, the latest
+**Sync now** queues a server-side import. Change **Automatic sync interval**
+in Settings to choose a cadence from one minute to one day. The default for
+new sources is ten minutes. Sync continues after you close the browser.
+A shared worker pool spreads import and backfill across accounts, so jobs can
+wait for capacity during busy periods. The dashboard shows coverage, the latest
 successful import, active windows, and retry status. Committed history remains
 visible during refresh failures.
 
@@ -81,22 +113,19 @@ In a second terminal, use a fresh database and start Viewer.
 
 ```bash
 mkdir -p ./data/milestone
-MALOJA_URL=http://127.0.0.1:42010 MALOJA_SOURCE_TIMEZONE=Europe/Helsinki \
+VIEWER_MALOJA_ALLOWED_NETWORKS=127.0.0.1/32 \
   DATABASE_PATH=./data/milestone/dashboard.db LISTEN_ADDR=127.0.0.1:8080 \
-  SYNC_INTERVAL=5s go run ./cmd/dashboard
+  go run ./cmd/dashboard
 ```
 
-```bash
-curl -fsS http://127.0.0.1:8080/api/v1/health
-curl -fsS http://127.0.0.1:8080/api/v1/sync/status
-curl -fsS 'http://127.0.0.1:8080/api/v1/listens/recent?limit=2'
-go test ./...
-```
+Open the [local frontend](#run-the-live-frontend), register a test account and
+add `http://127.0.0.1:42010` with the `Europe/Helsinki` timezone in Settings. To check the backend independently,
+run `curl -fsS http://127.0.0.1:8080/api/v1/health` and `go test ./...`.
 
 See the [milestone walkthrough](docs/development.md#verify-milestone-one-on-one-machine)
 for pagination and outage checks and [.env.example](.env.example) for settings.
 With the dashboard stopped, run the local [rescan command](docs/sync.md#manual-recovery)
-using the same source and database settings.
+with your Viewer username and the same database path.
 
 For a Docker build, the image builds the locked React frontend in a Node 24
 stage and serves the assets with the Go API.

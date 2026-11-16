@@ -103,7 +103,7 @@ func TestBlankSetupAndNativeConnection(t *testing.T) {
 		return nativeReply(404, "unexpected native route")
 	})
 	v := openViewer(t, setupConfig(t), false)
-	h := New(v, nil)
+	h := (api{viewer: v, now: time.Now}).handler(nil)
 	if value := get[settingsResponse](t, h, "/settings"); value.Configured || value.Timezone != "UTC" || value.SyncIntervalSeconds != 600 {
 		t.Fatalf("unexpected first-launch settings %#v", value)
 	}
@@ -136,9 +136,9 @@ func TestBlankSetupAndNativeConnection(t *testing.T) {
 	if res.Code != 403 || nativeCalls.Load() != 7 {
 		t.Fatalf("cross-origin probe not blocked: %d, calls %d", res.Code, nativeCalls.Load())
 	}
-	sendJSON(t, h, "PUT", "/settings", viewer.Settings{URL: "http://empty.fixture/prefix", Timezone: "Bad/Zone"}, 400)
+	sendJSON(t, h, "PUT", "/settings", settingsInput{URL: "http://empty.fixture/prefix", Timezone: "Bad/Zone"}, 400)
 	secret := "private-password"
-	result := sendJSON(t, h, "PUT", "/settings", viewer.Settings{URL: "https://admin:" + secret + "@empty.fixture", Timezone: "UTC"}, 400)
+	result := sendJSON(t, h, "PUT", "/settings", settingsInput{URL: "https://admin:" + secret + "@empty.fixture", Timezone: "UTC"}, 400)
 	if strings.Contains(result.Body.String(), secret) {
 		t.Fatal("server echoed a credential embedded in an invalid URL")
 	}
@@ -224,8 +224,8 @@ func TestSetupImportManualRetryBackfillAndSourceIsolation(t *testing.T) {
 	})
 	cfg := setupConfig(t)
 	v := openViewer(t, cfg, true)
-	h := New(v, nil)
-	settings := viewer.Settings{URL: "http://music.fixture/", Timezone: "+02:00"}
+	h := (api{viewer: v, now: time.Now}).handler(nil)
+	settings := settingsInput{URL: "http://music.fixture/", Timezone: "+02:00"}
 	cutoff := instant(time.Now().Unix())
 	sendJSON(t, h, "PUT", "/settings", settings, 200)
 	first := waitStatus(t, h, func(s syncStatus) bool {
@@ -277,12 +277,12 @@ func TestSetupImportManualRetryBackfillAndSourceIsolation(t *testing.T) {
 	v.Close()
 
 	v = openViewer(t, cfg, false)
-	h = New(v, nil)
+	h = (api{viewer: v, now: time.Now}).handler(nil)
 	if saved := get[settingsResponse](t, h, "/settings"); saved.SourceID != first.SourceID || saved.StartDate == nil || *saved.StartDate != old {
 		t.Fatalf("settings did not survive restart: %+v", saved)
 	}
 	fullPage := get[listenPage](t, h, "/listens/recent")
-	for _, next := range []viewer.Settings{
+	for _, next := range []settingsInput{
 		{URL: settings.URL, Timezone: "UTC"},
 		{URL: "http://other.fixture", Timezone: settings.Timezone},
 	} {
@@ -294,7 +294,7 @@ func TestSetupImportManualRetryBackfillAndSourceIsolation(t *testing.T) {
 	// Keep the second source selected through a restart, then switch back.
 	v.Close()
 	v = openViewer(t, cfg, false)
-	h = New(v, nil)
+	h = (api{viewer: v, now: time.Now}).handler(nil)
 	if saved := get[settingsResponse](t, h, "/settings"); saved.URL != "http://other.fixture" {
 		t.Fatalf("source selection did not survive restart: %+v", saved)
 	}
@@ -355,7 +355,7 @@ func TestUpgradeVersionOneAndLocalArtwork(t *testing.T) {
 		return nativeReply(200, `{"status":"ok","list":[],"pagination":{"page":0,"perpage":1}}`)
 	})
 	v := openViewer(t, cfg, false)
-	h := New(v, nil)
+	h := (api{viewer: v, now: time.Now}).handler(nil)
 	saved := get[settingsResponse](t, h, "/settings")
 	if !saved.Configured || saved.URL != cfg.MalojaURL.String() || saved.Timezone != "UTC" || saved.OnlineArt ||
 		strings.Contains(request(h, "GET", "/api/v1/settings").Body.String(), cfg.BasicPassword) {
@@ -401,7 +401,7 @@ func TestUpgradeVersionOneAndLocalArtwork(t *testing.T) {
 	v.Close()
 	cfg.MalojaURL, cfg.BasicUser, cfg.BasicPassword = nil, "", ""
 	v = openViewer(t, cfg, false)
-	h = New(v, nil)
+	h = (api{viewer: v, now: time.Now}).handler(nil)
 	if after := getArt(); after.Mode != "local" || after.ImageURL == nil {
 		t.Fatalf("local override did not survive restart: %+v", after)
 	}

@@ -4,6 +4,92 @@
  */
 
 export interface paths {
+    "/api/v1/auth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create an account and start a browser session */
+        post: operations["register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a new browser session */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the signed-in account's profile */
+        get: operations["getSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke the current session and clear its cookie */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the current account's profile picture */
+        get: operations["getAvatar"];
+        /** Upload or remove the current account's profile picture */
+        put: operations["updateAvatar"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -285,6 +371,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Profile: {
+            username: string;
+            has_avatar: boolean;
+            avatar_version: number;
+        };
+        MalojaBasicAuth: {
+            username: string;
+            /** Format: password */
+            password: string;
+        };
         SettingsInput: {
             /**
              * Format: uri
@@ -298,6 +394,10 @@ export interface components {
              * @description Oldest source-local day to import. Leave blank for the seven most recent completed days plus elapsed time today.
              */
             import_start_date?: string | null;
+            /** @description Preferred interval between automatic polls. Omit to keep the saved interval or use the server default for a new source. */
+            sync_interval_seconds?: number;
+            /** @description Omit to keep credentials for this source. Send empty username and password to clear them. */
+            basic_auth?: components["schemas"]["MalojaBasicAuth"];
             /**
              * @description Allow server-side lookup of artist names, album titles and credits, and public identifiers.
              * @default false
@@ -315,6 +415,7 @@ export interface components {
             online_artwork: boolean;
             /** @default 600 */
             sync_interval_seconds: number;
+            has_basic_auth: boolean;
         };
         SourceID: string;
         ArtworkKey: string;
@@ -549,6 +650,46 @@ export interface components {
         };
     };
     responses: {
+        /** @description The current account's profile. */
+        OwnProfile: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Profile"];
+            };
+        };
+        /** @description Browser session started. */
+        SessionCreated: {
+            headers: {
+                /** @description HTTP-only session cookie with a 30-day absolute expiry. */
+                "Set-Cookie"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Profile"];
+            };
+        };
+        /** @description A valid browser session is required. */
+        SignInRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description The request exceeded a shared rate limit. */
+        RateLimit: {
+            headers: {
+                /** @description Seconds until the limiter can accept another request. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
         /** @description An unexpected key, duplicate key, invalid value, missing paired date, or invalid date range. */
         InvalidQuery: {
             headers: {
@@ -638,12 +779,156 @@ export interface components {
         /** @description Maximum entries in each ranking. Rankings have no cursor. */
         RankingLimit: number;
     };
-    requestBodies: never;
+    requestBodies: {
+        Credentials: {
+            content: {
+                "application/json": {
+                    username: string;
+                    /**
+                     * Format: password
+                     * @description Registration requires at least 15 characters. Both operations accept up to 512 UTF-8 bytes.
+                     */
+                    password: string;
+                };
+            };
+        };
+    };
     headers: never;
     pathItems: never;
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    register: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["Credentials"];
+        responses: {
+            201: components["responses"]["SessionCreated"];
+            400: components["responses"]["InvalidQuery"];
+            /** @description The username is unavailable. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RateLimit"];
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["Credentials"];
+        responses: {
+            200: components["responses"]["SessionCreated"];
+            /** @description Invalid credentials. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RateLimit"];
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["OwnProfile"];
+            401: components["responses"]["SignInRequired"];
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Session revoked and cookie cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["SignInRequired"];
+        };
+    };
+    getAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's sanitized profile picture. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/jpeg": string;
+                };
+            };
+            401: components["responses"]["SignInRequired"];
+            /** @description The current account has no profile picture. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updateAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: byte
+                     * @description JPEG or PNG up to 2 MiB and 4 megapixels, or an empty string to remove.
+                     */
+                    image_base64: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["OwnProfile"];
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            429: components["responses"]["RateLimit"];
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;
@@ -964,6 +1249,7 @@ export interface operations {
                 "application/json": {
                     /** Format: uri */
                     source_url: string;
+                    basic_auth?: components["schemas"]["MalojaBasicAuth"];
                 };
             };
         };

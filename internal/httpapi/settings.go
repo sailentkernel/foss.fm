@@ -4,6 +4,9 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
+
+	"github.com/sailentkernel/maloja-viewer/internal/accounts"
 
 	"github.com/sailentkernel/maloja-viewer/internal/maloja"
 	"github.com/sailentkernel/maloja-viewer/internal/viewer"
@@ -11,9 +14,8 @@ import (
 
 type settingsResponse struct {
 	viewer.Settings
-	Configured          bool    `json:"configured"`
-	SourceID            string  `json:"source_id"`
-	SyncIntervalSeconds float64 `json:"sync_interval_seconds"`
+	Configured bool   `json:"configured"`
+	SourceID   string `json:"source_id"`
 }
 
 func (a api) getSettings(w http.ResponseWriter, _ *http.Request, _ url.Values) {
@@ -22,22 +24,52 @@ func (a api) getSettings(w http.ResponseWriter, _ *http.Request, _ url.Values) {
 		return
 	}
 	settings, id := a.viewer.CurrentSettings()
-	writeJSON(w, http.StatusOK, settingsResponse{settings, id != "", id, a.viewer.Interval().Seconds()})
+	writeJSON(w, http.StatusOK, settingsResponse{settings, id != "", id})
+}
+
+type settingsInput struct {
+	URL          string              `json:"source_url"`
+	Timezone     string              `json:"source_timezone"`
+	StartDate    *string             `json:"import_start_date"`
+	OnlineArt    bool                `json:"online_artwork"`
+	SyncInterval *int                `json:"sync_interval_seconds"`
+	BasicAuth    *maloja.Credentials `json:"basic_auth"`
 }
 
 func (a api) saveSettings(w http.ResponseWriter, r *http.Request, query url.Values) {
-	var settings viewer.Settings
-	if !readJSON(w, r, 8192, &settings) {
+	var input settingsInput
+	if !readJSON(w, r, 8192, &input) {
 		return
 	}
 	if a.viewer == nil {
 		unavailable(w)
 		return
 	}
-	if err := a.viewer.Save(r.Context(), settings); err != nil {
+	settings := viewer.Settings{URL: input.URL, Timezone: input.Timezone, StartDate: input.StartDate,
+		OnlineArt: input.OnlineArt, BasicAuth: input.BasicAuth}
+	if input.SyncInterval != nil {
+		if *input.SyncInterval < 60 || *input.SyncInterval > 86400 {
+			invalidQuery(w, "Choose a sync interval between 1 minute and 24 hours.")
+			return
+		}
+		settings.SyncIntervalSeconds = *input.SyncInterval
+	}
+	var err error
+	if a.accounts == nil {
+		err = a.viewer.Save(r.Context(), settings)
+	} else {
+		if !a.limit(w, r, accounts.Limit{Key: "settings:" + a.profile.ID, Window: time.Minute, Max: 12}) {
+			return
+		}
+		err = a.accounts.SaveSettings(r.Context(), a.viewer, a.profile.ID, settings, a.now())
+	}
+	if err != nil {
 		var invalid *viewer.InputError
 		if errors.As(err, &invalid) {
 			invalidQuery(w, invalid.Message)
+		} else if errors.Is(err, viewer.ErrSourceBusy) {
+			w.Header().Set("Retry-After", "4")
+			writeError(w, http.StatusServiceUnavailable, "source_busy", "Maloja is syncing. Try saving your settings again in a moment.")
 		} else {
 			unavailable(w)
 		}
@@ -48,16 +80,26 @@ func (a api) saveSettings(w http.ResponseWriter, r *http.Request, query url.Valu
 
 func (a api) testConnection(w http.ResponseWriter, r *http.Request, _ url.Values) {
 	var input struct {
-		URL string `json:"source_url"`
+		URL       string              `json:"source_url"`
+		BasicAuth *maloja.Credentials `json:"basic_auth"`
 	}
-	if !readJSON(w, r, 4096, &input) {
+	if !readJSON(w, r, 8192, &input) {
 		return
 	}
 	if a.viewer == nil {
 		unavailable(w)
 		return
 	}
-	hasListens, err := a.viewer.TestConnection(r.Context(), input.URL)
+	if a.accounts != nil {
+		if !trySlot(w, a.protection.probes) {
+			return
+		}
+		defer func() { <-a.protection.probes }()
+		if !a.limit(w, r, accounts.Limit{Key: "probe:" + a.profile.ID, Window: time.Minute, Max: 8}) {
+			return
+		}
+	}
+	hasListens, err := a.viewer.TestConnection(r.Context(), input.URL, input.BasicAuth)
 	if err != nil {
 		var invalid *viewer.InputError
 		var failure *maloja.Error

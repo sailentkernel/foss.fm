@@ -3,6 +3,9 @@ package httpapi
 import (
 	"net/http"
 	"net/url"
+	"time"
+
+	"github.com/sailentkernel/maloja-viewer/internal/accounts"
 
 	"github.com/sailentkernel/maloja-viewer/internal/calendar"
 	"github.com/sailentkernel/maloja-viewer/internal/store"
@@ -64,6 +67,17 @@ func (a api) syncStatus(w http.ResponseWriter, r *http.Request, _ url.Values) {
 		LastSuccessAt:   nullableInstant(checkpoint.LastSuccessAt),
 		RetryAt:         nullableInstant(snapshot.RetryAt),
 	}
+	if a.accounts != nil {
+		manual, retry, err := a.accounts.Store.SyncSchedule(r.Context(), a.profile.ID)
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		status.ManualQueued = manual
+		if retry > a.now().Unix() {
+			status.RetryAt = nullableInstant(&retry)
+		}
+	}
 	if a.source != nil {
 		status.SourceID = a.source.ID
 	}
@@ -99,7 +113,24 @@ func (a api) runSync(w http.ResponseWriter, r *http.Request, _ url.Values) {
 	if !readJSON(w, r, 1024, &struct{}{}) {
 		return
 	}
-	if a.source == nil || !a.source.Sync.RequestSync() {
+	var accepted bool
+	if a.accounts != nil {
+		if !a.limit(w, r, accounts.Limit{Key: "sync:" + a.profile.ID, Window: time.Minute, Max: 8}) {
+			return
+		}
+		var err error
+		accepted, err = a.accounts.Store.QueueSync(r.Context(), a.profile.ID, a.now())
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		if accepted {
+			a.accounts.Wake(false)
+		}
+	} else if a.source != nil {
+		accepted = a.source.Sync.RequestSync()
+	}
+	if !accepted {
 		writeError(w, http.StatusConflict, "sync_busy", "A sync is already queued, running, or waiting for Maloja to allow a retry.")
 		return
 	}

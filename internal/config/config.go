@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -13,14 +14,17 @@ import (
 )
 
 type Config struct {
-	MalojaURL       *url.URL
-	SourceZone      *time.Location
-	BasicUser       string
-	BasicPassword   string
-	DatabasePath    string
-	ListenAddr      string
-	SyncInterval    time.Duration
-	ImportStartDate *time.Time
+	MalojaURL             *url.URL
+	SourceZone            *time.Location
+	BasicUser             string
+	BasicPassword         string
+	DatabasePath          string
+	ListenAddr            string
+	SyncInterval          time.Duration
+	ImportStartDate       *time.Time
+	PublicOrigin          string
+	TrustedProxies        []netip.Prefix
+	MalojaAllowedNetworks []netip.Prefix
 }
 
 func Load() (Config, error) {
@@ -73,7 +77,38 @@ func load(get func(string) string) (Config, error) {
 		}
 		config.ImportStartDate = &date
 	}
+	if value := strings.TrimSpace(get("VIEWER_PUBLIC_ORIGIN")); value != "" {
+		origin, err := url.Parse(value)
+		if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
+			origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || strings.Contains(value, "#") {
+			return Config{}, errors.New("VIEWER_PUBLIC_ORIGIN must be an HTTPS origin without a path, for example https://viewer.example.com")
+		}
+		config.PublicOrigin = origin.String()
+	}
+	config.TrustedProxies, err = networks("VIEWER_TRUSTED_PROXIES", get("VIEWER_TRUSTED_PROXIES"))
+	if err != nil {
+		return Config{}, err
+	}
+	config.MalojaAllowedNetworks, err = networks("VIEWER_MALOJA_ALLOWED_NETWORKS", get("VIEWER_MALOJA_ALLOWED_NETWORKS"))
+	if err != nil {
+		return Config{}, err
+	}
 	return config, nil
+}
+
+func networks(name, value string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(item)
+		if err != nil || prefix.Bits() == 0 || prefix.Addr().Is4In6() {
+			return nil, fmt.Errorf("%s must contain comma-separated CIDR ranges", name)
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes, nil
 }
 
 func ParseURL(raw string) (*url.URL, error) {

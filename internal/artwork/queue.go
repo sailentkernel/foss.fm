@@ -34,25 +34,28 @@ func (q *Queue) Notify() {
 
 func (q *Queue) Run(ctx context.Context) {
 	for ctx.Err() == nil {
-		job, err := q.db.NextArtwork(ctx, time.Now().Unix())
-		if err != nil || job == nil {
-			q.wait(ctx)
-			continue
-		}
-		result, err := q.providers.Resolve(ctx, job.ArtworkSubject)
-		if ctx.Err() != nil {
-			return
-		}
-		state, delay, failures := artworkOutcome(result, err, job.Failures)
-		var next *int64
-		if delay > 0 {
-			at := time.Now().Add(delay).Unix()
-			next = &at
-		}
-		if err := q.db.FinishArtwork(ctx, *job, result, state, next, failures); err != nil {
+		if worked, err := q.Step(ctx); err != nil || !worked {
 			q.wait(ctx)
 		}
 	}
+}
+
+func (q *Queue) Step(ctx context.Context) (bool, error) {
+	job, err := q.db.NextArtwork(ctx, time.Now().Unix())
+	if err != nil || job == nil {
+		return false, err
+	}
+	result, err := q.providers.Resolve(ctx, job.ArtworkSubject)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	state, delay, failures := artworkOutcome(result, err, job.Failures)
+	var next *int64
+	if delay > 0 {
+		at := time.Now().Add(delay).Unix()
+		next = &at
+	}
+	return true, q.db.FinishArtwork(ctx, *job, result, state, next, failures)
 }
 
 func artworkOutcome(result store.ArtworkResult, err error, failures int) (string, time.Duration, int) {

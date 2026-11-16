@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { send } from "../api/client";
-import type { Settings, SettingsInput, SyncStatus } from "../api/client";
+import type { BasicAuth, Settings, SettingsInput, SyncStatus } from "../api/client";
 import { localTimestamp } from "../model";
 
 export function SourceForm({
@@ -13,10 +13,20 @@ export function SourceForm({
   const [url, setURL] = useState(settings.source_url);
   const [zone, setZone] = useState(settings.source_timezone);
   const [start, setStart] = useState(settings.import_start_date ?? "");
+  const [interval, setInterval] = useState(String(settings.sync_interval_seconds));
+  const [basicUser, setBasicUser] = useState("");
+  const [basicPassword, setBasicPassword] = useState("");
+  const [clearAuth, setClearAuth] = useState(false);
   const [online, setOnline] = useState(settings.online_artwork);
   const [working, setWorking] = useState<"test" | "save" | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
+  function credentials(): { basic_auth?: BasicAuth } {
+    if (clearAuth) return { basic_auth: { username: "", password: "" } };
+    if (basicUser || basicPassword) return { basic_auth: { username: basicUser, password: basicPassword } };
+    return {};
+  }
 
   async function test() {
     setWorking("test");
@@ -25,6 +35,7 @@ export function SourceForm({
     try {
       const result = await send<{ has_scrobbles: boolean }>("settings/test", "POST", {
         source_url: url,
+        ...credentials(),
       });
       setMessage(result.has_scrobbles
         ? "Maloja is ready and its scrobbles endpoint is readable."
@@ -45,11 +56,17 @@ export function SourceForm({
       source_timezone: zone,
       import_start_date: start || null,
       online_artwork: online,
+      sync_interval_seconds: Number(interval),
+      ...credentials(),
     };
     try {
       const saved = await send<Settings>("settings", "PUT", input);
       setURL(saved.source_url);
       setZone(saved.source_timezone);
+      setInterval(String(saved.sync_interval_seconds));
+      setBasicUser("");
+      setBasicPassword("");
+      setClearAuth(false);
       setMessage("Settings saved.");
       onSaved(saved);
     } catch (err) {
@@ -79,6 +96,40 @@ export function SourceForm({
           onChange={(event) => setZone(event.target.value)} required disabled={!!working} />
         <small>Match the server’s timezone. Use UTC, a name such as Europe/Helsinki, or an offset such as +02:00.</small>
       </label>
+      <label>
+        Automatic sync interval
+        <select value={interval} disabled={!!working} onChange={(event) => setInterval(event.target.value)}>
+          {!["60", "300", "600", "900", "1800", "3600", "21600", "43200", "86400"].includes(interval) &&
+            <option value={interval}>{interval} seconds</option>}
+          <option value="60">Every minute</option>
+          <option value="300">Every 5 minutes</option>
+          <option value="600">Every 10 minutes</option>
+          <option value="900">Every 15 minutes</option>
+          <option value="1800">Every 30 minutes</option>
+          <option value="3600">Every hour</option>
+          <option value="21600">Every 6 hours</option>
+          <option value="43200">Every 12 hours</option>
+          <option value="86400">Every day</option>
+        </select>
+      </label>
+      <details className="source-auth">
+        <summary>Maloja HTTP Basic credentials {settings.has_basic_auth && "· Saved"}</summary>
+        <label>
+          Maloja username
+          <input value={basicUser} onChange={(event) => setBasicUser(event.target.value)}
+            autoComplete="off" maxLength={256} disabled={!!working || clearAuth} />
+        </label>
+        <label>
+          Maloja password
+          <input type="password" value={basicPassword} onChange={(event) => setBasicPassword(event.target.value)}
+            autoComplete="off" maxLength={1024} disabled={!!working || clearAuth} />
+        </label>
+        <small>For HTTPS servers that require HTTP Basic authentication. Leave both fields blank to keep any saved credentials for this source.</small>
+        {settings.has_basic_auth && <label className="artwork-toggle">
+          <input type="checkbox" checked={clearAuth} onChange={(event) => setClearAuth(event.target.checked)} disabled={!!working} />
+          <span>Remove saved credentials</span>
+        </label>}
+      </details>
       <label className="artwork-toggle">
         <input type="checkbox" checked={online} disabled={!!working}
           onChange={(event) => setOnline(event.target.checked)} />

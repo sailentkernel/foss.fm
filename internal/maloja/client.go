@@ -21,6 +21,11 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Code }
 
+type Credentials struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
 type Client struct {
 	base     url.URL
 	user     string
@@ -29,10 +34,15 @@ type Client struct {
 }
 
 func NewClient(base *url.URL, user, password string) *Client {
+	return NewClientWithTransport(base, user, password, nil)
+}
+
+func NewClientWithTransport(base *url.URL, user, password string, transport http.RoundTripper) *Client {
 	return &Client{
 		base: *base, user: user, password: password,
 		http: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout:   10 * time.Second,
+			Transport: transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

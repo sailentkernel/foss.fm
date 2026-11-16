@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sailentkernel/maloja-viewer/internal/accounts"
 	"github.com/sailentkernel/maloja-viewer/internal/calendar"
 	"github.com/sailentkernel/maloja-viewer/internal/config"
 	"github.com/sailentkernel/maloja-viewer/internal/httpapi"
@@ -31,7 +32,7 @@ func run(ctx context.Context, args []string) error {
 	var dates *rescanDates
 	if len(args) != 0 {
 		if args[0] != "rescan" {
-			return errors.New("usage: dashboard [rescan --start-date YYYY-MM-DD --end-date YYYY-MM-DD]")
+			return errors.New("usage: dashboard [rescan --account USER --start-date YYYY-MM-DD --end-date YYYY-MM-DD]")
 		}
 		var err error
 		dates, err = parseRescan(args[1:])
@@ -46,14 +47,23 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	app, err := viewer.Open(ctx, cfg, dates == nil)
+	app, err := viewer.OpenAccounts(ctx, cfg, dates == nil)
 	if err != nil {
 		return fmt.Errorf("open Viewer data: %w", err)
 	}
 	defer app.Close()
 	if dates != nil {
-		source, release := app.Active()
+		profile, err := app.Store.Profile(ctx, accounts.NormalizeUsername(dates.username))
+		if err != nil {
+			return fmt.Errorf("find rescan account: %w", err)
+		}
+		v, release, err := app.Acquire(ctx, profile.ID)
+		if err != nil {
+			return err
+		}
 		defer release()
+		source, unpin := v.Active()
+		defer unpin()
 		if source == nil {
 			return errors.New("configure a Maloja source before running rescan")
 		}
@@ -63,19 +73,20 @@ func run(ctx context.Context, args []string) error {
 		log.Printf("Rescanned %s through %s (exclusive)", dates.start.Format(calendar.DateLayout), dates.end.Format(calendar.DateLayout))
 		return nil
 	}
-	return serve(ctx, cfg.ListenAddr, app)
+	return serve(ctx, cfg, app)
 }
 
-func serve(ctx context.Context, addr string, app *viewer.Viewer) error {
-	listener, err := net.Listen("tcp", addr)
+func serve(ctx context.Context, cfg config.Config, app *viewer.Accounts) error {
+	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	server := &http.Server{
-		Handler:           httpapi.New(app, httpapi.Assets("web/dist")),
+		Handler:           httpapi.New(app, cfg, httpapi.Assets("web/dist")),
 		ReadHeaderTimeout: 5 * time.Second,
+		MaxHeaderBytes:    32 << 10,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       time.Minute,
@@ -102,10 +113,12 @@ func serve(ctx context.Context, addr string, app *viewer.Viewer) error {
 
 type rescanDates struct {
 	start, end time.Time
+	username   string
 }
 
 func parseRescan(args []string) (*rescanDates, error) {
 	command := flag.NewFlagSet("dashboard rescan", flag.ContinueOnError)
+	username := command.String("account", "", "Viewer username")
 	from := command.String("start-date", "", "Inclusive Maloja-local date in YYYY-MM-DD format")
 	until := command.String("end-date", "", "Exclusive Maloja-local date in YYYY-MM-DD format")
 	if err := command.Parse(args); err != nil {
@@ -113,8 +126,8 @@ func parseRescan(args []string) (*rescanDates, error) {
 	}
 	start, startErr := calendar.ParseDate(*from)
 	end, endErr := calendar.ParseDate(*until)
-	if command.NArg() != 0 || startErr != nil || endErr != nil || !start.Before(end) {
-		return nil, errors.New("usage: dashboard rescan --start-date YYYY-MM-DD --end-date YYYY-MM-DD (exclusive, later than start-date)")
+	if command.NArg() != 0 || *username == "" || startErr != nil || endErr != nil || !start.Before(end) {
+		return nil, errors.New("usage: dashboard rescan --account USER --start-date YYYY-MM-DD --end-date YYYY-MM-DD (exclusive, later than start-date)")
 	}
-	return &rescanDates{start: start, end: end}, nil
+	return &rescanDates{start: start, end: end, username: *username}, nil
 }
