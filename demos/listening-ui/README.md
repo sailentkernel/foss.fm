@@ -19,7 +19,8 @@ Open [localhost:5174](http://127.0.0.1:5174/). Pass a different port if needed, 
 - Daily bars contain the selected range's top four artists plus Other. Artist segments open profiles. Other opens a breakdown with the exact day/range and excluded artists preserved in its URL. Empty segments are omitted.
 - Preferences provides sidebar/top navigation, a custom navigation color, System/Light/Dark modes, theme presets, fonts and custom page colors. Navigation text adjusts for contrast. Layout, color, appearance and time units persist in local browser storage.
 - The sync interval preference defaults to 10 minutes and accepts 1–1,440 whole minutes. **It saves a demo preference only; this prototype does not run imports or change the real backend interval.**
-- Labs includes an album quilt editor with PNG download, artist velocity, listening grid, artist bubbles and artist wall. All visualizations derive from the sample events.
+- Labs includes activity history, an album quilt editor with PNG download, artist velocity, listening grid, artist bubbles and artist wall. All visualizations derive from the sample events.
+- Activity history shows tracked plays, the busiest weekday and current/longest streaks above a purple daily heatmap. Choose the last 3, 6 or 12 months ending on the sample's final date, 16 November 2026. Streaks are bounded by that range; an unfinished final day retains yesterday's streak. Select a day for details using the squares, arrow keys or the date picker. The view follows appearance preferences.
 - History includes search and pagination; the calendar opens daily listening details. Controls use native links, buttons and visible keyboard focus.
 
 ## Design review
@@ -35,6 +36,8 @@ There are 552 deterministic sample plays from 1–16 November 2026, five fiction
 The default font uses the operating system's sans-serif stack. Optional bundled DM Sans files are covered by `assets/dmsans-OFL.txt`. Album illustrations are original SVGs embedded in `app.js`. The prototype uses standalone HTML/CSS/JavaScript as a design artifact; the production frontend remains React and TypeScript.
 
 ## Validation
+
+Run `node --test demos/listening-ui/tests/activity.test.cjs` from the repository root for activity totals, streaks, empty history, rolling month ranges, leap days and calendar alignment.
 
 Browser checks cover main routes, inline search, profile links, selected-period totals, artist/Other drilldowns, preferences, reload persistence, time conversion by mouse/Enter/Space, and both navigation layouts at phone widths. Navigation contrast was checked against light, dark, gray and saturated colors. Quilt export produces a real PNG. The browser console has no errors or warnings in the tested flows.
 

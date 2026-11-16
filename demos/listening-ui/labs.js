@@ -1,4 +1,5 @@
 const labDefinitions = {
+  activity: {name:'Activity history',description:'See your listening habits, one day at a time.'},
   quilt: {name:'Album quilt',description:'Arrange album covers and export a PNG.'},
   velocity: {name:'Artist velocity',description:'Compare cumulative artist plays.'},
   pixels: {name:'Listening grid',description:'Daily plays and artist breakdowns.'},
@@ -16,6 +17,7 @@ function labDayTitle(day){return new Date(day+'T12:00:00Z').toLocaleDateString('
 function labSegmented(label,attribute,items,value){return `<div class="lab-segmented" role="group" aria-label="${label}">${items.map(([key,text])=>`<button type="button" ${attribute}="${key}" aria-pressed="${key===value}">${text}</button>`).join('')}</div>`;}
 function quiltAlbums(){const list=rankAlbums(currentRows());if(labState.quiltOrder==='recent'){const ids=[...new Set(currentRows().map(r=>r.album))];list.sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));}return list.slice(0,labState.quiltColumns*labState.quiltRows);}
 function labPreview(key){
+  if(key==='activity')return activityPreview();
   const ranked=rankArtists(currentRows());
   if(key==='velocity'){
     const dates=labDates(),series=ranked.slice(0,3).map(a=>{let count=0;return dates.map(d=>{count+=currentRows().filter(r=>r.artist===a.name&&r.day===dayKey(d)).length;return count;});}),max=Math.max(1,...series.flat());
@@ -31,7 +33,7 @@ function renderLabs(){
     $('#main').innerHTML=`<section class="lab-featured" aria-labelledby="featured-lab-title"><div class="lab-feature-copy"><h2 id="featured-lab-title">Album quilt</h2><p>Create and download an album grid.</p><a class="lab-primary" href="#labs/quilt">Open quilt editor</a></div><a class="lab-feature-art" href="#labs/quilt" aria-label="Open album quilt editor"><div class="featured-poster"><div class="featured-poster-heading"><span>On repeat</span><small>${periodLabel()}</small></div><div>${list.map(a=>`<img src="${a.image}" alt="" width="150" height="150">`).join('')}</div><span class="featured-poster-footer">Maloja Viewer</span></div></a></section><section class="experiment-gallery" aria-label="More listening experiments">${Object.entries(labDefinitions).filter(([key])=>key!=='quilt').map(([key,lab])=>`<a href="#labs/${key}" class="experiment-link"><div class="experiment-preview">${labPreview(key)}</div><div class="experiment-caption"><span><h2>${lab.name}</h2><p>${lab.description}</p></span>${icon('right')}</div></a>`).join('')}</section>`;
     return;
   }
-  $('#main').innerHTML=`<div class="lab-toolbar"><a class="lab-back" href="#labs">${icon('left')}All Labs</a><label class="lab-jump"><span class="screen-reader">Choose an experiment</span><select id="lab-switch">${Object.entries(labDefinitions).map(([key,lab])=>`<option value="${key}" ${state.entity===key?'selected':''}>${lab.name}</option>`).join('')}</select></label></div><div id="lab-tool">${({quilt:quiltMarkup,velocity:velocityMarkup,pixels:pixelMarkup,bubbles:bubbleMarkup,wall:wallMarkup})[state.entity]()}</div>`;
+  $('#main').innerHTML=`<div class="lab-toolbar"><a class="lab-back" href="#labs">${icon('left')}All Labs</a><label class="lab-jump"><span class="screen-reader">Choose an experiment</span><select id="lab-switch">${Object.entries(labDefinitions).map(([key,lab])=>`<option value="${key}" ${state.entity===key?'selected':''}>${lab.name}</option>`).join('')}</select></label></div><div id="lab-tool">${({activity:activityMarkup,quilt:quiltMarkup,velocity:velocityMarkup,pixels:pixelMarkup,bubbles:bubbleMarkup,wall:wallMarkup})[state.entity]()}</div>`;
 }
 function quiltPreview(){
   const list=quiltAlbums(),ink=contrastRatio(labState.quiltBackground,'#252b3b')>4.5?'#252b3b':'#ffffff';
@@ -131,6 +133,7 @@ function updateQuiltPreview(){
   document.querySelectorAll('[data-quilt-paper]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.quiltPaper===labState.quiltBackground)));$('#quilt-background').value=labState.quiltBackground;
 }
 function bindLabEvents(){
+  if(state.entity==='activity')bindActivityEvents();
   $('#lab-switch')?.addEventListener('change',event=>{location.hash='labs/'+event.target.value;});
   $('#quilt-options')?.addEventListener('submit',event=>event.preventDefault());
   $('#quilt-title')?.addEventListener('input',event=>{labState.quiltTitle=event.target.value;updateQuiltPreview();});
