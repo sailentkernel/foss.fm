@@ -128,3 +128,16 @@ builds both components automatically.
 
 The overview, search, artist map, and calendar use committed imported history.
 The map links artists credited together on an imported listen.
+
+## Listening UI design demo
+
+A separate [interactive design demo](demos/listening-ui/README.md) explores a new
+layout, profiles, customization and Labs using fictional history. Run it with
+Python 3; no build or Maloja connection is required:
+
+```sh
+bash demos/listening-ui/start-demo.sh
+```
+
+Open [localhost:5174](http://127.0.0.1:5174/). This prototype is separate from the
+production React frontend and does not perform live imports.
