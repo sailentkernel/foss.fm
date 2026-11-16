@@ -1,4 +1,31 @@
 import type { components } from "./schema";
+export type Profile = components["schemas"]["Profile"];
+export type BasicAuth = components["schemas"]["MalojaBasicAuth"];
+
+let activeAccount: string | undefined;
+
+export function setSessionAccount(account?: string) {
+  activeAccount = account;
+}
+
+function requestHeaders(account?: string) {
+  const headers = new Headers({ Accept: "application/json" });
+  if (account) headers.set("X-Viewer-Account", account);
+  return headers;
+}
+
+function checkSession(response: Response, account?: string) {
+  if (response.status === 401 && account && account === activeAccount) {
+    window.dispatchEvent(new CustomEvent("viewer-session-ended", { detail: account }));
+  }
+}
+
+export class APIError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export type Listen = components["schemas"]["Listen"];
 export type Overview = components["schemas"]["Overview"];
 export type Rankings = components["schemas"]["Rankings"];
@@ -20,7 +47,9 @@ export async function get<T>(
   path: string,
   query: Record<string, string | number> = {},
   signal?: AbortSignal,
+  bindAccount = true,
 ): Promise<T> {
+  const account = bindAccount ? activeAccount : undefined;
   const response = await fetch(
     "/api/v1/" +
       path +
@@ -28,8 +57,9 @@ export async function get<T>(
       new URLSearchParams(
         Object.entries(query).map(([k, v]) => [k, String(v)]),
       ),
-    { signal, headers: { Accept: "application/json" }, cache: "no-store" },
+    { signal, headers: requestHeaders(account), cache: "no-store", credentials: "same-origin" },
   );
+  checkSession(response, account);
   return json<T>(response);
 }
 
@@ -39,13 +69,28 @@ export async function send<T>(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  const account = path === "auth/login" || path === "auth/register" ? undefined : activeAccount;
+  const headers = requestHeaders(account);
+  headers.set("Content-Type", "application/json");
   const response = await fetch("/api/v1/" + path, {
     method,
     signal,
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    headers,
+    credentials: "same-origin",
     body: JSON.stringify(body),
   });
+  checkSession(response, account);
   return json<T>(response);
+}
+
+export async function avatarImage(signal: AbortSignal) {
+  const account = activeAccount;
+  const headers = requestHeaders(account);
+  headers.set("Accept", "image/png, image/jpeg");
+  const response = await fetch("/api/v1/auth/avatar", { signal, headers, cache: "no-store", credentials: "same-origin" });
+  checkSession(response, account);
+  if (!response.ok) await json(response);
+  return response.blob();
 }
 
 async function json<T>(response: Response): Promise<T> {
@@ -56,7 +101,7 @@ async function json<T>(response: Response): Promise<T> {
     );
   const body = await response.json();
   if (!response.ok)
-    throw new Error(body?.error?.message || "The dashboard request failed.");
+    throw new APIError(body?.error?.message || "The dashboard request failed.", response.status);
   return body as T;
 }
 export async function allListens(

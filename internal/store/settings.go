@@ -11,8 +11,10 @@ type SourceIdentity struct {
 }
 
 type SourceSettings struct {
-	ImportStartDate *string
-	OnlineArtwork   bool
+	ImportStartDate          *string
+	OnlineArtwork            bool
+	SyncIntervalSeconds      int
+	BasicUser, BasicPassword string
 }
 
 func (s *Store) SourceIdentity(ctx context.Context) (*SourceIdentity, error) {
@@ -40,8 +42,8 @@ func (s *Store) SelectSource(ctx context.Context, id SourceIdentity) error {
 
 func (s *Store) LoadSourceSettings(ctx context.Context) (*SourceSettings, error) {
 	var settings SourceSettings
-	err := s.db.QueryRowContext(ctx, "SELECT import_start_date, online_artwork FROM source_settings WHERE id = 1").
-		Scan(&settings.ImportStartDate, &settings.OnlineArtwork)
+	err := s.db.QueryRowContext(ctx, "SELECT import_start_date, online_artwork, coalesce(sync_interval_seconds, 0), basic_username, basic_password FROM source_settings WHERE id = 1").
+		Scan(&settings.ImportStartDate, &settings.OnlineArtwork, &settings.SyncIntervalSeconds, &settings.BasicUser, &settings.BasicPassword)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -79,9 +81,11 @@ func (s *Store) SaveSource(ctx context.Context, id SourceIdentity, settings Sour
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `
-			INSERT INTO source_settings (id, import_start_date, online_artwork) VALUES (1, ?, ?)
+			INSERT INTO source_settings (id, import_start_date, online_artwork, sync_interval_seconds, basic_username, basic_password) VALUES (1, ?, ?, ?, ?, ?)
 			ON CONFLICT (id) DO UPDATE SET import_start_date = excluded.import_start_date,
-				online_artwork = excluded.online_artwork`, settings.ImportStartDate, settings.OnlineArtwork)
+				online_artwork = excluded.online_artwork, sync_interval_seconds = excluded.sync_interval_seconds,
+				basic_username = excluded.basic_username, basic_password = excluded.basic_password`, settings.ImportStartDate, settings.OnlineArtwork,
+			settings.SyncIntervalSeconds, settings.BasicUser, settings.BasicPassword)
 		return err
 	})
 }

@@ -4,8 +4,12 @@ info:
   version: 1.0.0
   description: |
     Same-origin API for history, local settings, sync controls, and cached artwork.
-    Go serves history from SQLite, including during an upstream outage. Use a private
-    deployment or an authenticated reverse proxy to control access to Viewer.
+    Go serves each account's history from its own SQLite databases, including during
+    an upstream outage. A secure, HTTP-only session cookie expires 30 days after sign-in.
+    Local loopback development over HTTP uses the viewer_session cookie instead.
+    The credentials endpoints and health are public. All other operations return 401
+    unless the session is valid. Mutations use same-origin JSON and may return 429
+    with Retry-After. HTTPS deployments configure an explicit public origin.
     Operations tagged Milestone 1 are required for the first end-to-end slice.
     The First release tag marks the additional operations for that release.
 
@@ -42,10 +46,109 @@ servers:
 tags:
   - name: Milestone 1
   - name: First release
+security:
+  - ViewerSession: []
 paths:
+  /api/v1/auth/register:
+    post:
+      operationId: register
+      security: []
+      summary: Create an account and start a browser session
+      requestBody:
+        $ref: '#/components/requestBodies/Credentials'
+      responses:
+        '201':
+          $ref: '#/components/responses/SessionCreated'
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '409':
+          description: The username is unavailable.
+        '429':
+          $ref: '#/components/responses/RateLimit'
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      security: []
+      summary: Start a new browser session
+      requestBody:
+        $ref: '#/components/requestBodies/Credentials'
+      responses:
+        '200':
+          $ref: '#/components/responses/SessionCreated'
+        '401':
+          description: Invalid credentials.
+        '429':
+          $ref: '#/components/responses/RateLimit'
+  /api/v1/auth/session:
+    get:
+      operationId: getSession
+      summary: Read the signed-in account's profile
+      responses:
+        '200':
+          $ref: '#/components/responses/OwnProfile'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Revoke the current session and clear its cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '204':
+          description: Session revoked and cookie cleared.
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+  /api/v1/auth/avatar:
+    get:
+      operationId: getAvatar
+      summary: Read the current account's profile picture
+      responses:
+        '200':
+          description: The account's sanitized profile picture.
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+            image/jpeg:
+              schema: {type: string, format: binary}
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '404':
+          description: The current account has no profile picture.
+    put:
+      operationId: updateAvatar
+      summary: Upload or remove the current account's profile picture
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [image_base64]
+              properties:
+                image_base64:
+                  type: string
+                  format: byte
+                  description: JPEG or PNG up to 2 MiB and 4 megapixels, or an empty string to remove.
+      responses:
+        '200':
+          $ref: '#/components/responses/OwnProfile'
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '429':
+          $ref: '#/components/responses/RateLimit'
   /api/v1/health:
     get:
       operationId: getHealth
+      security: []
       tags: [Milestone 1]
       summary: Check dashboard readiness
       description: Takes no query parameters. Check SQLite after migrations. Upstream state is available through sync status.
@@ -388,6 +491,7 @@ paths:
               required: [source_url]
               properties:
                 source_url: {type: string, format: uri}
+                basic_auth: {$ref: '#/components/schemas/MalojaBasicAuth'}
       responses:
         '200':
           description: The native endpoints are healthy. An empty list is valid.
@@ -592,6 +696,26 @@ paths:
         '409':
           $ref: '#/components/responses/SourceConflict'
 components:
+  securitySchemes:
+    ViewerSession:
+      type: apiKey
+      in: cookie
+      name: __Host-viewer_session
+  requestBodies:
+    Credentials:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [username, password]
+            properties:
+              username: {type: string, minLength: 3, maxLength: 32}
+              password:
+                type: string
+                format: password
+                description: Registration requires at least 15 characters. Both operations accept up to 512 UTF-8 bytes.
   parameters:
     StartDate:
       name: start_date
@@ -660,6 +784,34 @@ components:
         maximum: 50
         default: 10
   responses:
+    OwnProfile:
+      description: The current account's profile.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Profile'}
+    SessionCreated:
+      description: Browser session started.
+      headers:
+        Set-Cookie:
+          schema: {type: string}
+          description: HTTP-only session cookie with a 30-day absolute expiry.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Profile'}
+    SignInRequired:
+      description: A valid browser session is required.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    RateLimit:
+      description: The request exceeded a shared rate limit.
+      headers:
+        Retry-After:
+          schema: {type: integer}
+          description: Seconds until the limiter can accept another request.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
     InvalidQuery:
       description: An unexpected key, duplicate key, invalid value, missing paired date, or invalid date range.
       content:
@@ -691,6 +843,21 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    Profile:
+      type: object
+      additionalProperties: false
+      required: [username, has_avatar, avatar_version]
+      properties:
+        username: {type: string}
+        has_avatar: {type: boolean}
+        avatar_version: {type: integer, minimum: 0}
+    MalojaBasicAuth:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username: {type: string, maxLength: 256}
+        password: {type: string, maxLength: 1024, format: password}
     SettingsInput:
       type: object
       additionalProperties: false
@@ -708,6 +875,14 @@ components:
           format: date
           nullable: true
           description: Oldest source-local day to import. Leave blank for the seven most recent completed days plus elapsed time today.
+        sync_interval_seconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          description: Preferred interval between automatic polls. Omit to keep the saved interval or use the server default for a new source.
+        basic_auth:
+          $ref: '#/components/schemas/MalojaBasicAuth'
+          description: Omit to keep credentials for this source. Send empty username and password to clear them.
         online_artwork:
           type: boolean
           default: false
@@ -715,7 +890,7 @@ components:
     Settings:
       type: object
       additionalProperties: false
-      required: [configured, source_id, source_url, source_timezone, import_start_date, online_artwork, sync_interval_seconds]
+      required: [configured, source_id, source_url, source_timezone, import_start_date, online_artwork, sync_interval_seconds, has_basic_auth]
       properties:
         configured: {type: boolean}
         source_id:
@@ -725,7 +900,8 @@ components:
         source_timezone: {type: string}
         import_start_date: {type: string, format: date, nullable: true}
         online_artwork: {type: boolean}
-        sync_interval_seconds: {type: number, exclusiveMinimum: true, minimum: 0, default: 600}
+        sync_interval_seconds: {type: integer, minimum: 60, maximum: 86400, default: 600}
+        has_basic_auth: {type: boolean}
     SourceID:
       type: string
       pattern: '^[a-f0-9]{64}$'

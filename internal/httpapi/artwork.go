@@ -69,6 +69,11 @@ func (a api) lookupArtwork(w http.ResponseWriter, r *http.Request, _ url.Values)
 	}
 	if a.source.Artwork != nil {
 		a.source.Artwork.Notify()
+		if a.accounts != nil {
+			if err := a.accounts.Store.NudgeArtwork(r.Context(), a.profile.ID, a.now()); err == nil {
+				a.accounts.Wake(true)
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Albums  map[string]artworkItem `json:"albums"`
@@ -85,6 +90,12 @@ func (a api) checkArtworkSource(w http.ResponseWriter, sourceID string) bool {
 }
 
 func (a api) overrideArtwork(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	if a.accounts != nil {
+		if !trySlot(w, a.protection.uploads) {
+			return
+		}
+		defer func() { <-a.protection.uploads }()
+	}
 	var input struct {
 		SourceID      string `json:"source_id"`
 		Key           string `json:"key"`
@@ -136,6 +147,11 @@ func (a api) overrideArtwork(w http.ResponseWriter, r *http.Request, _ url.Value
 	}
 	if a.source.Artwork != nil {
 		a.source.Artwork.Notify()
+		if a.accounts != nil {
+			if err := a.accounts.Store.NudgeArtwork(r.Context(), a.profile.ID, a.now()); err == nil {
+				a.accounts.Wake(true)
+			}
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

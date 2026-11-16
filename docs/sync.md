@@ -43,7 +43,7 @@ For example, the store was scanned through `2026-02-13T07:00:00Z`. The worker sc
 The operator runs local commands with the dashboard process stopped so only one process is writing the database. Stop the server and keep the data volume. Reuse the configured source and database paths.
 
 - After an outage, use **Sync now** or let the worker retry. An upstream `Retry-After` also applies to manual requests. Restart Viewer after changing its server-side credentials.
-- For an older upstream deletion or metadata edit, use `dashboard rescan --start-date 2026-02-10 --end-date 2026-02-14`. The CLI accepts source-local `YYYY-MM-DD` with an exclusive end. It requires the range to be within committed coverage and uses the same scan and atomic replacement per window. Move **Import history from** earlier in Settings to expand coverage. Re-run the command with the same dates after fixing a failure to finish the rescan.
+- For an older upstream deletion or metadata edit, use `dashboard rescan --account USER --start-date 2026-02-10 --end-date 2026-02-14`. The CLI accepts source-local `YYYY-MM-DD` with an exclusive end. It requires the range to be within committed coverage and uses the same scan and atomic replacement per window. Move **Import history from** earlier in Settings to expand coverage. Re-run the command with the same dates after fixing a failure to finish the rescan.
 - To rebuild a particular database, stop Viewer and point `DATABASE_PATH` at a new file. Keep the original database, any other source files, and SQLite sidecars together. Use **Settings** for routine source changes.
 
 ## What the UI can report

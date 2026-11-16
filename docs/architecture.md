@@ -8,8 +8,9 @@ artwork edits are local Viewer settings.
 flowchart LR
     M[Maloja native API] -->|Scrobble pages| I[Go Maloja client and sync worker]
     I -->|Commit a scanned date window| S[(SQLite)]
-    S -->|Committed rows and coverage| H[Go dashboard API]
-    B[React browser app] <-->|Same-origin API| H
+    S -->|Account history and coverage| H[Go dashboard API]
+    B[React browser app] <-->|Same-origin session cookie| H
+    H -->|Sessions and rate limits| U[(SQLite account store)]
     H -->|Queue visible artwork| A[Go artwork worker]
     A -->|Persist results and thumbnails| S
 ```
@@ -21,7 +22,8 @@ flowchart LR
 | `cmd/dashboard/`, `internal/config/` | HTTP/API | Start Go, load server configuration, open and migrate SQLite, wire the worker and HTTP handler, handle shutdown and operator commands. |
 | `internal/httpapi/` | HTTP/API | Validate dashboard requests, resolve dates, encode responses and errors from [OpenAPI](openapi.yaml), and mount the API and frontend assets. |
 | `internal/maloja/`, `internal/syncer/` | Maloja sync | Handle upstream transport and JSON, schedule and validate scans, normalize records, and call the store to publish results. |
-| `internal/viewer/` | Viewer | Restore settings, switch source databases, and manage the workers for the selected source. |
+| `internal/viewer/` | Viewer | Cache account viewers, switch source databases, and schedule bounded background work. |
+| `internal/accounts/` | Viewer | Own account, session, rate-limit, profile picture, and schedule storage. |
 | `internal/artwork/` | Artwork | Resolve queued album and artist identities and cache provider thumbnails and attribution. |
 | `internal/store/`, `migrations/` | SQLite | Own schema, transactions, migrations, indexes, checkpoints, history reads, and statistics. |
 | `web/src/`, `web/vite.config.ts` | Frontend | Own UI, display timezone selection, request construction, API types and mocks, and the Vite proxy. |
@@ -41,16 +43,17 @@ In development, Vite serves the React app at `http://localhost:5173` and proxies
 
 In production, the Docker build installs the frontend lockfile in a Node 24 stage,
 builds Vite, and includes those assets at `/app/web/dist`. Go serves the assets
-and `/api/v1` on the same origin. Run one Viewer process with a persistent
-`/data` volume for `dashboard.db`, additional source databases, and their
-SQLite sidecars. Environment values seed the installation’s source settings.
-Optional HTTPS Basic-auth credentials stay in Go and apply to the exact
-`MALOJA_URL` from the environment. [Setup instructions](../README.md#set-up-viewer)
+and `/api/v1` on the same origin. Run one Viewer process per persistent
+volume. The account store holds shared rate limits, password hashes,
+session digests, profile pictures and scheduled jobs. Each account has a
+separate history directory and uses its own Maloja source URL, optional
+HTTPS Basic credentials and sync preference. [Setup instructions](../README.md#set-up-viewer)
 
-Go applies migrations before serving dashboard reads. The worker checks Maloja
-in the background while the server serves committed data and coverage. Use a
-private network or authenticated reverse proxy to control access to Viewer.
-Manual recovery uses the operator’s shell on the Viewer host.
+Go opens account history stores on demand. A cache bounds the number of open
+account viewers, and background pools schedule at most four concurrent imports
+and two artwork tasks across accounts. A successful job commits to the
+account's SQLite store. The API can read committed history during sync and
+while Maloja is offline. Manual recovery uses the operator's shell.
 [Sync recovery](sync.md#manual-recovery)
 
 The numbered SQLite migrations are embedded in the Go binary. The

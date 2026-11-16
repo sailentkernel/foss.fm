@@ -25,8 +25,7 @@ HTTP/API encodes a cursor as unpadded base64url of the compact JSON array `[play
 
 The initial migration uses `listens` keyed by text `id`, with indexed `(played_at_epoch, id)`, `title`, nullable `album`, nullable `duration_seconds`, and a canonical JSON encoding of the artist array for track grouping. Use `listen_artists(listen_id, artist)` with a composite primary key and a foreign key that cascades on listen deletion. Read credits in binary order and use them for search and artist rankings. Add one `sync_checkpoint` row for the source and import state in [sync](sync.md#checkpoints-failure-and-restart). Use Go `database/sql` with `modernc.org/sqlite` and enable WAL, a bounded busy timeout, and foreign keys on each connection. For release search, register a deterministic SQLite function using Go `strings.ToLower` and use it with `instr` for literal matching. The store returns Go values and owns SQLite queries. The HTTP package owns JSON DTOs. Use the OpenAPI snake_case names in JSON tags, pointers for nullable scalars, and initialized empty slices for arrays. [SQLite driver documentation](https://pkg.go.dev/modernc.org/sqlite)
 
-Set a source through Viewer or seed it with `MALOJA_URL` and
-`MALOJA_SOURCE_TIMEZONE`. Optional proxy credentials must be supplied as a
+Set a source and its timezone through the signed-in Viewer. Optional proxy credentials must be supplied as a
 user and password pair with an HTTPS URL. `LISTEN_ADDR` defaults to `:8080`,
 `DATABASE_PATH` to `/data/dashboard.db`, and `SYNC_INTERVAL` to `10m`.
 Use `127.0.0.1:8080` and an isolated database file in development.
@@ -79,20 +78,29 @@ against mocked providers. Verify the browser loads cached images from Viewer.
 
    ```bash
    mkdir -p ./data/milestone
-   MALOJA_URL=http://127.0.0.1:42010 MALOJA_SOURCE_TIMEZONE=Europe/Helsinki \
+   VIEWER_MALOJA_ALLOWED_NETWORKS=127.0.0.1/32 \
      DATABASE_PATH=./data/milestone/dashboard.db LISTEN_ADDR=127.0.0.1:8080 \
-     SYNC_INTERVAL=5s go run ./cmd/dashboard
+     SYNC_INTERVAL=1m go run ./cmd/dashboard
    ```
 
-3. From a third terminal, query the API. Expect health to return `{"status":"ok"}`. Wait for sync to finish with a non-null `last_success_at` and `covered_to`. Verify the recent page has the newest two rows, a non-null `next_cursor`, and `coverage` matching sync status at the same checkpoint. Pass that cursor to see the remaining row.
+3. From a third terminal, create a synthetic account, save its source settings,
+   and query the API with its cookie. Expect health to return `{"status":"ok"}`. Wait for sync to finish with a non-null `last_success_at` and `covered_to`. Verify the recent page has the newest two rows, a non-null `next_cursor`, and `coverage` matching sync status at the same checkpoint. Pass that cursor to see the remaining row.
 
    ```bash
    curl -fsS http://127.0.0.1:8080/api/v1/health
-   curl -fsS http://127.0.0.1:8080/api/v1/sync/status
-   page=$(curl -fsS 'http://127.0.0.1:8080/api/v1/listens/recent?limit=2')
+   curl -fsS -c ./data/milestone/browser.cookies \
+     -H 'Content-Type: application/json' \
+     -d '{"username":"fixture-listener","password":"Disposable test passphrase"}' \
+     http://127.0.0.1:8080/api/v1/auth/register
+   curl -fsS -b ./data/milestone/browser.cookies -X PUT \
+     -H 'Content-Type: application/json' \
+     -d '{"source_url":"http://127.0.0.1:42010","source_timezone":"Europe/Helsinki"}' \
+     http://127.0.0.1:8080/api/v1/settings
+   curl -fsS -b ./data/milestone/browser.cookies http://127.0.0.1:8080/api/v1/sync/status
+   page=$(curl -fsS -b ./data/milestone/browser.cookies 'http://127.0.0.1:8080/api/v1/listens/recent?limit=2')
    printf '%s\n' "$page"
    cursor=$(printf '%s\n' "$page" | jq -er '.next_cursor')
-   curl -fsS --get --data-urlencode 'limit=2' --data-urlencode "cursor=$cursor" \
+   curl -fsS -b ./data/milestone/browser.cookies --get --data-urlencode 'limit=2' --data-urlencode "cursor=$cursor" \
      http://127.0.0.1:8080/api/v1/listens/recent
    ```
 
@@ -102,10 +110,10 @@ against mocked providers. Verify the browser loads cached images from Viewer.
    to the requested size and returns 503 on page one. Check sync status for
    `upstream_unavailable` and verify coverage and history match the previous
    successful response. Run `rm ./data/milestone/fail-page` and watch the fixture
-   log. After the 30-second retry delay, the first history request uses the same
+   log. After the retry delay in sync status, the first history request uses the same
    bounds and page zero. Check that sync status recovers and that history still
    has three listens.
-5. Once the frontend dependencies are set up on the implementation branch, run `npm run api:types`, `npm run build`, then `npm run dev` from `web/` with mock mode unset. Open `http://localhost:5173`. Verify that requests go to the same-origin `/api/v1` path and that the recent rows and sync status match the curl results.
+5. Once the frontend dependencies are set up on the implementation branch, run `npm run api:types`, `npm run build`, then `npm run dev` from `web/` with mock mode unset. Open `http://localhost:5173` and sign in as the fixture account. Verify that requests go to the same-origin `/api/v1` path and that the recent rows and sync status match the curl results.
 6. Stop the fixture server and wait for the next poll to fail. Confirm sync status shows `error` and keeps its old coverage while `/api/v1/health`, `/api/v1/listens/recent`, and the React view still work. Restart Go with the same SQLite file while Maloja is down. Confirm the old rows remain visible. Restart the fixture using the same `FIXTURE_NOW`, then check that the worker recovers and reimporting the same scrobbles leaves three rows. After container packaging lands, repeat the check against the built image with the `/data` volume and the fixture reachable from the container.
 
 ## Verify the release backend
@@ -126,8 +134,8 @@ FIXTURE_NOW="$FIXTURE_NOW" FIXTURE_EDIT_FILE=./data/rescan/edit go run ./testdat
 ```
 
 Start Viewer as in the milestone walkthrough with
-`DATABASE_PATH=./data/rescan/dashboard.db` and a `SYNC_START_DATE` at least
-seven days ago in the source timezone. Wait for three listens and
+`DATABASE_PATH=./data/rescan/dashboard.db`. Register `fixture-listener` and choose
+an import start date at least seven days ago in the source timezone. Wait for three listens and
 `backfill_pending: false`, then stop Viewer and keep the fixture running.
 Use the printed `FIXTURE_NOW` in the rescan terminal. Creating the edit file
 deletes record B and corrects record A in the fixture.
@@ -136,9 +144,9 @@ deletes record B and corrects record A in the fixture.
 FIXTURE_TODAY="$(TZ=Europe/Helsinki date -d "$FIXTURE_NOW" +%F)"
 FIXTURE_YESTERDAY="$(TZ=Europe/Helsinki date -d "$FIXTURE_TODAY 1 day ago" +%F)"
 touch ./data/rescan/edit
-MALOJA_URL=http://127.0.0.1:42010 MALOJA_SOURCE_TIMEZONE=Europe/Helsinki \
+VIEWER_MALOJA_ALLOWED_NETWORKS=127.0.0.1/32 \
   DATABASE_PATH=./data/rescan/dashboard.db \
-  go run ./cmd/dashboard rescan --start-date "$FIXTURE_YESTERDAY" --end-date "$FIXTURE_TODAY"
+  go run ./cmd/dashboard rescan --account fixture-listener --start-date "$FIXTURE_YESTERDAY" --end-date "$FIXTURE_TODAY"
 ```
 
 Restart Viewer and check that history contains two listens including

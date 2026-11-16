@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,11 +23,16 @@ import (
 )
 
 type Settings struct {
-	URL       string  `json:"source_url"`
-	Timezone  string  `json:"source_timezone"`
-	StartDate *string `json:"import_start_date"`
-	OnlineArt bool    `json:"online_artwork"`
+	URL                 string              `json:"source_url"`
+	Timezone            string              `json:"source_timezone"`
+	StartDate           *string             `json:"import_start_date"`
+	OnlineArt           bool                `json:"online_artwork"`
+	SyncIntervalSeconds int                 `json:"sync_interval_seconds"`
+	HasBasicAuth        bool                `json:"has_basic_auth"`
+	BasicAuth           *maloja.Credentials `json:"-"`
 }
+
+var ErrSourceBusy = errors.New("Maloja source is busy")
 
 type InputError struct{ Message string }
 
@@ -51,20 +58,29 @@ type Viewer struct {
 	base      *store.Store
 	providers *artwork.Providers
 	run       bool
+	transport http.RoundTripper
+	namespace string
 
 	mu     sync.RWMutex
 	active *Source
 }
 
 func Open(ctx context.Context, cfg config.Config, runWorkers bool) (*Viewer, error) {
-	if err := os.MkdirAll(filepath.Dir(cfg.DatabasePath), 0750); err != nil {
+	return open(ctx, ctx, cfg, runWorkers, nil, nil, "")
+}
+
+func open(ctx, lifetime context.Context, cfg config.Config, runWorkers bool, transport http.RoundTripper, providers *artwork.Providers, namespace string) (*Viewer, error) {
+	if providers == nil {
+		providers = artwork.NewProviders()
+	}
+	if err := os.MkdirAll(filepath.Dir(cfg.DatabasePath), 0700); err != nil {
 		return nil, err
 	}
 	base, err := store.Open(ctx, cfg.DatabasePath)
 	if err != nil {
 		return nil, err
 	}
-	v := &Viewer{ctx: ctx, config: cfg, base: base, providers: artwork.NewProviders(), run: runWorkers}
+	v := &Viewer{ctx: lifetime, config: cfg, base: base, providers: providers, run: runWorkers, transport: transport, namespace: namespace}
 	if err := v.restore(ctx); err != nil {
 		v.Close()
 		return nil, err
@@ -89,7 +105,7 @@ func (v *Viewer) restore(ctx context.Context) error {
 		err = errors.New("the selected source's history database is missing its settings")
 	}
 	if err == nil {
-		err = v.activate(db, Settings{id.URL, id.Timezone, saved.ImportStartDate, saved.OnlineArtwork})
+		err = v.activate(db, v.savedSettings(*id, saved))
 	}
 	if err != nil {
 		v.closeHistory(db)
@@ -113,9 +129,9 @@ func (v *Viewer) bootstrap(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	settings := Settings{URL: old.URL, Timezone: old.Timezone}
+	settings := Settings{URL: old.URL, Timezone: old.Timezone, SyncIntervalSeconds: v.defaultInterval()}
 	if saved != nil {
-		settings.StartDate, settings.OnlineArt = saved.ImportStartDate, saved.OnlineArtwork
+		settings = v.savedSettings(*old, saved)
 	} else {
 		checkpoint, err := v.base.LoadSyncCheckpoint(ctx)
 		if err != nil {
@@ -153,7 +169,7 @@ func (v *Viewer) bootstrap(ctx context.Context) error {
 }
 
 func (v *Viewer) environmentSettings() Settings {
-	value := Settings{Timezone: v.config.SourceZone.String()}
+	value := Settings{Timezone: v.config.SourceZone.String(), SyncIntervalSeconds: v.defaultInterval()}
 	if v.config.MalojaURL != nil {
 		value.URL = v.config.MalojaURL.String()
 	}
@@ -164,7 +180,39 @@ func (v *Viewer) environmentSettings() Settings {
 	return value
 }
 
-func (v *Viewer) Interval() time.Duration { return v.config.SyncInterval }
+func (v *Viewer) defaultInterval() int {
+	seconds := int(v.config.SyncInterval.Seconds())
+	if v.transport != nil {
+		return min(max(seconds, 60), 86400)
+	}
+	return seconds
+}
+
+func (v *Viewer) savedSettings(id store.SourceIdentity, saved *store.SourceSettings) Settings {
+	settings := Settings{URL: id.URL, Timezone: id.Timezone, StartDate: saved.ImportStartDate, OnlineArt: saved.OnlineArtwork,
+		SyncIntervalSeconds: saved.SyncIntervalSeconds, HasBasicAuth: saved.BasicUser != ""}
+	if settings.SyncIntervalSeconds == 0 {
+		settings.SyncIntervalSeconds = v.defaultInterval()
+	}
+	if settings.HasBasicAuth {
+		settings.BasicAuth = &maloja.Credentials{Username: saved.BasicUser, Password: saved.BasicPassword}
+	}
+	return settings
+}
+
+func (v *Viewer) validateMaloja(base *url.URL, auth *maloja.Credentials) error {
+	if v.transport != nil {
+		if addr, err := netip.ParseAddr(base.Hostname()); err == nil && !maloja.AllowedAddress(addr, v.config.MalojaAllowedNetworks) {
+			return &InputError{"This Maloja network address is blocked by the server's network policy."}
+		}
+	}
+	if auth != nil && ((auth.Username == "") != (auth.Password == "") ||
+		(auth.Username != "" && (base.Scheme != "https" || strings.ContainsAny(auth.Username, ":\r\n") ||
+			strings.ContainsAny(auth.Password, "\r\n") || len(auth.Username) > 256 || len(auth.Password) > 1024))) {
+		return &InputError{"Maloja Basic authentication requires both fields and an HTTPS server URL."}
+	}
+	return nil
+}
 
 // Active pins the source and its database for a local read or short mutation.
 // Call the returned release function even when a source is unconfigured.
@@ -184,17 +232,30 @@ func (v *Viewer) CurrentSettings() (Settings, string) {
 
 func (v *Viewer) CheckReady(ctx context.Context) error { return v.base.CheckReady(ctx) }
 
-func (v *Viewer) TestConnection(ctx context.Context, raw string) (bool, error) {
+func (v *Viewer) TestConnection(ctx context.Context, raw string, auth *maloja.Credentials) (bool, error) {
 	base, err := config.ParseURL(raw)
 	if err != nil {
 		return false, &InputError{err.Error()}
 	}
+	if auth == nil {
+		current, _ := v.CurrentSettings()
+		if current.URL == base.String() {
+			auth = current.BasicAuth
+		}
+	}
+	if err := v.validateMaloja(base, auth); err != nil {
+		return false, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	return syncer.TestConnection(ctx, v.malojaClient(base))
+	return syncer.TestConnection(ctx, v.malojaClient(base, auth))
 }
 
 func (v *Viewer) Save(ctx context.Context, settings Settings) error {
+	return v.save(ctx, settings, nil)
+}
+
+func (v *Viewer) save(ctx context.Context, settings Settings, prepare func() error) error {
 	base, err := config.ParseURL(settings.URL)
 	if err != nil {
 		return &InputError{err.Error()}
@@ -208,17 +269,51 @@ func (v *Viewer) Save(ctx context.Context, settings Settings) error {
 	if err != nil {
 		return err
 	}
+	if settings.SyncIntervalSeconds != 0 && (settings.SyncIntervalSeconds < 60 || settings.SyncIntervalSeconds > 86400) {
+		return &InputError{"Choose a sync interval between 1 minute and 24 hours."}
+	}
+	if err := v.validateMaloja(base, settings.BasicAuth); err != nil {
+		return err
+	}
 	id := settings.identity()
-	v.mu.Lock()
+	if v.transport == nil {
+		v.mu.Lock()
+	} else {
+		wait, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for !v.mu.TryLock() {
+			select {
+			case <-ticker.C:
+			case <-wait.Done():
+				return ErrSourceBusy
+			}
+		}
+	}
 	defer v.mu.Unlock()
+	if prepare != nil {
+		// Publish the durable wakeup before changing the history database. A
+		// worker that claims it waits on this lock and observes the saved source.
+		if err := prepare(); err != nil {
+			return err
+		}
+	}
 	if current := v.active; current != nil && current.Settings.identity() == id {
+		if settings.BasicAuth == nil {
+			settings.BasicAuth = current.Settings.BasicAuth
+		}
+		if settings.SyncIntervalSeconds == 0 {
+			settings.SyncIntervalSeconds = current.Settings.SyncIntervalSeconds
+		}
+		settings.HasBasicAuth = settings.BasicAuth != nil && settings.BasicAuth.Username != ""
 		return v.updateSource(ctx, current, settings, defaultFloor, requested)
 	}
 	db, err := v.historyDB(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := v.selectSource(ctx, db, settings, defaultFloor, requested); err != nil {
+	if err := v.selectSource(ctx, db, &settings, defaultFloor, requested); err != nil {
 		v.closeHistory(db)
 		return err
 	}
@@ -228,7 +323,8 @@ func (v *Viewer) Save(ctx context.Context, settings Settings) error {
 
 func (v *Viewer) updateSource(ctx context.Context, source *Source, settings Settings, def int64, requested *int64) error {
 	dateChanged := !sameDate(source.Settings.StartDate, settings.StartDate)
-	if dateChanged {
+	networkChanged := !sameAuth(source.Settings.BasicAuth, settings.BasicAuth)
+	if dateChanged || networkChanged || settings.SyncIntervalSeconds != source.Settings.SyncIntervalSeconds {
 		source.stopSync()
 		defer v.startSync(source)
 	}
@@ -243,8 +339,12 @@ func (v *Viewer) updateSource(ctx context.Context, source *Source, settings Sett
 	if err := source.DB.SaveSource(ctx, settings.identity(), settings.storeSettings(), floor); err != nil {
 		return err
 	}
-	artChanged := settings.OnlineArt != source.Settings.OnlineArt
+	artChanged := settings.OnlineArt != source.Settings.OnlineArt || networkChanged
 	source.Settings = settings
+	if networkChanged {
+		base, _ := config.ParseURL(settings.URL)
+		source.client = v.malojaClient(base, settings.BasicAuth)
+	}
 	if artChanged {
 		source.stopArtwork()
 		v.startArtwork(source)
@@ -252,13 +352,20 @@ func (v *Viewer) updateSource(ctx context.Context, source *Source, settings Sett
 	return nil
 }
 
-func (v *Viewer) selectSource(ctx context.Context, db *store.Store, settings Settings, def int64, requested *int64) error {
+func (v *Viewer) selectSource(ctx context.Context, db *store.Store, settings *Settings, def int64, requested *int64) error {
 	saved, err := db.LoadSourceSettings(ctx)
 	if err != nil {
 		return err
 	}
 	floor := chooseFloor(def, requested, store.Coverage{})
 	if saved != nil {
+		previous := v.savedSettings(settings.identity(), saved)
+		if settings.BasicAuth == nil {
+			settings.BasicAuth = previous.BasicAuth
+		}
+		if settings.SyncIntervalSeconds == 0 {
+			settings.SyncIntervalSeconds = previous.SyncIntervalSeconds
+		}
 		checkpoint, err := db.LoadSyncCheckpoint(ctx)
 		if err != nil {
 			return err
@@ -268,6 +375,10 @@ func (v *Viewer) selectSource(ctx context.Context, db *store.Store, settings Set
 			floor = checkpoint.ImportStartAt
 		}
 	}
+	if settings.SyncIntervalSeconds == 0 {
+		settings.SyncIntervalSeconds = v.defaultInterval()
+	}
+	settings.HasBasicAuth = settings.BasicAuth != nil && settings.BasicAuth.Username != ""
 	if err := db.SaveSource(ctx, settings.identity(), settings.storeSettings(), floor); err != nil {
 		return err
 	}
@@ -302,12 +413,20 @@ func importFloor(zone *time.Location, requested *string) (int64, *int64, error) 
 
 func sameDate(a, b *string) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
 
+func sameAuth(a, b *maloja.Credentials) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
 func (s Settings) identity() store.SourceIdentity {
 	return store.SourceIdentity{URL: s.URL, Timezone: s.Timezone}
 }
 
 func (s Settings) storeSettings() store.SourceSettings {
-	return store.SourceSettings{ImportStartDate: s.StartDate, OnlineArtwork: s.OnlineArt}
+	saved := store.SourceSettings{ImportStartDate: s.StartDate, OnlineArtwork: s.OnlineArt, SyncIntervalSeconds: s.SyncIntervalSeconds}
+	if s.BasicAuth != nil {
+		saved.BasicUser, saved.BasicPassword = s.BasicAuth.Username, s.BasicAuth.Password
+	}
+	return saved
 }
 
 func sourceID(id store.SourceIdentity) string {
@@ -337,22 +456,34 @@ func (v *Viewer) activate(db *store.Store, settings Settings) error {
 	if err != nil {
 		return err
 	}
-	source := &Source{ID: sourceID(settings.identity()), DB: db, Settings: settings, client: v.malojaClient(base), zone: zone}
+	id := sourceID(settings.identity())
+	if v.namespace != "" {
+		hash := sha256.Sum256([]byte(v.namespace + "\x00" + id))
+		id = hex.EncodeToString(hash[:])
+	}
+	source := &Source{ID: id, DB: db, Settings: settings, client: v.malojaClient(base, settings.BasicAuth), zone: zone}
 	v.startSync(source)
 	v.startArtwork(source)
 	v.active = source
 	return nil
 }
 
-func (v *Viewer) malojaClient(base *url.URL) *maloja.Client {
+func (v *Viewer) malojaClient(base *url.URL, auth *maloja.Credentials) *maloja.Client {
+	if auth != nil {
+		return maloja.NewClientWithTransport(base, auth.Username, auth.Password, v.transport)
+	}
 	if v.config.MalojaURL != nil && base.String() == v.config.MalojaURL.String() {
 		return maloja.NewClient(base, v.config.BasicUser, v.config.BasicPassword)
 	}
-	return maloja.NewClient(base, "", "")
+	return maloja.NewClientWithTransport(base, "", "", v.transport)
 }
 
 func (v *Viewer) startSync(source *Source) {
-	source.Sync = syncer.New(source.DB, source.client, source.zone, v.Interval())
+	interval := time.Duration(source.Settings.SyncIntervalSeconds) * time.Second
+	if interval == 0 {
+		interval = v.config.SyncInterval
+	}
+	source.Sync = syncer.New(source.DB, source.client, source.zone, interval)
 	source.Sync.ConfigureMetadata(source.DB, source.client, source.Settings.StartDate == nil)
 	source.stopSync = func() {}
 	if v.run {
@@ -363,9 +494,11 @@ func (v *Viewer) startSync(source *Source) {
 func (v *Viewer) startArtwork(source *Source) {
 	source.Artwork = nil
 	source.stopArtwork = func() {}
-	if source.Settings.OnlineArt && v.run {
+	if source.Settings.OnlineArt {
 		source.Artwork = artwork.NewQueue(source.DB, source.client, v.providers)
-		source.stopArtwork = runWorker(v.ctx, source.Artwork.Run)
+		if v.run {
+			source.stopArtwork = runWorker(v.ctx, source.Artwork.Run)
+		}
 	}
 }
 

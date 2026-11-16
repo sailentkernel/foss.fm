@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sailentkernel/maloja-viewer/internal/accounts"
+	"github.com/sailentkernel/maloja-viewer/internal/config"
 	"github.com/sailentkernel/maloja-viewer/internal/store"
 	"github.com/sailentkernel/maloja-viewer/internal/syncer"
 	"github.com/sailentkernel/maloja-viewer/internal/viewer"
@@ -31,11 +33,14 @@ type SyncState interface {
 }
 
 type api struct {
-	db     Reader
-	worker SyncState
-	viewer *viewer.Viewer
-	source *viewer.Source
-	now    func() time.Time
+	db         Reader
+	worker     SyncState
+	viewer     *viewer.Viewer
+	source     *viewer.Source
+	now        func() time.Time
+	accounts   *viewer.Accounts
+	profile    accounts.Profile
+	protection *protection
 }
 
 type endpoint struct {
@@ -44,8 +49,8 @@ type endpoint struct {
 	source bool
 }
 
-func New(v *viewer.Viewer, assets http.Handler) http.Handler {
-	return api{viewer: v, now: time.Now}.handler(assets)
+func New(app *viewer.Accounts, cfg config.Config, assets http.Handler) http.Handler {
+	return api{accounts: app, now: time.Now, protection: newProtection(cfg)}.handler(assets)
 }
 
 func (a api) handler(assets http.Handler) http.Handler {
@@ -66,8 +71,29 @@ func (a api) handler(assets http.Handler) http.Handler {
 		"/api/v1/artwork/override": {"PUT": {"", api.overrideArtwork, true}},
 		"/api/v1/artwork/image":    {"GET": {"source_id key revision", api.artworkImage, true}},
 	}
+	if a.accounts != nil {
+		routes["/api/v1/auth/login"] = map[string]endpoint{"POST": {"", api.login, false}}
+		routes["/api/v1/auth/register"] = map[string]endpoint{"POST": {"", api.register, false}}
+		routes["/api/v1/auth/session"] = map[string]endpoint{"GET": {"", api.me, false}}
+		routes["/api/v1/auth/logout"] = map[string]endpoint{"POST": {"", api.logout, false}}
+		routes["/api/v1/auth/avatar"] = map[string]endpoint{"GET": {"", api.avatar, false}, "PUT": {"", api.saveAvatar, false}}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		if a.protection != nil {
+			origin := a.protection.originFor(r)
+			securityHeaders(w, a.protection.origin != nil && origin != "")
+			if path != "/api/v1/health" && origin == "" {
+				w.Header().Set("Cache-Control", "no-store")
+				writeError(w, http.StatusForbidden, "forbidden", "Open Viewer from its configured origin.")
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r, origin) {
+				w.Header().Set("Cache-Control", "no-store")
+				writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
+				return
+			}
+		}
 		if path != "/api" && !strings.HasPrefix(path, "/api/") {
 			if assets == nil {
 				http.NotFound(w, r)
@@ -117,8 +143,30 @@ func (a api) handler(assets http.Handler) http.Handler {
 			}
 		}
 		target := a
-		if route.source && a.viewer != nil {
-			source, release := a.viewer.Active()
+		if a.accounts != nil && path != "/api/v1/health" {
+			if !trySlot(w, a.protection.requests) {
+				return
+			}
+			defer func() { <-a.protection.requests }()
+			if path != "/api/v1/auth/register" && path != "/api/v1/auth/login" {
+				profile, ok := a.authenticate(w, r)
+				if !ok {
+					return
+				}
+				target.profile = profile
+				if !strings.HasPrefix(path, "/api/v1/auth/") {
+					v, release, err := a.accounts.Acquire(r.Context(), profile.ID)
+					if err != nil {
+						unavailable(w)
+						return
+					}
+					defer release()
+					target.viewer = v
+				}
+			}
+		}
+		if route.source && target.viewer != nil {
+			source, release := target.viewer.Active()
 			defer release()
 			if source == nil {
 				writeError(w, http.StatusConflict, "setup_required", "Set up a Maloja source first.")
@@ -157,8 +205,6 @@ func invalidQuery(w http.ResponseWriter, message string) {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, size int64, value any) bool {
-	// The Viewer is a private single-user service. In particular, a site
-	// open in another tab must not configure or probe an upstream URL.
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 		writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
 		return false

@@ -26,10 +26,13 @@ const settings: Settings = {
   import_start_date: null,
   online_artwork: false,
   sync_interval_seconds: 600,
+  has_basic_auth: false,
 };
 const range = example("stats/overview", "threeDates").range;
 const historyPage = { ...example("listens/recent", "recent"), next_cursor: null, range };
+const profile = { username: "demo-listener", has_avatar: false, avatar_version: 0 };
 const defaults: Record<string, unknown> = {
+  "auth/session": profile,
   "settings": settings,
   "stats/overview": example("stats/overview", "threeDates"),
   "stats/rankings": example("stats/rankings", "collaborations"),
@@ -230,4 +233,42 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
   expect(Date.parse(last.get("end_date")!) - Date.parse(last.get("start_date")!)).toBe(7 * 86400000);
   fireEvent.change(timeframe, { target: { value: "custom" } });
   expect(screen.getByLabelText("From (inclusive)")).toBeTruthy();
+});
+
+it("keeps Viewer behind sign-in and opens setup after registration", async () => {
+  mockTheme();
+  let authenticated = false;
+  const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+    switch (apiPath(input)) {
+      case "auth/session":
+        return authenticated ? json(profile) : json({ error: { message: "Sign in to continue." } }, 401);
+      case "auth/register":
+        expect(JSON.parse(String(init?.body))).toEqual({
+          username: profile.username, password: "Synthetic passphrase for registration",
+        });
+        authenticated = true;
+        return json(profile, 201);
+      case "settings":
+        expect(new Headers(init?.headers).get("X-Viewer-Account")).toBe(profile.username);
+        return json({ ...settings, configured: false, source_url: "", source_id: "" });
+      case "auth/logout":
+        authenticated = false;
+        return new Response(null, { status: 204 });
+      default:
+        throw new Error("Unexpected request");
+    }
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<App />);
+  await screen.findByRole("heading", { name: "Sign in to Viewer" });
+  expect(fetcher.mock.calls.map(([input]) => apiPath(input))).toEqual(["auth/session"]);
+  location.hash = "#register";
+  await screen.findByRole("heading", { name: "Create your account" });
+  fireEvent.change(screen.getByLabelText(/Username/), { target: { value: profile.username } });
+  fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "Synthetic passphrase for registration" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+  await screen.findByRole("heading", { name: "Connect to Maloja" });
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await screen.findByRole("heading", { name: "Sign in to Viewer" });
+  expect(screen.queryByRole("heading", { name: "Connect to Maloja" })).toBeNull();
 });

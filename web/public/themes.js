@@ -38,3 +38,5 @@ function applyThemeChoice(id){
   if(meta)meta.content=theme.colors.bg;
   return theme;
 }
+
+applyThemeChoice('dark');
