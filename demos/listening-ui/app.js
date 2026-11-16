@@ -114,7 +114,7 @@ function render(){
   $('#page-description').hidden=!$('#page-description').textContent;
   $('#standard-heading').hidden=profile;$('#profile-breadcrumb').hidden=!profile;
   if(profile)$('#profile-breadcrumb').innerHTML=`<a href="#overview">Overview</a><span aria-hidden="true">/</span><a href="${state.view==='album'?'#albums':'#artists'}">${state.view==='album'?'Albums':'Artists'}</a><span aria-hidden="true">/</span><span aria-current="page">${escapeHTML(title)}</span>`;
-  $('#period-controls').hidden=['settings','calendar','search','notfound','other'].includes(state.view)||(state.view==='labs'&&(!state.entity||state.entity==='pixels'));
+  $('#period-controls').hidden=['settings','calendar','search','notfound','other'].includes(state.view)||(state.view==='labs'&&(!state.entity||['pixels','activity'].includes(state.entity)));
   document.querySelectorAll('[data-period]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.period===state.period)));
   $('#previous-period').disabled=state.period==='month'||state.offset>=2;$('#next-period').disabled=state.period==='month'||state.offset===0;
   if(state.view==='overview')renderOverview(currentRows());
