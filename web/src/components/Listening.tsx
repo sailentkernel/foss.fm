@@ -1,0 +1,191 @@
+import type { CSSProperties, ReactNode, Ref } from "react";
+import type { Activity, ArtworkBatch, Listen } from "../api/client";
+import type { Album } from "../model";
+import { albumKey, label, localTimestamp, rankedTracks, segments } from "../model";
+import { ArtworkImage, PhotoCredit } from "./Artwork";
+import { Icon } from "./Shell";
+
+export const fmt = (value: number) => value.toLocaleString();
+export const artistLink = (name: string) => "#artist?" + new URLSearchParams({ name });
+export const albumLink = (key: string, title: string) => "#album?" + new URLSearchParams({ key, title });
+export const historyLink = (scope?: { artist: string } | { album: string; title: string }) =>
+  "#history" + (scope ? "?" + new URLSearchParams(scope) : "");
+
+export function SectionHeading({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="section-heading"><h2>{title}</h2>{children}</div>;
+}
+
+export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="empty-state"><h3>{title}</h3>{children}</div>;
+}
+
+export function SearchBox({ value, onChange, label, placeholder, inputRef, onSubmit }: {
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+  placeholder: string;
+  inputRef?: Ref<HTMLInputElement>;
+  onSubmit?: () => void;
+}) {
+  return <form className="feed-search" role="search" onSubmit={(event) => { event.preventDefault(); onSubmit?.(); }}>
+    <Icon name="search" />
+    <input aria-label={label} type="search" ref={inputRef} value={value} placeholder={placeholder} maxLength={100}
+      onChange={(event) => onChange(event.target.value)} />
+  </form>;
+}
+
+export function ArtistLinks({ names }: { names: string[] }) {
+  return <>{names.map((name, i) => <span key={name}>{i > 0 && " · "}<a href={artistLink(name)}>{name}</a></span>)}</>;
+}
+
+export function AlbumShelf({ albums, artwork, library = false, showCounts = true }: {
+  albums: Album[]; artwork: ArtworkBatch; library?: boolean; showCounts?: boolean;
+}) {
+  return <div className={library ? "album-library" : "album-shelf"}>
+    {albums.map((album) => <article className="album-card" key={album.key}>
+      <a className="sleeve" href={albumLink(album.key, album.title)} aria-label={album.title + " album"}>
+        <ArtworkImage title={album.title} item={artwork.albums[album.listenID]} />
+      </a>
+      <a className="album-title" href={albumLink(album.key, album.title)}>{album.title}</a>
+      <small className="album-artist"><ArtistLinks names={album.artists} /></small>
+      {showCounts && <small className="album-plays">{fmt(album.plays)} plays</small>}
+    </article>)}
+  </div>;
+}
+
+export function ArtistCards({ entries, artwork, list = false }: {
+  entries: { name: string; plays: number; tracks?: number }[];
+  artwork: ArtworkBatch;
+  list?: boolean;
+}) {
+  return <div className={list ? "artist-ranking" : "artist-grid"}>
+    {entries.map(({ name, plays, tracks }, index) => <div className="artist-card" key={name}>
+      <a href={artistLink(name)} className={list ? "rotation-row" : "artist-tile"}>
+        {list && <span className="rank-number">{index + 1}</span>}
+        <ArtworkImage kind="artist" title={name} item={artwork.artists[name]} />
+        <strong>{name}</strong>
+        <small>{fmt(plays)} plays{tracks === undefined ? "" : ` across ${fmt(tracks)} tracks`}</small>
+      </a>
+      <PhotoCredit item={artwork.artists[name]} />
+    </div>)}
+  </div>;
+}
+
+export function ListenTable({ rows, zone, artwork, edit }: {
+  rows: Listen[]; zone: string; artwork: ArtworkBatch; edit?: (row: Listen) => void;
+}) {
+  return <table className="track-table">
+    <caption className="sr-only">Listening history</caption>
+    <thead><tr><th scope="col">Track</th><th scope="col">Album</th><th scope="col">Played</th><th scope="col">Length</th></tr></thead>
+    <tbody>{rows.map((row) => {
+      const href = row.album ? albumLink(albumKey(row), row.album) : undefined;
+      const cover = <ArtworkImage title={row.album ?? row.title} item={artwork.albums[row.id]} />;
+      const seconds = row.duration_seconds ?? row.track_length_seconds;
+      return <tr key={row.id}>
+        <td><div className="track-cell">
+          <span className="track-thumb">
+            {href ? <a href={href} aria-label={row.album + " album"}>{cover}</a> : cover}
+            {edit && row.album && artwork.albums[row.id] && <button className="thumb-edit" onClick={() => edit(row)}
+              aria-label={`Edit artwork for ${row.album}`}><Icon name="edit" /></button>}
+          </span>
+          <div className="track-name"><strong>{row.title}</strong><small><ArtistLinks names={row.artists} /></small>
+            {href && <small className="mobile-album"><a href={href}>{row.album}</a></small>}
+          </div>
+        </div></td>
+        <td>{href ? <a href={href}>{row.album}</a> : <span>Album not supplied</span>}</td>
+        <td><time dateTime={row.played_at}>{localTimestamp(row.played_at, zone)}</time></td>
+        <td>{seconds == null ? <span title="Duration unavailable">Duration unavailable</span> :
+          (row.duration_seconds === null ? "≈" : "") + `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</td>
+      </tr>;
+    })}</tbody>
+  </table>;
+}
+
+export function TrackRanks({ entries, artwork }: { entries: ReturnType<typeof rankedTracks>; artwork: ArtworkBatch }) {
+  return <div className="top-track-list">
+    {entries.map(({ row, plays }, i) => <div className="top-track-row" key={row.id}>
+      <span className="rank-number">{i + 1}</span>
+      <span className="track-thumb"><ArtworkImage title={row.album ?? row.title} item={artwork.albums[row.id]} /></span>
+      <div className="track-name">
+        <strong>{row.album ? <a href={albumLink(albumKey(row), row.album)}>{row.title}</a> : row.title}</strong>
+        <small><ArtistLinks names={row.artists} /></small>
+      </div>
+      <small>{fmt(plays)} plays</small>
+    </div>)}
+  </div>;
+}
+
+const artistColors = ["#6f8777", "#8c7e9b", "#ae8856", "#72929d"];
+const otherColor = "#93968f";
+
+export function DailyChart({ activity, byDay, names, selected, select, otherLink }: {
+  activity: Activity;
+  byDay: Map<string, Listen[]>;
+  names: string[];
+  selected: string | null;
+  select: (day: string) => void;
+  otherLink: (day?: string) => string;
+}) {
+  const max = Math.max(20, Math.ceil(Math.max(0, ...activity.days.map((day) => day.plays ?? 0)) / 20) * 20);
+  const days = activity.days.map((day) => ({ ...day, parts: segments(byDay.get(day.date) ?? [], names) }));
+  const groups = names.map((name, i) => ({ name, rank: i + 1, color: artistColors[i] }));
+  const otherRank = names.length + 1;
+  if (days.some((day) => day.parts.some((part) => part.rank === otherRank)))
+    groups.push({ name: "Other", rank: otherRank, color: otherColor });
+
+  function destination(rank: number, name: string, content: ReactNode, day?: string, className?: string, style?: CSSProperties, title?: string) {
+    return <a className={className} style={style} title={title} aria-label={title}
+      href={rank === otherRank ? otherLink(day) : artistLink(name)}>{content}</a>;
+  }
+
+  return <div className="daily-activity">
+    <div className="stack-chart-scroll">
+      <div className="stack-chart" style={{ "--days": days.length } as CSSProperties} aria-label="Daily plays by artist" role="group">
+        <div className="stack-axis" aria-hidden="true"><span>{max}</span><span>{max / 2}</span><span>0</span></div>
+        <div className="stack-grid" aria-hidden="true"><i/><i/><i/></div>
+        <div className="stack-days">
+          {days.map((day) => <div className="stack-day" key={day.date}>
+            <div className="stack-area">
+              {day.scan_status === "unscanned" ? <span className="unscanned" title="Not scanned">–</span> :
+                <div className="day-stack" style={{ height: ((day.plays ?? 0) / max * 100) + "%" }}>
+                  {day.parts.map(({ rank, name, count }) => <div key={rank} className="stack-part" style={{ flexGrow: count }}>
+                    {destination(rank, name, <span className="stack-segment-tip" aria-hidden="true">
+                        <strong>{rank === otherRank ? "Other" : name}</strong><span>{count} plays</span>
+                      </span>, day.date, "stack-segment",
+                      { background: groups[rank - 1]?.color }, `${rank === otherRank ? "Other" : name}, ${count} plays, ${label(day.date)}`)}
+                  </div>)}
+                </div>}
+            </div>
+            <button className="chart-day" aria-pressed={selected === day.date} disabled={day.scan_status === "unscanned"}
+              aria-label={`${label(day.date)}, ${day.plays ?? "unknown"} plays, ${day.scan_status}. Filter recent plays.`}
+              onClick={() => select(day.date)}>
+              {days.length > 7 ? Number(day.date.slice(-2)) :
+                new Date(day.date + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })}
+              {day.scan_status === "partial" && <span aria-hidden="true">*</span>}
+            </button>
+          </div>)}
+        </div>
+      </div>
+    </div>
+    <div className="chart-legend">
+      {groups.map(({ rank, name, color }) => <span key={rank}>
+        {destination(rank, name, <><i style={{ background: color }} />{name}</>)}
+      </span>)}
+    </div>
+    {groups.length > 0 && <details className="daily-breakdown">
+      <summary>Daily breakdown</summary>
+      <div className="scroll-table"><table>
+        <caption className="sr-only">Daily plays by artist</caption>
+        <thead><tr><th scope="col">Day</th>{groups.map(({ name, rank }) => <th scope="col" key={rank}>{name}</th>)}</tr></thead>
+        <tbody>{days.map((day) => <tr key={day.date}><th scope="row">{label(day.date)}</th>
+          {groups.map(({ rank, name }) => {
+            const count = day.parts.find((part) => part.rank === rank)?.count ?? 0;
+            return <td key={rank}>{count ? destination(rank, name, count, day.date, "text-link", undefined,
+              `${count} plays, ${name}, ${label(day.date)}`) : day.scan_status === "unscanned" ? "—" : "0"}</td>;
+          })}
+        </tr>)}</tbody>
+      </table></div>
+      <p className="notice">Each play is assigned to its highest-ranked credited artist.</p>
+    </details>}
+  </div>;
+}

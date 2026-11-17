@@ -15,10 +15,10 @@ export function useArtwork(sourceID: string, online: boolean, albumIDs: string[]
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const groups = Array.from({ length: Math.max(1, Math.ceil(ids.length / 100)) }, (_, index) => ({
+        const groups = Array.from({ length: Math.max(Math.ceil(ids.length / 100), Math.ceil(names.length / 50)) }, (_, index) => ({
           source_id: sourceID,
           album_listen_ids: ids.slice(index * 100, (index + 1) * 100),
-          artists: index === 0 ? names : [],
+          artists: names.slice(index * 50, (index + 1) * 50),
         }));
         const results = await Promise.all(groups.map((group) =>
           send<ArtworkBatch>("artwork/lookup", "POST", group, controller.signal)));
