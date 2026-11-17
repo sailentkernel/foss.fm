@@ -30,7 +30,7 @@ const settings: Settings = {
 };
 const range = example("stats/overview", "threeDates").range;
 const historyPage = { ...example("listens/recent", "recent"), next_cursor: null, range };
-const profile = { username: "demo-listener", has_avatar: false, avatar_version: 0 };
+const profile = { username: "demo-listener", has_avatar: false, avatar_version: 0, is_admin: false };
 const defaults: Record<string, unknown> = {
   "auth/session": profile,
   "settings": settings,
@@ -271,4 +271,29 @@ it("keeps Viewer behind sign-in and opens setup after registration", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await screen.findByRole("heading", { name: "Sign in to Viewer" });
   expect(screen.queryByRole("heading", { name: "Connect to Maloja" })).toBeNull();
+});
+
+it("shows a not-found page at an unknown URL without loading account data", () => {
+  mockTheme();
+  history.replaceState(null, "", "/missing-page");
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  render(<App />);
+  expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Back to Viewer" }).getAttribute("href")).toBe("/");
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("does not load admin data for a signed-in member at the admin URL", async () => {
+  mockTheme();
+  history.replaceState(null, "", "/admin");
+  const fetcher = vi.fn(async (input: string) => {
+    expect(apiPath(input)).toBe("auth/session");
+    return json(profile);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<App />);
+  await screen.findByRole("heading", { name: "Access denied" });
+  expect(screen.queryByRole("navigation", { name: "Administration navigation" })).toBeNull();
+  expect(fetcher).toHaveBeenCalledOnce();
 });

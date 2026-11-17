@@ -90,6 +90,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List up to 50 accounts in ascending username order */
+        get: operations["listAdminAccounts"];
+        /**
+         * Ban or restore a website account
+         * @description A ban revokes all of the account's sessions and stops new background jobs for it.
+         */
+        put: operations["setAccountBan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read up to 50 retained log entries, newest first */
+        get: operations["listAdminLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the server-wide registration and background processing settings */
+        get: operations["getServerSettings"];
+        /**
+         * Change server-wide registration and background processing
+         * @description Pausing background processing stops jobs from starting and lets jobs in progress finish.
+         */
+        put: operations["saveServerSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -375,6 +434,36 @@ export interface components {
             username: string;
             has_avatar: boolean;
             avatar_version: number;
+            is_admin: boolean;
+        };
+        AdminAccount: {
+            username: string;
+            is_admin: boolean;
+            banned: boolean;
+        };
+        AdminAccountsPage: {
+            items: components["schemas"]["AdminAccount"][];
+            next_cursor: string | null;
+        };
+        AdminLog: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            created_at: string;
+            event: string;
+            /** @description An authenticated username, or an empty string for system and anonymous events. */
+            actor: string;
+            detail: string;
+            /** @description HTTP status when applicable. */
+            status?: number;
+        };
+        AdminLogsPage: {
+            items: components["schemas"]["AdminLog"][];
+            next_cursor: string | null;
+        };
+        ServerSettings: {
+            registration_open: boolean;
+            background_paused: boolean;
         };
         MalojaBasicAuth: {
             username: string;
@@ -679,6 +768,24 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
+        /** @description A Viewer administrator session is required. */
+        AdminRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description The persisted server-wide settings. */
+        ServerSettings: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ServerSettings"];
+            };
+        };
         /** @description The request exceeded a shared rate limit. */
         RateLimit: {
             headers: {
@@ -809,6 +916,15 @@ export interface operations {
         responses: {
             201: components["responses"]["SessionCreated"];
             400: components["responses"]["InvalidQuery"];
+            /** @description New account registration is closed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description The username is unavailable. */
             409: {
                 headers: {
@@ -927,6 +1043,142 @@ export interface operations {
             400: components["responses"]["InvalidQuery"];
             401: components["responses"]["SignInRequired"];
             429: components["responses"]["RateLimit"];
+        };
+    };
+    listAdminAccounts: {
+        parameters: {
+            query?: {
+                /** @description Username cursor from the preceding page. */
+                after?: string;
+                /** @description Filter by username prefix. */
+                prefix?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accounts and the cursor for the next page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAccountsPage"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            403: components["responses"]["AdminRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    setAccountBan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    username: string;
+                    banned: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The account's current ban status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAccount"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            403: components["responses"]["AdminRequired"];
+            /** @description The account was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The account is managed by the deployment. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    listAdminLogs: {
+        parameters: {
+            query?: {
+                /** @description Log cursor from the preceding page. */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Log entries and the cursor for the next page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLogsPage"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            403: components["responses"]["AdminRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    getServerSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ServerSettings"];
+            401: components["responses"]["SignInRequired"];
+            403: components["responses"]["AdminRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    saveServerSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerSettings"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ServerSettings"];
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            403: components["responses"]["AdminRequired"];
+            503: components["responses"]["StoreUnavailable"];
         };
     };
     getHealth: {

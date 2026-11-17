@@ -3,7 +3,7 @@ package viewer
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -44,6 +44,13 @@ func OpenAccounts(ctx context.Context, cfg config.Config, runWorkers bool) (*Acc
 	if err != nil {
 		return nil, err
 	}
+	if runWorkers {
+		if err := db.ConfigureAdmin(ctx, cfg.AdminUsername, cfg.AdminPassword); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	cfg.AdminPassword = ""
 	lifetime, cancel := context.WithCancel(ctx)
 	a := &Accounts{Store: db, config: cfg, transport: maloja.RestrictedTransport(cfg.MalojaAllowedNetworks),
 		providers: artwork.NewProviders(), ctx: lifetime, cancel: cancel, cache: make(map[string]*entry),
@@ -225,12 +232,13 @@ func (a *Accounts) turn(job accounts.Job, art bool) {
 			err = a.Store.FinishSync(finishCtx, job, next, poll, retryUntil)
 		}
 		if err != nil {
-			log.Printf("Finalize Viewer background work: %v", err)
+			a.Store.Record(finishCtx, accounts.Event{Event: "background_error", Detail: "finalize_work"}, time.Now())
 		}
 	}()
 
 	v, release, err := a.Acquire(ctx, job.AccountID)
 	if err != nil {
+		a.logBackgroundError(ctx, job, "open_history")
 		delayArtwork(time.Minute)
 		return
 	}
@@ -248,7 +256,11 @@ func (a *Accounts) turn(job accounts.Job, art bool) {
 		delayArtwork(30 * time.Second)
 		for range 3 {
 			worked, err := source.Artwork.Step(ctx)
-			if err != nil || !worked {
+			if err != nil {
+				a.logBackgroundError(ctx, job, "artwork")
+				return
+			}
+			if !worked {
 				return
 			}
 		}
@@ -262,13 +274,16 @@ func (a *Accounts) turn(job accounts.Job, art bool) {
 	polled, older, err := source.Sync.ScheduledTurn(ctx, due)
 	if err != nil {
 		delay := time.Minute
+		detail := "sync"
 		var upstream *maloja.Error
 		if errors.As(err, &upstream) {
+			detail = "sync: " + upstream.Code
 			delay = max(delay, upstream.RetryAfter)
 			if upstream.Code == "upstream_auth" || upstream.Code == "upstream_contract" {
 				delay = max(delay, time.Duration(source.Settings.SyncIntervalSeconds)*time.Second)
 			}
 		}
+		a.logBackgroundError(ctx, job, detail)
 		next = time.Now().Add(delay)
 		poll, retryUntil = next, next.Unix()
 		return
@@ -285,6 +300,16 @@ func (a *Accounts) turn(job accounts.Job, art bool) {
 	}
 }
 
+func (a *Accounts) logBackgroundError(ctx context.Context, job accounts.Job, detail string) {
+	if a.ctx.Err() != nil {
+		return
+	}
+	logCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer stop()
+	username, _ := a.Store.Username(logCtx, job.AccountID)
+	a.Store.Record(logCtx, accounts.Event{Event: "background_error", Actor: username, Detail: detail}, time.Now())
+}
+
 func minTime(a, b time.Time) time.Time {
 	if b.Before(a) {
 		return b
@@ -297,7 +322,7 @@ func (a *Accounts) cleanup() {
 	defer ticker.Stop()
 	for a.ctx.Err() == nil {
 		if err := a.Store.Clean(a.ctx, time.Now()); err != nil && a.ctx.Err() == nil {
-			log.Printf("Clean Viewer account store: %v", err)
+			slog.Error("could not clean Viewer account store")
 		}
 		select {
 		case <-a.ctx.Done():

@@ -25,6 +25,8 @@ type Config struct {
 	PublicOrigin          string
 	TrustedProxies        []netip.Prefix
 	MalojaAllowedNetworks []netip.Prefix
+	AdminUsername         string
+	AdminPassword         string
 }
 
 func Load() (Config, error) {
@@ -38,6 +40,8 @@ func load(get func(string) string) (Config, error) {
 		BasicUser:     get("MALOJA_BASIC_USER"),
 		BasicPassword: get("MALOJA_BASIC_PASSWORD"),
 		SyncInterval:  10 * time.Minute,
+		AdminUsername: get("VIEWER_ADMIN_USERNAME"),
+		AdminPassword: get("VIEWER_ADMIN_PASSWORD"),
 	}
 	var err error
 	if value := strings.TrimSpace(get("MALOJA_URL")); value != "" {
