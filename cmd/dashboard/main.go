@@ -52,6 +52,7 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("open Viewer data: %w", err)
 	}
 	defer app.Close()
+	cfg.AdminPassword = ""
 	if dates != nil {
 		profile, err := app.Store.Profile(ctx, accounts.NormalizeUsername(dates.username))
 		if err != nil {
@@ -102,9 +103,13 @@ func serve(ctx context.Context, cfg config.Config, app *viewer.Accounts) error {
 		}
 	}()
 	log.Printf("Dashboard listening on %s", listener.Addr())
+	app.Store.Record(ctx, accounts.Event{Event: "server_started"}, time.Now())
 	err = server.Serve(listener)
 	cancel()
 	<-stopped
+	logCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer stop()
+	app.Store.Record(logCtx, accounts.Event{Event: "server_stopped"}, time.Now())
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

@@ -3,12 +3,13 @@ import type { FormEvent } from "react";
 import { avatarImage, send } from "../api/client";
 import type { Profile } from "../api/client";
 
-export function SignIn({ onSignedIn }: { onSignedIn: (profile: Profile) => void }) {
+export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Profile) => void; admin?: boolean }) {
   const [register, setRegister] = useState(() => location.hash === "#register");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
+  const creating = register && !admin;
 
   useEffect(() => {
     function switchPage() {
@@ -25,7 +26,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: (profile: Profile) => void 
     setError("");
     setWorking(true);
     try {
-      const profile = await send<Profile>(register ? "auth/register" : "auth/login", "POST", { username, password });
+      const profile = await send<Profile>(creating ? "auth/register" : "auth/login", "POST", { username, password });
       if (location.hash === "#register" || location.hash === "#login") {
         history.replaceState(null, "", "#overview");
       }
@@ -41,30 +42,32 @@ export function SignIn({ onSignedIn }: { onSignedIn: (profile: Profile) => void 
     <main className="auth-page">
       <section className="auth-card" aria-labelledby="auth-title">
         <div className="brand" aria-label="Maloja Viewer"><span>maloja<b>.</b></span></div>
-        <h1 id="auth-title">{register ? "Create your account" : "Sign in to Viewer"}</h1>
+        <h1 id="auth-title">{creating ? "Create your account" : "Sign in to Viewer"}</h1>
         <form className="source-form" onSubmit={(event) => void submit(event)}>
           <label>
             Username
             <input value={username} onChange={(event) => setUsername(event.target.value)}
               autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={32}
               disabled={working} required />
-            {register && <small>3–32 characters. Start with a letter or number. Dots, underscores, and hyphens are allowed.</small>}
+            {creating && <small>3–32 characters. Start with a letter or number. Dots, underscores, and hyphens are allowed.</small>}
           </label>
           <label>
             Password
             <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
-              autoComplete={register ? "new-password" : "current-password"} minLength={register ? 15 : undefined}
+              autoComplete={creating ? "new-password" : "current-password"} minLength={creating ? 15 : undefined}
               maxLength={512} disabled={working} required />
-            {register && <small>Use at least 15 characters.</small>}
+            {creating && <small>Use at least 15 characters.</small>}
           </label>
           {error && <p className="settings-error" role="alert">{error}</p>}
           <button className="settings-button primary auth-submit" disabled={working}>
-            {working ? (register ? "Creating account…" : "Signing in…") : (register ? "Create account" : "Sign in")}
+            {working ? (creating ? "Creating account…" : "Signing in…") : (creating ? "Create account" : "Sign in")}
           </button>
         </form>
         <p className="auth-switch">
-          {register ? "Already have an account?" : "New to Viewer?"}{" "}
-          <a href={register ? "#login" : "#register"}>{register ? "Sign in" : "Create an account"}</a>
+          {admin ? <a href="/">Back to Viewer</a> : <>
+            {creating ? "Already have an account?" : "New to Viewer?"}{" "}
+            <a href={creating ? "#login" : "#register"}>{creating ? "Sign in" : "Create an account"}</a>
+          </>}
         </p>
       </section>
     </main>

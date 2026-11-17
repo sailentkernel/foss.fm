@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -77,9 +78,13 @@ func (a api) handler(assets http.Handler) http.Handler {
 		routes["/api/v1/auth/session"] = map[string]endpoint{"GET": {"", api.me, false}}
 		routes["/api/v1/auth/logout"] = map[string]endpoint{"POST": {"", api.logout, false}}
 		routes["/api/v1/auth/avatar"] = map[string]endpoint{"GET": {"", api.avatar, false}, "PUT": {"", api.saveAvatar, false}}
+		routes["/api/v1/admin/accounts"] = map[string]endpoint{"GET": {"after prefix", api.adminAccounts, false}, "PUT": {"", api.adminBan, false}}
+		routes["/api/v1/admin/logs"] = map[string]endpoint{"GET": {"before", api.adminLogs, false}}
+		routes["/api/v1/admin/settings"] = map[string]endpoint{"GET": {"", api.adminSettings, false}, "PUT": {"", api.saveAdminSettings, false}}
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		isAPI := path == "/api" || strings.HasPrefix(path, "/api/")
 		if a.protection != nil {
 			origin := a.protection.originFor(r)
 			securityHeaders(w, a.protection.origin != nil && origin != "")
@@ -94,11 +99,24 @@ func (a api) handler(assets http.Handler) http.Handler {
 				return
 			}
 		}
-		if path != "/api" && !strings.HasPrefix(path, "/api/") {
-			if assets == nil {
-				http.NotFound(w, r)
-			} else {
+		if !isAPI {
+			if a.accounts != nil && (path == "/admin" || path == "/admin/") {
+				profile, err := a.accounts.Store.Session(r.Context(), a.token(r), a.now())
+				setRequestActor(w, profile.Username)
+				status := http.StatusOK
+				switch {
+				case errors.Is(err, accounts.ErrSession):
+					status = http.StatusUnauthorized
+				case err != nil:
+					status = http.StatusServiceUnavailable
+				case !profile.IsAdmin:
+					status = http.StatusForbidden
+				}
+				servePage(w, r, assets, status)
+			} else if assets != nil {
 				assets.ServeHTTP(w, r)
+			} else {
+				http.NotFound(w, r)
 			}
 			return
 		}
@@ -143,6 +161,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 			}
 		}
 		target := a
+		admin := strings.HasPrefix(path, "/api/v1/admin/")
 		if a.accounts != nil && path != "/api/v1/health" {
 			if !trySlot(w, a.protection.requests) {
 				return
@@ -153,17 +172,22 @@ func (a api) handler(assets http.Handler) http.Handler {
 				if !ok {
 					return
 				}
+				setRequestActor(w, profile.Username)
 				target.profile = profile
-				if !strings.HasPrefix(path, "/api/v1/auth/") {
-					v, release, err := a.accounts.Acquire(r.Context(), profile.ID)
-					if err != nil {
-						unavailable(w)
-						return
-					}
-					defer release()
-					target.viewer = v
+				if admin && !profile.IsAdmin {
+					writeError(w, http.StatusForbidden, "admin_required", "This area is restricted to the Viewer administrator.")
+					return
 				}
 			}
+		}
+		if target.profile.ID != "" && !admin && !strings.HasPrefix(path, "/api/v1/auth/") {
+			v, release, err := a.accounts.Acquire(r.Context(), target.profile.ID)
+			if err != nil {
+				unavailable(w)
+				return
+			}
+			defer release()
+			target.viewer = v
 		}
 		if route.source && target.viewer != nil {
 			source, release := target.viewer.Active()
@@ -176,6 +200,10 @@ func (a api) handler(assets http.Handler) http.Handler {
 		}
 		route.handle(target, w, r, query)
 	})
+	if a.accounts == nil {
+		return handler
+	}
+	return a.logRequests(handler, routes, assets)
 }
 
 type apiError struct {
@@ -195,6 +223,9 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
+	if response, ok := w.(*requestResponse); ok {
+		response.code = code
+	}
 	writeJSON(w, status, struct {
 		Error apiError `json:"error"`
 	}{apiError{Code: code, Message: message}})

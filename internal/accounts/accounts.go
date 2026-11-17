@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,6 +26,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed 001_admin.sql
+var adminSchema string
+
 const SessionLifetime = 30 * 24 * time.Hour
 const passwordIterations = 600_000
 
@@ -33,6 +37,7 @@ var (
 	ErrTaken        = errors.New("username unavailable")
 	ErrSession      = errors.New("invalid session")
 	ErrBusy         = errors.New("authentication busy")
+	ErrClosed       = errors.New("registration closed")
 	usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{2,31}$`)
 )
 
@@ -41,6 +46,7 @@ type Profile struct {
 	Username      string `json:"username"`
 	AvatarVersion int64  `json:"avatar_version"`
 	HasAvatar     bool   `json:"has_avatar"`
+	IsAdmin       bool   `json:"is_admin"`
 }
 
 type Store struct {
@@ -68,11 +74,36 @@ func Open(ctx context.Context, databasePath string) (*Store, error) {
 	}
 	// Serialize SQLite writers and bound contention across auth and schedules.
 	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, schema); err != nil {
+	if err := migrate(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return &Store{db: db, root: root, hashSlots: make(chan struct{}, 4)}, nil
+}
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	switch version {
+	case 0:
+		if _, err := tx.ExecContext(ctx, adminSchema); err != nil {
+			return err
+		}
+	case 1:
+	default:
+		return fmt.Errorf("unsupported account schema version %d", version)
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Close() error                    { return s.db.Close() }
@@ -98,7 +129,7 @@ func (s *Store) hash(password string, salt []byte) ([]byte, error) {
 }
 
 func (s *Store) Register(ctx context.Context, username, password, oldToken string, now time.Time) (Profile, string, error) {
-	if !usernamePattern.MatchString(username) || utf8.RuneCountInString(password) < 15 || len(password) > 512 {
+	if !validCredentials(username, password) {
 		return Profile{}, "", ErrInvalid
 	}
 	profile := Profile{ID: hex.EncodeToString(random(16)), Username: username}
@@ -112,6 +143,13 @@ func (s *Store) Register(ctx context.Context, username, password, oldToken strin
 		return Profile{}, "", err
 	}
 	defer tx.Rollback()
+	var open bool
+	if err := tx.QueryRowContext(ctx, "SELECT registration_open FROM server_settings WHERE id = 1").Scan(&open); err != nil {
+		return Profile{}, "", err
+	}
+	if !open {
+		return Profile{}, "", ErrClosed
+	}
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO accounts(id, username, salt, password_hash) VALUES (?, ?, ?, ?)
 		ON CONFLICT(username) DO NOTHING`, profile.ID, username, salt, hash)
@@ -131,6 +169,10 @@ func (s *Store) Register(ctx context.Context, username, password, oldToken strin
 	return profile, token, tx.Commit()
 }
 
+func validCredentials(username, password string) bool {
+	return usernamePattern.MatchString(username) && utf8.RuneCountInString(password) >= 15 && len(password) <= 512
+}
+
 func (s *Store) Login(ctx context.Context, username, password, oldToken string, now time.Time) (Profile, string, error) {
 	if !usernamePattern.MatchString(username) || len(password) > 512 {
 		return Profile{}, "", ErrInvalid
@@ -138,8 +180,9 @@ func (s *Store) Login(ctx context.Context, username, password, oldToken string, 
 	var p Profile
 	var salt, expected []byte
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, username, avatar_version, avatar IS NOT NULL, salt, password_hash FROM accounts WHERE username = ?`, username).
-		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &salt, &expected)
+		SELECT id, username, avatar_version, avatar IS NOT NULL, is_admin, salt, password_hash
+		FROM accounts WHERE username = ? AND banned = 0`, username).
+		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin, &salt, &expected)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Do equivalent expensive work for an unknown well-formed username.
 		salt, expected = make([]byte, 16), make([]byte, 32)
@@ -158,6 +201,16 @@ func (s *Store) Login(ctx context.Context, username, password, oldToken string, 
 		return Profile{}, "", err
 	}
 	defer tx.Rollback()
+	// A ban or admin credential change may have committed while hashing.
+	var active bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ? AND banned = 0 AND password_hash = ?)`,
+		p.ID, expected).Scan(&active); err != nil {
+		return Profile{}, "", err
+	}
+	if !active {
+		return Profile{}, "", ErrInvalid
+	}
 	token, err := issue(ctx, tx, p.ID, oldToken, now)
 	if err != nil {
 		return Profile{}, "", err
@@ -208,8 +261,10 @@ func (s *Store) Session(ctx context.Context, token string, now time.Time) (Profi
 	}
 	var p Profile
 	err := s.db.QueryRowContext(ctx, `
-		SELECT a.id, a.username, a.avatar_version, a.avatar IS NOT NULL FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id
-		WHERE s.digest = ? AND s.expires_at > ?`, key, now.Unix()).Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar)
+		SELECT a.id, a.username, a.avatar_version, a.avatar IS NOT NULL, a.is_admin
+		FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id
+		WHERE s.digest = ? AND s.expires_at > ? AND a.banned = 0`, key, now.Unix()).
+		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrSession
 	}
@@ -226,8 +281,8 @@ func (s *Store) Logout(ctx context.Context, token string) error {
 
 func (s *Store) Profile(ctx context.Context, username string) (Profile, error) {
 	var p Profile
-	err := s.db.QueryRowContext(ctx, "SELECT id, username, avatar_version, avatar IS NOT NULL FROM accounts WHERE username = ?", username).
-		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar)
+	err := s.db.QueryRowContext(ctx, "SELECT id, username, avatar_version, avatar IS NOT NULL, is_admin FROM accounts WHERE username = ?", username).
+		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin)
 	return p, err
 }
 

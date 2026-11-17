@@ -10,7 +10,7 @@ flowchart LR
     I -->|Commit a scanned date window| S[(SQLite)]
     S -->|Account history and coverage| H[Go dashboard API]
     B[React browser app] <-->|Same-origin session cookie| H
-    H -->|Sessions and rate limits| U[(SQLite account store)]
+    H -->|Sessions, moderation, settings, and logs| U[(SQLite account store)]
     H -->|Queue visible artwork| A[Go artwork worker]
     A -->|Persist results and thumbnails| S
 ```
@@ -23,7 +23,7 @@ flowchart LR
 | `internal/httpapi/` | HTTP/API | Validate dashboard requests, resolve dates, encode responses and errors from [OpenAPI](openapi.yaml), and mount the API and frontend assets. |
 | `internal/maloja/`, `internal/syncer/` | Maloja sync | Handle upstream transport and JSON, schedule and validate scans, normalize records, and call the store to publish results. |
 | `internal/viewer/` | Viewer | Cache account viewers, switch source databases, and schedule bounded background work. |
-| `internal/accounts/` | Viewer | Own account, session, rate-limit, profile picture, and schedule storage. |
+| `internal/accounts/` | Viewer | Own account, session, rate-limit, profile picture, schedule, server settings, and activity log storage. |
 | `internal/artwork/` | Artwork | Resolve queued album and artist identities and cache provider thumbnails and attribution. |
 | `internal/store/`, `migrations/` | SQLite | Own schema, transactions, migrations, indexes, checkpoints, history reads, and statistics. |
 | `web/src/`, `web/vite.config.ts` | Frontend | Own UI, display timezone selection, request construction, API types and mocks, and the Vite proxy. |
@@ -48,6 +48,12 @@ volume. The account store holds shared rate limits, password hashes,
 session digests, profile pictures and scheduled jobs. Each account has a
 separate history directory and uses its own Maloja source URL, optional
 HTTPS Basic credentials and sync preference. [Setup instructions](../README.md#set-up-viewer)
+
+Account-store migration 1 adds administrator and ban status to account records
+and creates the server settings and activity log tables. Existing accounts keep
+their IDs and start as active members. The environment provisions the
+administrator at server startup. Go checks administrator access on both
+`/admin` and the administration API routes.
 
 Go opens account history stores on demand. A cache bounds the number of open
 account viewers, and background pools schedule at most four concurrent imports

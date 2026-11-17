@@ -42,11 +42,15 @@ func (s *Store) NudgeArtwork(ctx context.Context, id string, now time.Time) erro
 
 const syncClaim = `
 	UPDATE schedules SET sync_lease = ?2, manual = 0
-	WHERE account_id = (SELECT account_id FROM schedules WHERE sync_due <= ?1 AND sync_lease <= ?1 ORDER BY sync_due, account_id LIMIT 1)
+	WHERE (SELECT background_paused = 0 FROM server_settings WHERE id = 1)
+	AND account_id = (SELECT account_id FROM schedules JOIN accounts ON accounts.id = schedules.account_id
+		WHERE banned = 0 AND sync_due <= ?1 AND sync_lease <= ?1 ORDER BY sync_due, account_id LIMIT 1)
 	RETURNING account_id, generation, poll_due`
 const artClaim = `
 	UPDATE schedules SET art_lease = ?2
-	WHERE account_id = (SELECT account_id FROM schedules WHERE art_due <= ?1 AND art_lease <= ?1 ORDER BY art_due, account_id LIMIT 1)
+	WHERE (SELECT background_paused = 0 FROM server_settings WHERE id = 1)
+	AND account_id = (SELECT account_id FROM schedules JOIN accounts ON accounts.id = schedules.account_id
+		WHERE banned = 0 AND art_due <= ?1 AND art_lease <= ?1 ORDER BY art_due, account_id LIMIT 1)
 	RETURNING account_id, generation, poll_due`
 
 func (s *Store) Claim(ctx context.Context, now time.Time, artwork bool) (Job, error) {

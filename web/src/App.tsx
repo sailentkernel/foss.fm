@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { get, allListens, APIError, setSessionAccount } from "./api/client";
 import type {
@@ -14,6 +14,7 @@ import type {
   SyncStatus,
 } from "./api/client";
 import { AccountSettings, SignIn } from "./components/Account";
+import { ErrorPage, isPageError, LoadFailure } from "./components/ErrorPage";
 import { SourceForm, SyncDetails } from "./components/SourceSettings";
 import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "./components/Artwork";
 import {
@@ -29,6 +30,8 @@ import {
   recordedTime,
   validZone,
 } from "./model";
+const Admin = lazy(() => import("./pages/Admin"));
+
 function stored(key: string, fallback: string) {
   try {
     return localStorage.getItem(key) || fallback;
@@ -184,8 +187,11 @@ function Details({
   );
 }
 export default function App() {
+  const status = Number(document.querySelector('meta[name="viewer-page-status"]')?.getAttribute("content"));
+  const isAdminPage = location.pathname === "/admin" || location.pathname === "/admin/";
+  const missingPage = !isAdminPage && location.pathname !== "/";
   const [profile, setProfile] = useState<Profile | null | undefined>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Error | null>(null);
   const [attempt, setAttempt] = useState(0);
   const updateProfile = useCallback((next: Profile | null) => {
     setSessionAccount(next?.username);
@@ -193,17 +199,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (isPageError(status) || missingPage) return;
     const controller = new AbortController();
-    setError("");
+    setError(null);
     get<Profile>("auth/session", {}, controller.signal, false).then((current) => {
       if (!controller.signal.aborted) updateProfile(current);
     }).catch((err) => {
       if (controller.signal.aborted) return;
       if (err instanceof APIError && err.status === 401) updateProfile(null);
-      else setError((err as Error).message);
+      else setError(err as Error);
     });
     return () => controller.abort();
-  }, [attempt, updateProfile]);
+  }, [attempt, missingPage, status, updateProfile]);
 
   const username = profile?.username;
   useEffect(() => {
@@ -231,22 +238,33 @@ export default function App() {
   }, [username, updateProfile]);
 
   useEffect(() => {
-    if (!username) applyThemeChoice("dark");
+    applyThemeChoice(username ? stored("viewer:" + username + ":theme", "dark") : "dark");
   }, [username]);
 
-  if (profile === undefined) {
-    return <main className="auth-page">
-      <section className="auth-card">
-        <div className="brand"><span>maloja<b>.</b></span></div>
-        {error ? <>
-          <p className="settings-error" role="alert">{error}</p>
-          <button className="settings-button" onClick={() => setAttempt((value) => value + 1)}>Retry</button>
-        </> : <p role="status">Checking your session…</p>}
-      </section>
-    </main>;
+  if (isPageError(status)) return <ErrorPage status={status} onRetry={status >= 500 ? () => location.reload() : undefined} />;
+  if (missingPage) return <ErrorPage status={404} />;
+  if (error) return <LoadFailure error={error} onRetry={() => setAttempt((value) => value + 1)} />;
+  if (profile === undefined) return <SessionLoading />;
+  if (!profile) return <SignIn admin={isAdminPage} onSignedIn={(next) => {
+    if (next.is_admin && !isAdminPage) history.replaceState(null, "", "/admin");
+    updateProfile(next);
+  }} />;
+  if (isAdminPage) {
+    if (!profile.is_admin) return <ErrorPage status={403} message="This area is restricted to the Viewer administrator." />;
+    return <Suspense fallback={<SessionLoading />}>
+      <Admin profile={profile} onSignOut={() => updateProfile(null)} />
+    </Suspense>;
   }
-  if (!profile) return <SignIn onSignedIn={updateProfile} />;
   return <SignedIn key={profile.username} profile={profile} onProfile={updateProfile} onSignOut={() => updateProfile(null)} />;
+}
+
+function SessionLoading() {
+  return <main className="auth-page">
+    <section className="auth-card">
+      <div className="brand"><span>maloja<b>.</b></span></div>
+      <p role="status">Loading Viewer…</p>
+    </section>
+  </main>;
 }
 
 type AccountProps = {
@@ -257,7 +275,7 @@ type AccountProps = {
 
 function SignedIn({ profile, onProfile, onSignOut }: AccountProps) {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Error | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [syncError, setSyncError] = useState("");
@@ -266,10 +284,10 @@ function SignedIn({ profile, onProfile, onSignOut }: AccountProps) {
   const sourceID = settings?.source_id;
   useEffect(() => {
     const controller = new AbortController();
-    setError("");
+    setError(null);
     get<Settings>("settings", {}, controller.signal)
       .then((current) => { if (!controller.signal.aborted) setSettings(current); })
-      .catch((err) => { if (!controller.signal.aborted) setError((err as Error).message); });
+      .catch((err) => { if (!controller.signal.aborted) setError(err as Error); });
     return () => controller.abort();
   }, [loadVersion]);
   useEffect(() => {
@@ -319,6 +337,7 @@ function SignedIn({ profile, onProfile, onSignOut }: AccountProps) {
     refresh();
   }
 
+  if (!settings && error) return <LoadFailure error={error} onRetry={() => setLoadVersion((version) => version + 1)} />;
   if (!settings || !settings.configured) {
     return (
       <main className="page setup-page">
@@ -327,13 +346,9 @@ function SignedIn({ profile, onProfile, onSignOut }: AccountProps) {
           <>
             <h1>Connect to Maloja</h1>
             <SourceForm settings={settings} onSaved={saved} />
+            {profile.is_admin && <a className="settings-link" href="/admin">Administration</a>}
             <div className="setup-account"><AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} /></div>
           </>
-        ) : error ? (
-          <div>
-            <p role="alert" className="settings-error">{error}</p>
-            <button className="settings-button" onClick={() => setLoadVersion((version) => version + 1)}>Retry</button>
-          </div>
         ) : <p role="status">Loading Viewer settings…</p>}
       </main>
     );
@@ -700,6 +715,7 @@ function Dashboard({ settings, onSaved, sync, syncError, refreshSync, profile, o
               {p[0].toUpperCase() + p.slice(1)}
             </a>
           ))}
+          {profile.is_admin && <a href="/admin">Admin</a>}
         </nav>
         <span className="live-label">IMPORTED HISTORY</span>
       </header>

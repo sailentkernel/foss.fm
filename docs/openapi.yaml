@@ -9,7 +9,9 @@ info:
     Local loopback development over HTTP uses the viewer_session cookie instead.
     The credentials endpoints and health are public. All other operations return 401
     unless the session is valid. Mutations use same-origin JSON and may return 429
-    with Retry-After. HTTPS deployments configure an explicit public origin.
+    with Retry-After. Administration operations require a deployment-managed
+    administrator session and return 403 for regular accounts. HTTPS deployments
+    configure an explicit public origin.
     Operations tagged Milestone 1 are required for the first end-to-end slice.
     The First release tag marks the additional operations for that release.
 
@@ -61,6 +63,11 @@ paths:
           $ref: '#/components/responses/SessionCreated'
         '400':
           $ref: '#/components/responses/InvalidQuery'
+        '403':
+          description: New account registration is closed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
         '409':
           description: The username is unavailable.
         '429':
@@ -145,6 +152,122 @@ paths:
           $ref: '#/components/responses/SignInRequired'
         '429':
           $ref: '#/components/responses/RateLimit'
+  /api/v1/admin/accounts:
+    get:
+      operationId: listAdminAccounts
+      summary: List up to 50 accounts in ascending username order
+      parameters:
+        - name: after
+          in: query
+          description: Username cursor from the preceding page.
+          schema: {type: string}
+        - name: prefix
+          in: query
+          description: Filter by username prefix.
+          schema: {type: string, maxLength: 32}
+      responses:
+        '200':
+          description: Accounts and the cursor for the next page.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminAccountsPage'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '403':
+          $ref: '#/components/responses/AdminRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+    put:
+      operationId: setAccountBan
+      summary: Ban or restore a website account
+      description: A ban revokes all of the account's sessions and stops new background jobs for it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, banned]
+              properties:
+                username: {type: string}
+                banned: {type: boolean}
+      responses:
+        '200':
+          description: The account's current ban status.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminAccount'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '403':
+          $ref: '#/components/responses/AdminRequired'
+        '404':
+          description: The account was not found.
+        '409':
+          description: The account is managed by the deployment.
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/admin/logs:
+    get:
+      operationId: listAdminLogs
+      summary: Read up to 50 retained log entries, newest first
+      parameters:
+        - name: before
+          in: query
+          description: Log cursor from the preceding page.
+          schema: {type: string, pattern: '^[0-9]+$'}
+      responses:
+        '200':
+          description: Log entries and the cursor for the next page.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminLogsPage'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '403':
+          $ref: '#/components/responses/AdminRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/admin/settings:
+    get:
+      operationId: getServerSettings
+      summary: Read the server-wide registration and background processing settings
+      responses:
+        '200':
+          $ref: '#/components/responses/ServerSettings'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '403':
+          $ref: '#/components/responses/AdminRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+    put:
+      operationId: saveServerSettings
+      summary: Change server-wide registration and background processing
+      description: Pausing background processing stops jobs from starting and lets jobs in progress finish.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ServerSettings'}
+      responses:
+        '200':
+          $ref: '#/components/responses/ServerSettings'
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '403':
+          $ref: '#/components/responses/AdminRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
   /api/v1/health:
     get:
       operationId: getHealth
@@ -803,6 +926,16 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
+    AdminRequired:
+      description: A Viewer administrator session is required.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    ServerSettings:
+      description: The persisted server-wide settings.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ServerSettings'}
     RateLimit:
       description: The request exceeded a shared rate limit.
       headers:
@@ -846,11 +979,54 @@ components:
     Profile:
       type: object
       additionalProperties: false
-      required: [username, has_avatar, avatar_version]
+      required: [username, has_avatar, avatar_version, is_admin]
       properties:
         username: {type: string}
         has_avatar: {type: boolean}
         avatar_version: {type: integer, minimum: 0}
+        is_admin: {type: boolean}
+    AdminAccount:
+      type: object
+      required: [username, is_admin, banned]
+      properties:
+        username: {type: string}
+        is_admin: {type: boolean}
+        banned: {type: boolean}
+    AdminAccountsPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/AdminAccount'}
+        next_cursor: {type: string, nullable: true}
+    AdminLog:
+      type: object
+      required: [id, created_at, event, actor, detail]
+      properties:
+        id: {type: integer, format: int64}
+        created_at: {type: string, format: date-time}
+        event: {type: string}
+        actor:
+          type: string
+          description: An authenticated username, or an empty string for system and anonymous events.
+        detail: {type: string}
+        status: {type: integer, description: HTTP status when applicable.}
+    AdminLogsPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/AdminLog'}
+        next_cursor: {type: string, nullable: true}
+    ServerSettings:
+      type: object
+      additionalProperties: false
+      required: [registration_open, background_paused]
+      properties:
+        registration_open: {type: boolean}
+        background_paused: {type: boolean}
     MalojaBasicAuth:
       type: object
       additionalProperties: false

@@ -108,12 +108,15 @@ func (a api) credentials(w http.ResponseWriter, r *http.Request, register bool) 
 	}
 	switch {
 	case err == nil:
+		setRequestActor(w, profile.Username)
 		status := http.StatusOK
 		if register {
 			status = http.StatusCreated
 		}
 		a.sessionCookie(w, token, now)
 		writeJSON(w, status, profile)
+	case errors.Is(err, accounts.ErrClosed):
+		writeError(w, http.StatusForbidden, "registration_closed", "New accounts are currently closed. Existing accounts can still sign in.")
 	case errors.Is(err, accounts.ErrTaken):
 		writeError(w, http.StatusConflict, "username_unavailable", "Choose a different username.")
 	case errors.Is(err, accounts.ErrInvalid):

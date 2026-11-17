@@ -35,6 +35,36 @@ when backing up a stopped Viewer process. Protect the volume and backups
 because they contain session verifiers, listening history, and the Maloja
 credentials that Viewer needs to make upstream requests.
 
+### Administration
+
+Set an unused username and a unique password of at least 15 characters in the
+server's `.env` file. Replace the example password before starting Viewer.
+
+```dotenv
+VIEWER_ADMIN_USERNAME=operator
+VIEWER_ADMIN_PASSWORD='replace with your own long password'
+```
+
+Run `docker compose up -d --build` to apply the configuration. When running Go
+directly, export those variables in the shell before starting the server. You
+can load a shell-compatible `.env` with `set -a; . ./.env; set +a`.
+
+Sign in through Viewer to open **Administration**, or go directly to `/admin`.
+**Accounts** lists users and lets you ban or unban members. A ban revokes active
+sessions and prevents new background jobs for that account. **Server settings**
+can close public sign-ups or pause new sync and artwork jobs across the
+instance. Jobs in progress can finish. These settings persist in SQLite.
+
+**Activity log** keeps the latest 2,000 entries, including sign-ins,
+administrative changes, and server errors. It omits passwords, session tokens,
+request bodies, and query strings. Regular accounts use the website's
+registration form and receive HTTP 403 if they try to access administration.
+
+Update the password in `.env` and recreate the container to rotate it and revoke
+the administrator's sessions. Removing both variables disables the administrator
+on the next start. Administrator usernames remain reserved, and Viewer rejects
+configuration that would take over a username registered through the website.
+
 ### HTTPS and reverse proxies
 
 Set `VIEWER_PUBLIC_ORIGIN` to the canonical HTTPS origin, for example
