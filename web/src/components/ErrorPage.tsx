@@ -1,3 +1,4 @@
+import { Brand } from "./Shell";
 import { Component, useEffect } from "react";
 import type { ReactNode } from "react";
 import { APIError } from "../api/client";
@@ -31,7 +32,7 @@ export function ErrorPage({ status, message, onRetry }: {
   return (
     <main className="auth-page">
       <section className="auth-card error-card" aria-labelledby="error-title">
-        <a className="brand" href="/" aria-label="Maloja Viewer home"><span>maloja<b>.</b></span></a>
+        <Brand href="/" />
         <span className="error-code">{status}</span>
         <h1 id="error-title">{heading}</h1>
         <p role={status >= 500 ? "alert" : undefined}>{message || description}</p>

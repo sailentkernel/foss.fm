@@ -105,7 +105,7 @@ async function json<T>(response: Response): Promise<T> {
   return body as T;
 }
 export async function allListens(
-  filters: Filters,
+  filters: Filters | Record<string, string>,
   signal: AbortSignal,
   progress?: (count: number) => void,
 ): Promise<Listen[]> {

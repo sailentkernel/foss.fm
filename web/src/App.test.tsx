@@ -6,12 +6,19 @@ import {
   fireEvent,
   cleanup,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { resolve } from "node:path";
 import App from "./App";
 import type { Settings } from "./api/client";
+// jsdom does not implement the native dialog methods.
+if (!HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+}
+
 const api = parse(
   readFileSync(resolve(process.cwd(), "../docs/openapi.yaml"), "utf8"),
 );
@@ -30,7 +37,7 @@ const settings: Settings = {
 };
 const range = example("stats/overview", "threeDates").range;
 const historyPage = { ...example("listens/recent", "recent"), next_cursor: null, range };
-const profile = { username: "demo-listener", has_avatar: false, avatar_version: 0, is_admin: false };
+const profile = { username: "fixture-listener", has_avatar: false, avatar_version: 0, is_admin: false };
 const defaults: Record<string, unknown> = {
   "auth/session": profile,
   "settings": settings,
@@ -47,10 +54,6 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   headers: { "content-type": "application/json" },
   status,
 });
-function mockTheme() {
-  vi.stubGlobal("THEMES", [{ id: "dark", label: "Signal", mode: "dark", colors: {} }]);
-  vi.stubGlobal("applyThemeChoice", () => ({ id: "dark" }));
-}
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -58,7 +61,6 @@ afterEach(() => {
   localStorage.clear();
 });
 it("renders contract counts, null durations/metadata and cached data despite an upstream outage", async () => {
-  mockTheme();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string) => {
@@ -72,9 +74,7 @@ it("renders contract counts, null durations/metadata and cached data despite an 
   ).toBeTruthy();
   expect(await screen.findByText("Magnet Kites")).toBeTruthy();
   expect(screen.getByText("Duration unavailable")).toBeTruthy();
-  expect(
-    screen.getByText("The imported API does not supply genre metadata."),
-  ).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: "Listening summary" })).getAllByRole("link")).toHaveLength(2);
   expect(document.querySelectorAll("img")).toHaveLength(0);
   const toggle = screen.getByRole("button", {
     name: "Show listening time in minutes",
@@ -85,7 +85,7 @@ it("renders contract counts, null durations/metadata and cached data despite an 
   ).toBeTruthy();
   await waitFor(() =>
     expect(document.querySelector(".stat-grid")?.textContent).toContain(
-      "6minutes",
+      "6 min",
     ),
   );
   expect(document.querySelector(".stat-grid")?.textContent).toContain(
@@ -94,7 +94,6 @@ it("renders contract counts, null durations/metadata and cached data despite an 
 });
 
 it("tests and saves a blank installation, then opens history during backfill", async () => {
-  mockTheme();
   let firstWindowDone = false;
   const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
     const path = apiPath(input);
@@ -130,7 +129,6 @@ it("tests and saves a blank installation, then opens history during backfill", a
 });
 
 it("requests a server-side sync and refreshes when the committed revision changes", async () => {
-  mockTheme();
   let requested = false;
   const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
     const path = apiPath(input);
@@ -149,13 +147,13 @@ it("requests a server-side sync and refreshes when the committed revision change
   vi.stubGlobal("fetch", fetcher);
   render(<App />);
   await screen.findByText("Magnet Kites");
+  fireEvent.click(screen.getByRole("button", { name: /Maloja source/ }));
   fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
   await screen.findByText("Paper Satellites (Edit)");
   expect(requested).toBe(true);
 });
 
 it("shows photo attribution next to the cached artist image", async () => {
-  mockTheme();
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const path = apiPath(url);
     if (path !== "artwork/lookup") return json(defaults[path]);
@@ -194,7 +192,6 @@ it("renders a failed live API as an error, never fixture counts or albums", asyn
 });
 
 it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent timeframe", async () => {
-  mockTheme();
   const overviewRanges: URLSearchParams[] = [];
   const chartRanges: URLSearchParams[] = [];
   const comparisons = vi.fn();
@@ -220,8 +217,8 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
   render(<App />);
   const timeframe = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Timeframe" });
   expect(timeframe.value).toBe("lifetime");
-  await screen.findByText("TOTAL LISTENING TIME");
-  expect(document.querySelector(".time-stat")?.textContent).toContain("≈0.05");
+  await screen.findByText("Listening time");
+  expect(document.querySelector(".time-stat")?.textContent).toContain("≈ 0 h 3 min");
   expect(screen.getByText(/1 estimated from track length · 1 listen without duration/)).toBeTruthy();
   expect(overviewRanges[0].get("start_date")).toBe("2022-01-01");
   expect(overviewRanges[0].get("end_date")).toBe("2026-02-15");
@@ -236,7 +233,6 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
 });
 
 it("keeps Viewer behind sign-in and opens setup after registration", async () => {
-  mockTheme();
   let authenticated = false;
   const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
     switch (apiPath(input)) {
@@ -274,7 +270,6 @@ it("keeps Viewer behind sign-in and opens setup after registration", async () =>
 });
 
 it("shows a not-found page at an unknown URL without loading account data", () => {
-  mockTheme();
   history.replaceState(null, "", "/missing-page");
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
@@ -285,7 +280,6 @@ it("shows a not-found page at an unknown URL without loading account data", () =
 });
 
 it("does not load admin data for a signed-in member at the admin URL", async () => {
-  mockTheme();
   history.replaceState(null, "", "/admin");
   const fetcher = vi.fn(async (input: string) => {
     expect(apiPath(input)).toBe("auth/session");
@@ -296,4 +290,46 @@ it("does not load admin data for a signed-in member at the admin URL", async () 
   await screen.findByRole("heading", { name: "Access denied" });
   expect(screen.queryByRole("navigation", { name: "Administration navigation" })).toBeNull();
   expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("keeps album identity when opening an album’s history", async () => {
+  const original = historyPage.items.find((row: { album: string | null }) => row.album === "Night Index");
+  const anotherEdition = {
+    ...original, id: "another-edition", title: "A different recording",
+    artists: ["Another Artist"], album_artists: ["Another Artist"],
+  };
+  const key = JSON.stringify(["Night Index", original.album_artists ?? original.artists]);
+  const scope = new URLSearchParams({ album: key, title: "Night Index" });
+  history.replaceState(null, "", "/#history?" + scope);
+  const queries: URLSearchParams[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    if (path !== "listens") return json(defaults[path]);
+    queries.push(new URL(url, "http://localhost").searchParams);
+    return json({ ...historyPage, items: [original, anotherEdition] });
+  }));
+  render(<App />);
+  await screen.findByText(original.title);
+  expect(screen.queryByText(anotherEdition.title)).toBeNull();
+  expect(queries[0].get("q")).toBe("Night Index");
+  expect(queries[0].get("start_date")).toBeTruthy();
+});
+
+it("searches all imported history and preserves the result type in the URL", async () => {
+  history.replaceState(null, "", "/#search?q=Glass+Harbor");
+  const searches: URLSearchParams[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    if (path !== "listens") return json(defaults[path]);
+    searches.push(new URL(url, "http://localhost").searchParams);
+    return json(historyPage);
+  }));
+  render(<App />);
+  const filters = await screen.findByRole("group", { name: "Result type" });
+  await screen.findByRole("link", { name: "Night Index album" });
+  fireEvent.click(within(filters).getByRole("button", { name: "Artists" }));
+  expect(screen.queryByRole("link", { name: "Night Index album" })).toBeNull();
+  expect(location.hash).toContain("kind=artists");
+  expect(searches[0].get("q")).toBe("Glass Harbor");
+  expect(searches[0].has("start_date")).toBe(false);
 });

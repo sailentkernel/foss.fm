@@ -1,3 +1,4 @@
+import { Brand } from "./Shell";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { avatarImage, send } from "../api/client";
@@ -41,7 +42,7 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
   return (
     <main className="auth-page">
       <section className="auth-card" aria-labelledby="auth-title">
-        <div className="brand" aria-label="Maloja Viewer"><span>maloja<b>.</b></span></div>
+        <Brand />
         <h1 id="auth-title">{creating ? "Create your account" : "Sign in to Viewer"}</h1>
         <form className="source-form" onSubmit={(event) => void submit(event)}>
           <label>
@@ -54,9 +55,8 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
           <label>
             Password
             <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
-              autoComplete={creating ? "new-password" : "current-password"} minLength={creating ? 15 : undefined}
+              autoComplete={creating ? "new-password" : "current-password"}
               maxLength={512} disabled={working} required />
-            {creating && <small>Use at least 15 characters.</small>}
           </label>
           {error && <p className="settings-error" role="alert">{error}</p>}
           <button className="settings-button primary auth-submit" disabled={working}>

@@ -1,0 +1,767 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { AccountProps } from "../App";
+import { allListens, get } from "../api/client";
+import type { Activity, Comparison, Listen, Overview, Rankings, Settings, SyncStatus } from "../api/client";
+import { AccountSettings } from "../components/Account";
+import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "../components/Artwork";
+import { ArtistList, Details, Dialog, missingTime } from "../components/Details";
+import {
+  AlbumShelf, ArtistCards, ArtistLinks, DailyChart, EmptyState, ListenTable, SearchBox, SectionHeading, TrackRanks,
+  albumLink, artistLink, fmt, historyLink,
+} from "../components/Listening";
+import { keep, Preferences, stored } from "../components/Preferences";
+import type { AppearanceSettings } from "../components/Preferences";
+import { Icon, PageHeading, Shell } from "../components/Shell";
+import { SourceForm, SyncDetails } from "../components/SourceSettings";
+import { albumKey, albums, artists, connections, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, validZone } from "../model";
+import { useHistory } from "./useHistory";
+
+const pages = {
+  overview: "Overview", history: "Listening history", artists: "Artists", albums: "Albums",
+  calendar: "Listening calendar", atlas: "Artist map", settings: "Preferences", search: "Search",
+  artist: "Artist", album: "Album", other: "Other artists",
+} as const;
+type Page = keyof typeof pages;
+type Edit = { kind: "album" | "artist"; title: string; reference: string };
+
+function readRoute() {
+  const [hash, query = ""] = location.hash.slice(1).split("?", 2);
+  const page = Object.hasOwn(pages, hash) ? hash as Page
+    : !hash || hash === "main" || hash === "login" || hash === "register" ? "overview" : "missing";
+  return { page, params: new URLSearchParams(query) } as const;
+}
+
+function rangeLabel(start: string, end: string) {
+  const format = (date: string, options: Intl.DateTimeFormatOptions) =>
+    new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { timeZone: "UTC", ...options });
+  const last = shift(end, -1);
+  return start.slice(0, 7) === last.slice(0, 7)
+    ? `${Number(start.slice(-2)) === Number(last.slice(-2)) ? "" : Number(start.slice(-2)) + "–"}${format(last, { day: "numeric", month: "long", year: "numeric" })}`
+    : `${label(start, start.slice(0, 4) !== last.slice(0, 4))} – ${label(last, true)}`;
+}
+
+function albumSearchTitle(key: string) {
+  try {
+    const value: unknown = JSON.parse(key);
+    return Array.isArray(value) && value.length === 2 && typeof value[0] === "string" ? value[0] : "";
+  } catch { return ""; }
+}
+
+function routeDate(value: string | null) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  return Number.isFinite(Date.parse(value)) && shift(value, 0) === value ? value : null;
+}
+
+function shiftMonth(month: string, offset: number) {
+  const date = new Date(month + "-01T12:00:00Z");
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  return date.toISOString().slice(0, 7);
+}
+
+function useCollection(filter: Record<string, string> | null, revision: number | undefined, reload: number) {
+  const key = filter ? JSON.stringify(filter) : "";
+  const [result, setResult] = useState<{ key: string; rows?: Listen[]; error?: string }>({ key: "" });
+  const [progress, setProgress] = useState(0);
+  useEffect(() => {
+    if (!key) return;
+    const abort = new AbortController();
+    setProgress(0);
+    setResult((previous) => previous.key === key ? { ...previous, error: undefined } : { key });
+    allListens(JSON.parse(key), abort.signal, setProgress).then((rows) => {
+      if (!abort.signal.aborted) setResult({ key, rows });
+    }).catch((error: Error) => {
+      if (!abort.signal.aborted) setResult((previous) => ({ ...previous, key, error: error.message }));
+    });
+    return () => abort.abort();
+  }, [key, revision, reload]);
+  return result.key === key && key ? { rows: result.rows, error: result.error, progress } : { progress: 0 };
+}
+
+export default function Dashboard({ settings, onSaved, sync, syncError, refreshSync, profile, onProfile, onSignOut, appearance }: AccountProps & {
+  settings: Settings;
+  onSaved: (value: Settings) => void;
+  sync: SyncStatus | null;
+  syncError: string;
+  refreshSync: () => void;
+  appearance: AppearanceSettings;
+}) {
+  const [{ page, params }, setRoute] = useState(readRoute);
+  const preferenceKey = "viewer:" + profile.username + ":";
+  const [unit, setUnit] = useState(() => stored(preferenceKey + "time-unit", "hours"));
+  const [zone, setZone] = useState(settings.source_timezone);
+  const today = localDay(new Date().toISOString(), zone);
+  const [preset, setPreset] = useState("lifetime");
+  const [periodOffset, setPeriodOffset] = useState(0);
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [day, setDay] = useState<string | null>(null);
+  const [detail, setDetail] = useState<string | null>(null);
+  const [selectedArtist, setSelectedArtist] = useState<string>();
+  const [editingArtwork, setEditingArtwork] = useState<Edit | null>(null);
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [zoneDraft, setZoneDraft] = useState(zone);
+  const [dateError, setDateError] = useState("");
+  const [limit, setLimit] = useState(24);
+  const [reload, setReload] = useState(0);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const ready = !!sync?.coverage.covered_from;
+  const revision = sync?.data_revision;
+  const importedStart = sync?.coverage.covered_from ? localDay(sync.coverage.covered_from, zone) : today;
+  const importedEnd = sync?.coverage.covered_to
+    ? shift(localDay(new Date(Date.parse(sync.coverage.covered_to) - 1000).toISOString(), zone), 1)
+    : shift(today, 1);
+  const lifetime = preset === "lifetime";
+  const periodMonth = shiftMonth(today.slice(0, 7), -periodOffset);
+  const weekEnd = shift(today, 1 - periodOffset * 7);
+  const start = lifetime ? importedStart : preset === "custom" ? customStart : preset === "month"
+    ? periodMonth + "-01" : preset === "year" ? today.slice(0, 4) + "-01-01" : shift(weekEnd, -7);
+  const end = lifetime ? importedEnd : preset === "custom" ? customEnd : preset === "month" && periodOffset > 0
+    ? shiftMonth(periodMonth, 1) + "-01" : preset === "week" ? weekEnd : shift(today, 1);
+  const validDates = /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end) && start < end &&
+    (lifetime || (Date.parse(end) - Date.parse(start)) / 86400000 <= 366);
+  const filters = { start_date: start, end_date: end, timezone: zone };
+  const monthStart = month + "-01";
+  const monthEnd = shiftMonth(month, 1) + "-01";
+  const isProfile = page === "artist" || page === "album";
+  const isOther = page === "other";
+  const outsideStart = isOther ? routeDate(params.get("from")) : null;
+  const outsideEnd = isOther ? routeDate(params.get("to")) : null;
+  const excludedArtists = params.getAll("exclude").slice(0, 4);
+  const outsideWindow = outsideStart && outsideEnd && outsideStart < outsideEnd &&
+    (Date.parse(outsideEnd) - Date.parse(outsideStart)) / 86400000 <= 31
+    ? { start_date: outsideStart, end_date: outsideEnd, timezone: zone } : null;
+  const scopedArtist = params.get(page === "artist" ? "name" : "artist") || "";
+  const scopedAlbum = params.get(page === "album" ? "key" : "album") || "";
+  const scopedTitle = params.get("title") || "";
+  const scopedHistory = page === "history" && !!(scopedArtist || scopedAlbum);
+  const query = Array.from(params.get("q") ?? "").slice(0, 100).join("");
+  const inlineSearch = page === "overview" && !!query.trim();
+  const librarySearch = page === "search" || inlineSearch;
+  const requestedCategory = params.get("kind");
+  const category = requestedCategory && ["artists", "albums", "tracks"].includes(requestedCategory) ? requestedCategory : "all";
+  const maxWeekOffset = validDates ? Math.floor((Date.parse(end) - Date.parse(start) - 1) / 604800000) : 0;
+  const chartEnd = validDates ? shift(end, -Math.min(weekOffset, maxWeekOffset) * 7) : today;
+  const chartStart = preset === "month" ? start : validDates ? [start, shift(chartEnd, -7)].sort()[1] : today;
+  const periodLabel = validDates ? rangeLabel(start, end) : "Select a valid date range";
+  const hasWindow = ready && validDates;
+
+  useEffect(() => {
+    function change() {
+      const route = readRoute();
+      setRoute(route);
+      if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+      setDay(null);
+      setDetail(null);
+      setEditingArtwork(null);
+      setLimit(24);
+    }
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  }, []);
+  useEffect(() => {
+    document.title = `${page === "missing" ? "Page not found" : pages[page]} — Maloja Viewer`;
+  }, [page]);
+  useEffect(() => { keep(preferenceKey + "time-unit", unit); }, [preferenceKey, unit]);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (document.querySelector("dialog[open]")) return;
+      const target = event.target;
+      const inField = target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable);
+      if ((event.key === "/" && !inField && !event.altKey && !event.ctrlKey && !event.metaKey) ||
+          (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey))) {
+        event.preventDefault();
+        if (searchRef.current) searchRef.current.focus();
+        else location.hash = "search";
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  useEffect(() => {
+    if (page === "search") searchRef.current?.focus();
+  }, [page, ready]);
+
+  function updateParam(name: string, value: string) {
+    const updated = new URLSearchParams(params);
+    if (value) updated.set(name, value);
+    else updated.delete(name);
+    history.replaceState(null, "", "#" + page + (updated.size ? "?" + updated : ""));
+    setRoute(readRoute());
+    setLimit(24);
+  }
+
+  const statsKey = hasWindow && page === "overview" ? JSON.stringify(filters) : "";
+  const [stats, setStats] = useState<{ key: string; overview?: Overview; rankings?: Rankings; comparison?: Comparison | null; error?: string }>();
+  useEffect(() => {
+    if (!statsKey) return;
+    const abort = new AbortController();
+    const filters = JSON.parse(statsKey);
+    setStats((previous) => previous?.key === statsKey ? { ...previous, error: undefined } : undefined);
+    Promise.all([
+      get<Overview>("stats/overview", filters, abort.signal),
+      get<Rankings>("stats/rankings", { ...filters, limit: 5 }, abort.signal),
+      lifetime ? Promise.resolve(null) : get<Comparison>("stats/comparison", filters, abort.signal),
+    ]).then(([overview, rankings, comparison]) => {
+      if (!abort.signal.aborted) setStats({ key: statsKey, overview, rankings, comparison });
+    }).catch((error: Error) => {
+      if (!abort.signal.aborted) setStats((previous) => ({ ...previous, key: statsKey, error: error.message }));
+    });
+    return () => abort.abort();
+  }, [statsKey, revision, reload, lifetime]);
+  const summary = stats?.key === statsKey ? stats?.overview?.totals : undefined;
+  const rankings = stats?.key === statsKey ? stats?.rankings?.artists ?? [] : [];
+  const statsError = stats?.key === statsKey ? stats?.error : undefined;
+  const comparison = stats?.key === statsKey ? stats?.comparison : undefined;
+
+  const activityFilter = ready && (page === "calendar" || page === "overview" && validDates)
+    ? { start_date: page === "calendar" ? monthStart : chartStart, end_date: page === "calendar" ? monthEnd : chartEnd, timezone: zone } : null;
+  const activityKey = activityFilter ? JSON.stringify(activityFilter) : "";
+  const [activityState, setActivity] = useState<{ key: string; result?: Activity; error?: string }>();
+  useEffect(() => {
+    if (!activityKey) return;
+    const abort = new AbortController();
+    setActivity((previous) => previous?.key === activityKey ? { ...previous, error: undefined } : undefined);
+    get<Activity>("stats/activity", JSON.parse(activityKey), abort.signal).then((result) => {
+      if (!abort.signal.aborted) setActivity({ key: activityKey, result });
+    }).catch((error: Error) => {
+      if (!abort.signal.aborted) setActivity({ key: activityKey, error: error.message });
+    });
+    return () => abort.abort();
+  }, [activityKey, revision, reload]);
+  const activity = activityState?.key === activityKey ? activityState?.result : undefined;
+  const activityError = activityState?.key === activityKey ? activityState?.error : undefined;
+
+  const candidate = Array.from(scopedArtist || albumSearchTitle(scopedAlbum)).slice(0, 100).join("");
+  const collectionFilter = !ready ? null : activityFilter ?? outsideWindow ?? (isProfile
+    ? { ...(candidate ? { q: candidate } : {}) }
+    : hasWindow && (["artists", "albums", "atlas"].includes(page) || scopedHistory)
+      ? { ...filters, ...(scopedHistory && candidate ? { q: candidate } : {}) } : null);
+  const { rows, error: rowsError, progress } = useCollection(collectionFilter, revision, reload);
+  const scopedRows = useMemo(() => {
+    if (!rows || (!scopedArtist && !scopedAlbum)) return rows;
+    return rows.filter((row) => (!scopedArtist || row.artists.includes(scopedArtist)) && (!scopedAlbum || albumKey(row) === scopedAlbum));
+  }, [rows, scopedArtist, scopedAlbum]);
+  const profileRows = useMemo(() => isProfile && validDates ? scopedRows?.filter((row) => {
+    const date = localDay(row.played_at, zone);
+    return start <= date && date < end;
+  }) ?? [] : [], [isProfile, scopedRows, start, end, validDates, zone]);
+  const byDay = useMemo(() => {
+    const result = new Map<string, Listen[]>();
+    if (!activityKey) return result;
+    for (const row of rows ?? []) {
+      const key = localDay(row.played_at, zone);
+      const group = result.get(key) ?? [];
+      group.push(row);
+      result.set(key, group);
+    }
+    return result;
+  }, [rows, activityKey, zone]);
+  const topByDay = useMemo(() => page === "calendar"
+    ? new Map([...byDay].map(([date, rows]) => [date, topAlbum(rows)])) : new Map<string, ReturnType<typeof topAlbum>>(), [byDay, page]);
+  const pickedDay = detail ?? day;
+  const dayAlbum = pickedDay ? topByDay.get(pickedDay) : undefined;
+
+  const recentFilter = day ? { start_date: day, end_date: shift(day, 1), timezone: zone } : filters;
+  const feedQuery = !ready ? null : librarySearch ? query.trim() ? { q: query } : null
+    : hasWindow && page === "overview" ? recentFilter
+    : hasWindow && page === "history" && !scopedHistory ? { ...filters, q: query } : null;
+  const feed = useHistory(feedQuery, page === "overview" && !inlineSearch ? 5 : 20, revision);
+  const otherRows = isOther ? (rows ?? []).filter((row) =>
+    !row.artists.some((artist) => excludedArtists.includes(artist))) : [];
+  const otherArtists = isOther ? artists(otherRows) : [];
+  const historyRows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return (scopedRows ?? []).filter((row) => !needle || [row.title, row.album, ...row.artists].some((text) => text?.toLowerCase().includes(needle)));
+  }, [scopedRows, query]);
+  const feedRows = scopedHistory ? historyRows.slice(0, limit) : feed.page?.items ?? [];
+  const atlasNodes = useMemo(() => page === "atlas" && rows ? artists(rows).slice(0, 24) : [], [page, rows]);
+  const activeArtist = atlasNodes.find((artist) => artist.name === selectedArtist) ?? atlasNodes[0];
+
+  const shelf = useMemo(() => page === "overview" ? albums(rows ?? []).slice(0, 5) : [], [page, rows]);
+  const profileAlbums = useMemo(() => isProfile ? albums(scopedRows ?? []) : [], [isProfile, scopedRows]);
+  const profileCounts = useMemo(() => new Map(albums(profileRows).map((album) => [album.key, album.plays])), [profileRows]);
+  const albumList = useMemo(() => {
+    if (page === "artist") return profileAlbums.map((album) => ({ ...album, plays: profileCounts.get(album.key) ?? 0 }));
+    const needle = query.trim().toLowerCase();
+    if (librarySearch) return albums(feedRows).filter((album) => album.title.toLowerCase().includes(needle) ||
+      album.artists.some((artist) => artist.toLowerCase().includes(needle)));
+    if (page === "albums") return albums(rows ?? []).sort((a, b) => b.plays - a.plays);
+    return [];
+  }, [page, profileAlbums, profileCounts, librarySearch, query, feedRows, rows]);
+  const artistList = useMemo(() => {
+    if (page !== "artists" && !librarySearch) return [];
+    const needle = query.trim().toLowerCase();
+    return artists(librarySearch ? feedRows : rows ?? []).filter((artist) => !librarySearch || artist.name.toLowerCase().includes(needle))
+      .map((artist) => ({ name: artist.name, plays: artist.plays, tracks: artist.songs.length }));
+  }, [page, librarySearch, feedRows, rows, query]);
+  const trackList = useMemo(() => isProfile ? rankedTracks(profileRows).slice(0, 5)
+    : librarySearch ? rankedTracks(feedRows) : [], [isProfile, librarySearch, profileRows, feedRows]);
+  const displayedAlbums = albumList.slice(0, limit);
+  const displayedArtists = artistList.slice(0, limit);
+  const heroAlbum = page === "album" ? profileAlbums[0] : undefined;
+
+  const albumIDs = [...new Set([
+    ...shelf.map((album) => album.listenID), ...displayedAlbums.map((album) => album.listenID),
+    ...(!librarySearch ? feedRows : []).filter((row) => row.album).map((row) => row.id),
+    ...trackList.slice(0, limit).filter(({ row }) => row.album).map(({ row }) => row.id),
+    ...(detail ? (byDay.get(detail) ?? []).slice(0, 8) : profileRows.slice(0, 5)).filter((row) => row.album).map((row) => row.id),
+    ...otherRows.slice(0, limit).filter((row) => row.album).map((row) => row.id),
+    ...Array.from(topByDay.values()).flatMap((album) => album ? [album.listenID] : []),
+    ...(heroAlbum ? [heroAlbum.listenID] : []),
+  ])];
+  const artistNames = [...new Set([
+    ...rankings.map((artist) => artist.artist), ...displayedArtists.map((artist) => artist.name),
+    ...otherArtists.slice(0, limit).map((artist) => artist.name),
+    ...(activeArtist ? [activeArtist.name] : []), ...(page === "artist" && scopedArtist ? [scopedArtist] : []),
+  ])];
+  const artwork = useArtwork(settings.source_id, settings.online_artwork, albumIDs, artistNames, revision);
+  const currentArtwork = editingArtwork
+    ? artwork.batch[editingArtwork.kind === "album" ? "albums" : "artists"][editingArtwork.reference] : undefined;
+
+  function editableArtwork(kind: Edit["kind"], title: string, reference: string, large = false) {
+    const item = artwork.batch[kind === "album" ? "albums" : "artists"][reference];
+    const image = <ArtworkImage title={title} kind={kind} item={item} large={large} />;
+    return <div className="editable-artwork">
+      {item ? <button className="artwork-button sleeve" aria-label={`Edit artwork for ${title}`}
+        onClick={() => setEditingArtwork({ kind, title, reference })}>{image}</button> : <span className="sleeve">{image}</span>}
+      {kind === "artist" && <PhotoCredit item={item} />}
+    </div>;
+  }
+
+  function clearDay() {
+    setDay(null);
+    setDetail(null);
+  }
+  function choosePreset(value: string) {
+    if (value === "custom") {
+      setCustomStart(lifetime ? shift(importedEnd, -7) : start);
+      setCustomEnd(lifetime ? importedEnd : end);
+    }
+    setPeriodOffset(0);
+    setWeekOffset(0);
+    setPreset(value);
+    clearDay();
+  }
+  function changePeriod(delta: number) {
+    clearDay();
+    setPeriodOffset((value) => Math.max(0, value + delta));
+  }
+  function applyZone(event: React.FormEvent) {
+    event.preventDefault();
+    const next = zoneDraft.trim();
+    if (validZone(next)) {
+      setZone(next);
+      setDateError("");
+      clearDay();
+    } else setDateError("Enter an IANA timezone, UTC, or a fixed offset such as +02:00.");
+  }
+  function timeZoneForm(custom = false) {
+    return <form className="custom-dates" onSubmit={applyZone}>
+      {custom && <>
+        <label>From (inclusive)<input type="date" required value={start} onChange={(event) => {
+          setCustomStart(event.target.value); setWeekOffset(0); clearDay();
+        }} /></label>
+        <label>To (exclusive)<input type="date" required value={end} onChange={(event) => {
+          setCustomEnd(event.target.value); setWeekOffset(0); clearDay();
+        }} /></label>
+      </>}
+      <label>Display timezone<input value={zoneDraft} onChange={(event) => setZoneDraft(event.target.value)} /></label>
+      <button className="settings-button">Apply timezone</button>
+      {((custom && !validDates) || dateError) && <p role="alert">{dateError || "Choose 1–366 calendar days, with the end after the start."}</p>}
+    </form>;
+  }
+
+  const retry = () => setReload((value) => value + 1);
+  const syncDetails = () => <SyncDetails status={sync} error={syncError} zone={settings.source_timezone} refresh={refreshSync} />;
+  const settingsLink = <a className="nav-link preferences-link" href="#settings" aria-current={page === "settings" ? "page" : undefined}
+    aria-label="Preferences"><Icon name="settings" /><span>Preferences</span></a>;
+  const syncLive = sync?.state === "syncing" ? "Importing history" : syncError || sync?.state === "error" ? "Sync needs attention"
+    : ready ? "Imported history" : "Waiting for import";
+  const shellLinks = [
+    { icon: "overview", label: "Overview", href: "#overview", active: page === "overview" || page === "other" },
+    { icon: "history", label: "History", href: "#history", active: page === "history" },
+    { icon: "artists", label: "Artists", href: "#artists", active: page === "artists" || page === "artist" },
+    { icon: "calendar", label: "Calendar", href: "#calendar", active: page === "calendar" },
+    { icon: "atlas", label: "Artist map", href: "#atlas", active: page === "atlas" },
+  ] as const;
+
+  const timeAction = "Show listening time in " + (unit === "hours" ? "minutes" : "hours");
+  const toggleTime = () => setUnit(unit === "hours" ? "minutes" : "hours");
+  const title = page === "artist" ? scopedArtist : page === "album" ? heroAlbum?.title ?? scopedTitle : page === "missing" ? "Page not found" : pages[page];
+  const periodControls = <div className="period-controls">
+    <div className="period-switch" role="group" aria-label="Listening period">
+      <button aria-pressed={preset === "week"} onClick={() => choosePreset("week")}>7 days</button>
+      <button aria-pressed={preset === "month"} onClick={() => choosePreset("month")}>This month</button>
+    </div>
+    <div className="date-arrows">
+      <button className="icon-button" aria-label="Previous period" disabled={!(preset === "week" || preset === "month") || start <= importedStart}
+        onClick={() => changePeriod(1)}><Icon name="left" /></button>
+      <button className="icon-button" aria-label="Next period" disabled={!periodOffset} onClick={() => changePeriod(-1)}><Icon name="right" /></button>
+    </div>
+    <select aria-label="Timeframe" className="period-select" value={preset} onChange={(event) => choosePreset(event.target.value)}>
+      <option value="lifetime">Lifetime</option><option value="week">Last 7 days</option>
+      <option value="month">This month</option><option value="year">This year</option><option value="custom">Custom dates</option>
+    </select>
+  </div>;
+  const searchBox = (library: boolean) => <SearchBox value={query} label={library ? "Search artists, albums and tracks" : "Search listening history"}
+    placeholder={library ? "Search artists, albums and tracks" : "Filter these plays"} inputRef={searchRef}
+    onChange={(value) => updateParam("q", value)}
+    onSubmit={page === "overview" && query.trim() ? () => { location.hash = "search?" + params.toString(); } : undefined} />;
+  const listNotice = (message: string, action = retry) => <p className="notice" role="alert">{message} <button className="text-link" onClick={action}>Retry</button></p>;
+  const collectionStatus = rowsError ? listNotice(rowsError) : !rows ? <p className="notice" role="status">
+    Loading listening history…{progress > 0 && ` ${fmt(progress)} plays loaded.`}
+  </p> : null;
+  const feedStatus = feed.error ? listNotice(feed.error, feed.retry) :
+    feed.busy && !feed.page ? <p className="notice" role="status">Loading listens…</p> : null;
+  const table = (items: Listen[]) => <ListenTable rows={items} zone={zone} artwork={artwork.batch} edit={(row) =>
+    setEditingArtwork({ kind: "album", title: row.album!, reference: row.id })} />;
+  const topNames = rankings.slice(0, 4).map((artist) => artist.artist);
+  function otherLink(date?: string) {
+    const selection = new URLSearchParams({ from: date ?? chartStart, to: date ? shift(date, 1) : chartEnd });
+    for (const name of topNames) selection.append("exclude", name);
+    return "#other?" + selection;
+  }
+  const hasPartialDays = activity?.days.some((item) => item.scan_status !== "scanned");
+  const monthLabel = new Date(monthStart + "T12:00:00Z").toLocaleDateString(undefined, { timeZone: "UTC", month: "long", year: "numeric" });
+
+  function results() {
+    return <>
+      {!query.trim() ? <EmptyState title="Search your library"><p>Find an artist, album or track across your imported history.</p></EmptyState> : <>
+        <div className="search-filters" role="group" aria-label="Result type">
+          {["all", "artists", "albums", "tracks"].map((kind) => <button key={kind} aria-pressed={kind === category}
+            onClick={() => updateParam("kind", kind === "all" ? "" : kind)}>{kind[0].toUpperCase() + kind.slice(1)}</button>)}
+        </div>
+        {feedStatus}
+        {feed.page && <>
+          {(category === "all" || category === "artists") && displayedArtists.length > 0 && <section className="search-section">
+            <SectionHeading title="Artists" /><ArtistCards entries={displayedArtists} artwork={artwork.batch} />
+          </section>}
+          {(category === "all" || category === "albums") && displayedAlbums.length > 0 && <section className="search-section">
+            <SectionHeading title="Albums" /><AlbumShelf albums={displayedAlbums} artwork={artwork.batch} library showCounts={false} />
+          </section>}
+          {(category === "all" || category === "tracks") && trackList.length > 0 && <section className="search-section">
+            <SectionHeading title="Tracks" /><TrackRanks entries={trackList.slice(0, limit)} artwork={artwork.batch} />
+          </section>}
+          {!(category === "all" ? artistList.length || albumList.length || trackList.length
+            : category === "artists" ? artistList.length : category === "albums" ? albumList.length : trackList.length) &&
+            <EmptyState title="No matches found"><p>Try another artist, album or track name.</p>
+              <button className="settings-button" onClick={() => updateParam("q", "")}>Clear search</button>
+            </EmptyState>}
+          {(feed.page.next_cursor || limit < Math.max(artistList.length, albumList.length, trackList.length)) &&
+            <button className="settings-button" disabled={feed.busy} onClick={() => {
+              setLimit((value) => value + 24);
+              feed.more();
+            }}>{feed.busy ? "Loading…" : "Load more results"}</button>}
+        </>}
+      </>}
+    </>;
+  }
+
+  return <Shell links={[...shellLinks]} layout={appearance.value.layout} navigationColors={appearance.navigationColors}
+    pageClass={page + "-page"} footer={<>
+      <button className="source-button" aria-haspopup="dialog" onClick={() => setSourceOpen(true)}>
+        <span className="source-mark" data-error={!!syncError || sync?.state === "error"} aria-hidden="true" />
+        <span>Maloja source<small>{syncLive}</small></span>
+      </button>
+      {settingsLink}
+    </>}>
+    {page === "settings" ? <>
+      <PageHeading title="Preferences" subtitle="Navigation, appearance and importing" />
+      <div className="preferences">
+        <Preferences appearance={appearance} />
+        <section className="settings-panel">
+          <h2>Time display</h2>
+          {timeZoneForm()}
+        </section>
+        <section className="settings-panel">
+          <h2>Maloja source</h2>
+          <p>A different server URL or source timezone uses a separate history database.</p>
+          <SourceForm settings={settings} onSaved={onSaved} />
+        </section>
+        <section className="settings-panel">
+          <h2>Sync</h2>
+          <p>Automatic sync runs every {settings.sync_interval_seconds >= 60
+            ? `${fmt(settings.sync_interval_seconds / 60)} minutes` : `${fmt(settings.sync_interval_seconds)} seconds`} while Viewer is running.</p>
+          {syncDetails()}
+        </section>
+        <AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} />
+        {profile.is_admin && <a className="settings-button" href="/admin">Open administration</a>}
+      </div>
+    </> : page === "missing" ? <>
+      <PageHeading title="Page not found" />
+      <EmptyState title="This page may have moved"><a className="settings-button" href="#overview">Back to overview</a></EmptyState>
+    </> : !ready ? <>
+      <PageHeading title="Importing listening history" />
+      <section className="import-panel" aria-label="Initial history import">
+        {sync?.state !== "error" && !syncError && <progress aria-label="Import in progress" />}
+        <p>Overview opens after the first date window commits.</p>
+        {syncDetails()}
+        <a className="text-link" href="#settings">Edit Maloja settings</a>
+      </section>
+    </> : <>
+      {isProfile ? <header className="page-heading">
+        <nav className="breadcrumb" aria-label="Breadcrumb">
+          <a href="#overview">Overview</a><span>/</span><a href={page === "artist" ? "#artists" : "#albums"}>{page === "artist" ? "Artists" : "Albums"}</a>
+          <span>/</span><span aria-current="page">{title}</span>
+        </nav>
+        {periodControls}
+      </header> : <PageHeading title={title} subtitle={page === "calendar" ? monthLabel : page === "search"
+        ? "Search all imported history" : isOther ? outsideWindow ? rangeLabel(outsideWindow.start_date, outsideWindow.end_date) : undefined : periodLabel}>
+        {page !== "calendar" && page !== "search" && !isOther && periodControls}
+      </PageHeading>}
+      {page !== "calendar" && page !== "search" && !isOther && preset === "custom" && timeZoneForm(true)}
+      {page === "overview" && sync?.backfill_pending && <p className="chart-range" role="status">Older history is still being imported.</p>}
+      {page === "overview" && (syncError || sync?.state === "error") && <p className="notice sync-warning" role="status">
+        {sync?.state === "error" ? "Maloja refresh failed; showing committed history" : syncError}{" "}
+        <button className="text-link" onClick={() => setSourceOpen(true)}>View sync status</button>
+      </p>}
+      {page === "overview" && <>
+        <section>
+          <SectionHeading title="Recently played albums"><a className="text-link" href="#albums">View all albums</a></SectionHeading>
+          {shelf.length ? <AlbumShelf albums={shelf} artwork={artwork.batch} /> :
+            rowsError ? listNotice(rowsError) : !rows ? <p className="notice" role="status">Loading albums…</p> :
+              <EmptyState title="No albums in this period"><p>Albums appear here when they’re included in your imported plays.</p></EmptyState>}
+        </section>
+        {statsError && listNotice(statsError)}
+        {!summary && hasWindow && !statsError && <p className="notice" role="status">Loading imported statistics…</p>}
+        {summary && <section className="stat-grid" aria-label="Listening summary">
+          <a className="stat" href={historyLink()}><strong>{fmt(summary.plays)}</strong><span>Plays</span></a>
+          <button className="stat time-stat" onClick={toggleTime} aria-label={timeAction} title={timeAction}>
+            <strong>{!summary.plays || summary.plays_with_duration || summary.plays_with_estimated_duration
+              ? (summary.plays_with_estimated_duration ? "≈ " : "") + listeningTime(summary.known_duration_seconds + (summary.estimated_duration_seconds ?? 0), unit)
+              : "Unavailable"}</strong>
+            <span>Listening time</span>
+            {!!(summary.plays_with_estimated_duration || summary.plays_without_duration) && <small>{[
+              !!summary.plays_with_estimated_duration && `${fmt(summary.plays_with_estimated_duration)} estimated from track length`,
+              summary.plays_without_duration > (summary.plays_with_estimated_duration ?? 0) &&
+                missingTime(summary.plays_without_duration - (summary.plays_with_estimated_duration ?? 0)),
+            ].filter(Boolean).join(" · ")}</small>}
+          </button>
+          <a className="stat" href="#artists"><strong>{fmt(summary.unique_artists)}</strong><span>Artists</span></a>
+        </section>}
+        <div className="overview-middle">
+          <section className="week-panel">
+            <SectionHeading title="Daily listening">
+              <div className="chart-controls"><span>Plays</span>
+                {maxWeekOffset > 0 && preset !== "month" && <>
+                  <button className="icon-button" aria-label="Previous week" disabled={weekOffset >= maxWeekOffset}
+                    onClick={() => { setWeekOffset((value) => value + 1); clearDay(); }}><Icon name="left" /></button>
+                  <button className="icon-button" aria-label="Next week" disabled={!weekOffset}
+                    onClick={() => { setWeekOffset((value) => value - 1); clearDay(); }}><Icon name="right" /></button>
+                </>}
+              </div>
+            </SectionHeading>
+            {(weekOffset > 0 || lifetime && maxWeekOffset > 0) && <p className="chart-range">{rangeLabel(chartStart, chartEnd)}</p>}
+            {activityError ? listNotice(activityError) : rowsError ? listNotice(rowsError) : hasWindow && (!activity || !rows || !summary)
+              ? <p role="status" className="notice">Loading daily listening…</p>
+              : activity && rows && summary && <DailyChart activity={activity} byDay={byDay} names={topNames} selected={day}
+                select={(date) => setDay((previous) => previous === date ? null : date)} otherLink={otherLink} />}
+            {hasPartialDays && <p className="chart-range">* Partial import. Unscanned days are marked with a dash.</p>}
+            {comparison && <p className="chart-range">Previous period {comparison.play_delta === null
+              ? "comparison unavailable until both periods are scanned"
+              : `${comparison.play_delta >= 0 ? "+" : ""}${comparison.play_delta} plays${comparison.play_delta_pct === null ? "" : ` (${comparison.play_delta_pct}%)`}`}</p>}
+          </section>
+          <section className="rotation-panel">
+            <SectionHeading title="Most played artists"><a className="text-link" href="#artists">View all</a></SectionHeading>
+            {!!rankings.length ? <ArtistCards entries={rankings.map(({ artist, plays }) => ({ name: artist, plays }))} artwork={artwork.batch} list /> :
+              summary && <EmptyState title="No artists in this period" />}
+          </section>
+        </div>
+      </>}
+
+      {(page === "overview" || page === "history" || page === "search") && <section className="feed-panel">
+        <SectionHeading title={librarySearch ? "Search results" : page === "overview" ? "Recently played" : scopedTitle || scopedArtist || "All tracks"}>
+          {searchBox(page !== "history")}
+        </SectionHeading>
+        {librarySearch ? results() : <>
+          {day && <div className="filter-message">
+            <span>{label(day, true)}</span>
+            <button className="text-link" onClick={() => setDetail(day)}>Day details</button>
+            <button className="text-link" onClick={clearDay}>Clear day filter</button>
+          </div>}
+          {scopedHistory ? collectionStatus : feedStatus}
+          {scopedHistory && <p className="filter-message"><span>Filtered history</span><a className="text-link" href={historyLink()}>Clear filter</a></p>}
+          {feedRows.length ? table(feedRows) : (feed.page || scopedHistory && rows) && <EmptyState title="No matching plays">
+            {query ? <button className="settings-button" onClick={() => updateParam("q", "")}>Clear search</button> : <p>Choose another listening period.</p>}
+          </EmptyState>}
+          {page === "overview" ? <div className="table-toolbar">
+            {feedRows.length > 0 && <span>Showing {fmt(feedRows.length)} plays</span>}
+            <a className="text-link" href={historyLink()}>View listening history</a>
+          </div> : (scopedHistory ? historyRows.length > limit : feed.page?.next_cursor) &&
+            <div className="table-toolbar"><span>Showing {fmt(feedRows.length)} plays</span>
+              <button className="settings-button" disabled={feed.busy} onClick={scopedHistory ? () => setLimit((value) => value + 24) : feed.more}>
+                {feed.busy ? "Loading…" : "Load more plays"}
+              </button>
+            </div>}
+        </>}
+      </section>}
+
+      {(page === "albums" || page === "artists") && <section>
+        <SectionHeading title={page === "albums" ? "Albums in your library" : "Artists in your library"}>
+          <a className="text-link" href={page === "albums" ? "#artists" : "#albums"}>{page === "albums" ? "View artists" : "View albums"}</a>
+        </SectionHeading>
+        {hasWindow && collectionStatus}
+        {rows && (page === "artists" ? artistList.length
+          ? <ArtistCards entries={displayedArtists} artwork={artwork.batch} /> : <EmptyState title="No artists in this period" />
+          : albumList.length ? <AlbumShelf albums={displayedAlbums} artwork={artwork.batch} library /> : <EmptyState title="No albums in this period" />)}
+        {Math.max(albumList.length, artistList.length) > limit &&
+          <button className="settings-button load-more" onClick={() => setLimit((value) => value + 24)}>Load more</button>}
+      </section>}
+
+      {isProfile && <>
+        {collectionStatus}
+        {scopedRows && (scopedRows.length ? <>
+          <section className={"profile-hero " + (page === "artist" ? "artist-profile" : "")}>
+            {editableArtwork(page === "artist" ? "artist" : "album", title, heroAlbum?.listenID ?? scopedArtist, true)}
+            <div>
+              <h1>{title}</h1>
+              <p className="profile-meta">{heroAlbum ? <ArtistLinks names={heroAlbum.artists} /> :
+                `${fmt(profileAlbums.length)} ${profileAlbums.length === 1 ? "album" : "albums"} in your library`}</p>
+              <p className="profile-period">Listening in {periodLabel}</p>
+              <dl className="profile-stats">
+                <div><dt>Plays</dt><dd><a href={historyLink(page === "artist" ? { artist: scopedArtist } : { album: scopedAlbum, title })}>{fmt(profileRows.length)}</a></dd></div>
+                <div><dt>Listening time</dt><dd><button className="time-value-toggle" aria-label={timeAction} onClick={toggleTime}>
+                  {timeForRows(profileRows, unit)}
+                </button></dd></div>
+                <div><dt>First played</dt><dd>{label(localDay(scopedRows.at(-1)!.played_at, zone), true)}</dd></div>
+              </dl>
+            </div>
+          </section>
+          <div className={page === "artist" ? "profile-columns" : ""}>
+            {page === "artist" && <section><SectionHeading title="Albums" />
+              {displayedAlbums.length ? <AlbumShelf albums={displayedAlbums} artwork={artwork.batch} library /> : <EmptyState title="No album metadata" />}
+              {albumList.length > limit && <button className="settings-button load-more" onClick={() => setLimit((value) => value + 24)}>Load more albums</button>}
+            </section>}
+            <section><SectionHeading title="Most played tracks"><span className="chart-range">{periodLabel}</span></SectionHeading>
+              {trackList.length ? <TrackRanks entries={trackList} artwork={artwork.batch} /> : <EmptyState title="No plays in this period" />}
+            </section>
+          </div>
+          {profileRows.length > 0 && <section className="profile-recent">
+            <SectionHeading title="Recently played"><a className="text-link" href={historyLink(
+              page === "artist" ? { artist: scopedArtist } : { album: scopedAlbum, title })}>View listening history</a></SectionHeading>
+            {table(profileRows.slice(0, 5))}
+          </section>}
+        </> : <EmptyState title="Profile not found"><p>No imported plays match this profile.</p></EmptyState>)}
+      </>}
+
+      {isOther && <div className="other-breakdown">
+        <nav className="breadcrumb" aria-label="Breadcrumb"><a href="#overview">Overview</a><span>/</span>
+          <span aria-current="page">Other artists</span></nav>
+        {outsideWindow ? collectionStatus : <EmptyState title="No date range selected"><a className="text-link" href="#overview">Back to overview</a></EmptyState>}
+        {outsideWindow && rows && <>
+          <p className="chart-range">Plays without a credit from the chart’s top artists.</p>
+          <section className="stat-grid" aria-label="Other artist totals">
+            <div className="stat"><strong>{fmt(otherRows.length)}</strong><span>Plays</span></div>
+            <button className="stat" aria-label={timeAction} onClick={toggleTime}>
+              <strong>{timeForRows(otherRows, unit)}</strong><span>Listening time</span>
+            </button>
+            <div className="stat"><strong>{fmt(otherArtists.length)}</strong><span>Artists</span></div>
+          </section>
+          {otherRows.length ? <>
+            <SectionHeading title="Artists" />
+            <ArtistCards entries={otherArtists.slice(0, limit)} artwork={artwork.batch} list />
+            <div className="profile-recent"><SectionHeading title="Listening history" />
+              {table(otherRows.slice(0, limit))}
+            </div>
+            {otherRows.length > limit && <button className="settings-button load-more" onClick={() => setLimit((value) => value + 24)}>Load more plays</button>}
+          </> : <EmptyState title="No other artists in this selection"><a className="text-link" href="#overview">Back to overview</a></EmptyState>}
+        </>}
+      </div>}
+
+      {page === "atlas" && <>
+        {hasWindow && collectionStatus}
+        {rows && (activeArtist ? <ArtistMap rows={rows} nodes={atlasNodes} active={activeArtist.name} onSelect={setSelectedArtist}>
+          <h2><a href={artistLink(activeArtist.name)}>{activeArtist.name}</a></h2>
+          {editableArtwork("artist", activeArtist.name, activeArtist.name, true)}
+          <ArtistList rows={rows} names={[activeArtist.name]} selected={activeArtist.name} />
+        </ArtistMap> : <EmptyState title="No imported artists in this timeframe" />)}
+      </>}
+
+      {page === "calendar" && <section className="calendar">
+        <SectionHeading title={monthLabel}>
+          <div className="date-arrows calendar-controls">
+            <button className="icon-button" aria-label="Previous month" disabled={month <= "0001-01"} onClick={() => setMonth(shiftMonth(month, -1))}><Icon name="left" /></button>
+            <input aria-label="Month" type="month" value={month} min="0001-01" max="9999-11"
+              onChange={(event) => { if (/^\d{4}-\d{2}$/.test(event.target.value) && event.target.validity.valid) setMonth(event.target.value); }} />
+            <button className="icon-button" aria-label="Next month" disabled={month >= "9999-11"} onClick={() => setMonth(shiftMonth(month, 1))}><Icon name="right" /></button>
+          </div>
+        </SectionHeading>
+        {activityError ? listNotice(activityError) : collectionStatus}
+        {activity && <div className="calendar-grid">
+          {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((weekday) => <span className="calendar-weekday" key={weekday}>{weekday}</span>)}
+          {Array.from({ length: (new Date(monthStart + "T12:00:00Z").getUTCDay() + 6) % 7 }, (_, i) => <div className="blank-day" key={i} />)}
+          {activity.days.map((date) => {
+            const album = topByDay.get(date.date);
+            return <button key={date.date} className={"calendar-day" + (date.date === today ? " is-today" : "")}
+              disabled={date.scan_status === "unscanned" || !rows} onClick={() => setDetail(date.date)}
+              aria-label={`${date.date}: ${album?.title || "Album unavailable"}, ${date.plays ?? "unknown"} plays, ${date.scan_status}`}>
+              <b>{Number(date.date.slice(-2))}</b>
+              {album && <ArtworkImage title={album.title} item={artwork.batch.albums[album.listenID]} />}
+              {date.plays !== null && <small>{date.plays} plays{date.scan_status === "partial" && "*"}</small>}
+            </button>;
+          })}
+        </div>}
+        {activity && <p className="chart-range">Select a day to see its listening history. Covers show the most played album.
+          {hasPartialDays && " * Partial imports and unscanned dates may have missing history."}</p>}
+      </section>}
+    </>}
+
+    {sourceOpen && <Dialog title="Maloja source" onClose={() => setSourceOpen(false)}>
+      <dl className="source-facts"><dt>Server</dt><dd>{settings.source_url}</dd><dt>Source timezone</dt><dd>{settings.source_timezone}</dd></dl>
+      {syncDetails()}
+      <a className="settings-button" href="#settings" onClick={() => setSourceOpen(false)}>Open preferences</a>
+    </Dialog>}
+    {detail && rows && !editingArtwork && <Details day={detail} rows={rows} zone={zone}
+      status={activity?.days.find((item) => item.date === detail)?.scan_status ?? "partial"} onClose={() => setDetail(null)} unit={unit} onToggleTime={toggleTime}>
+      {dayAlbum && <div className="calendar-album">
+        {editableArtwork("album", dayAlbum.title, dayAlbum.listenID)}
+        <div><a href={albumLink(dayAlbum.key, dayAlbum.title)}>{dayAlbum.title}</a>
+          <small><ArtistLinks names={dayAlbum.artists} /> · {dayAlbum.plays} plays</small></div>
+      </div>}
+      {!!byDay.get(detail)?.length && <>{table((byDay.get(detail) ?? []).slice(0, 8))}</>}
+    </Details>}
+    {editingArtwork && currentArtwork && <Dialog title={`Artwork for ${editingArtwork.title}`} onClose={() => setEditingArtwork(null)}>
+      <ArtworkEditor title={editingArtwork.title} kind={editingArtwork.kind} item={currentArtwork} sourceID={settings.source_id}
+        onSaved={() => { setEditingArtwork(null); artwork.refresh(); }} />
+    </Dialog>}
+  </Shell>;
+}
+
+function timeForRows(rows: Listen[], unit: string) {
+  const time = duration(rows);
+  return !rows.length || time.known || time.estimated
+    ? (time.estimated ? "≈ " : "") + listeningTime(time.seconds, unit)
+    : "Unavailable";
+}
+
+function ArtistMap({ rows, nodes, active, onSelect, children }: {
+  rows: Listen[]; nodes: ReturnType<typeof artists>; active: string; onSelect: (name: string) => void; children: React.ReactNode;
+}) {
+  const points = new Map(nodes.map((artist, i) => {
+    const angle = i / nodes.length * Math.PI * 2 - Math.PI / 2;
+    return [artist.name, { x: 50 + Math.cos(angle) * 36, y: 50 + Math.sin(angle) * 36 }];
+  }));
+  const edges = connections(rows).filter(({ a, b }) => points.has(a) && points.has(b));
+  return <>
+    <p className="notice">Up to 24 most-played artists. Lines connect artists credited on the same listen.</p>
+    <div className="atlas-layout">
+      <section className="atlas-canvas" aria-label="Artist collaboration map">
+        <div className="real-map">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            {edges.map(({ a, b }) => <line key={JSON.stringify([a, b])}
+              x1={points.get(a)!.x} y1={points.get(a)!.y} x2={points.get(b)!.x} y2={points.get(b)!.y} />)}
+          </svg>
+          {nodes.map(({ name, plays }) => <button className="real-node" key={name} aria-pressed={name === active}
+            style={{ left: points.get(name)!.x + "%", top: points.get(name)!.y + "%" }} onClick={() => onSelect(name)}>
+            <span>{name}</span><small>{fmt(plays)} credited plays</small>
+          </button>)}
+        </div>
+        {!edges.length && <p className="notice">No shared artist credits in this timeframe.</p>}
+      </section>
+      <aside className="atlas-detail">{children}</aside>
+    </div>
+  </>;
+}

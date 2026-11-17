@@ -185,18 +185,9 @@ Open http://localhost:5173. Vite proxies relative `/api/v1` requests to Go on
 from the repository root so it can serve `web/dist`. `docker compose up --build`
 builds both components automatically.
 
-The overview, search, artist map, and calendar use committed imported history.
-The map links artists credited together on an imported listen.
+The overview, history, search, profiles, artist map, and calendar use committed
+Maloja history. Artist and album profiles link to filtered listening history.
+The artist map links artists credited together on an imported listen.
 
-## Listening UI design demo
-
-A separate [interactive design demo](demos/listening-ui/README.md) explores a new
-layout, profiles, customization and Labs using fictional history. Run it with
-Python 3; no build or Maloja connection is required:
-
-```sh
-bash demos/listening-ui/start-demo.sh
-```
-
-Open [localhost:5174](http://127.0.0.1:5174/). This prototype is separate from the
-production React frontend and does not perform live imports.
+Use Preferences to change the navigation layout, appearance, and display
+timezone, or to manage your Maloja source and Viewer account.

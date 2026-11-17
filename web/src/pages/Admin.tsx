@@ -1,3 +1,5 @@
+import { PageHeading, Shell } from "../components/Shell";
+import type { AppearanceSettings } from "../components/Preferences";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { get, send } from "../api/client";
@@ -17,7 +19,7 @@ function currentSection(): Section {
   return Object.hasOwn(sections, name) ? name as Section : "accounts";
 }
 
-export default function Admin({ profile, onSignOut }: { profile: Profile; onSignOut: () => void }) {
+export default function Admin({ profile, onSignOut, appearance }: { profile: Profile; onSignOut: () => void; appearance: AppearanceSettings }) {
   const [section, setSection] = useState(currentSection);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState("");
@@ -48,32 +50,21 @@ export default function Admin({ profile, onSignOut }: { profile: Profile; onSign
   }
 
   return (
-    <>
-      <a className="skip" href="#main">Skip to administration</a>
-      <header className="app-header admin-header">
-        <a className="brand" href="/" aria-label="Maloja Viewer home"><span>maloja<b>.</b></span></a>
-        <nav aria-label="Administration navigation">
-          {(Object.keys(sections) as Section[]).map((key) => (
-            <a key={key} href={"#" + key} aria-current={key === section ? "page" : undefined}>{sections[key]}</a>
-          ))}
-        </nav>
-        <button className="settings-button admin-signout" disabled={signingOut} onClick={() => void signOut()}>Sign out</button>
-      </header>
-      <main id="main" tabIndex={-1} className="page settings-page admin-page">
-        <div className="page-heading admin-heading">
-          <div>
-            <h1>Administration</h1>
-            <p>Signed in as {profile.username}</p>
-          </div>
-          <a className="settings-button" href="/">Open Viewer <span aria-hidden="true">↗</span></a>
-        </div>
-        {error && <p className="settings-error notice" role="alert">{error}</p>}
-        {section === "accounts" && <Accounts />}
-        {section === "logs" && <Logs />}
-        {section === "server" && <Settings />}
-      </main>
-      <footer className="app-footer"><span>Maloja Viewer · Administration</span></footer>
-    </>
+    <Shell home="/" navLabel="Administration navigation" skipLabel="Skip to administration" pageClass="admin-page"
+      layout={appearance.value.layout} navigationColors={appearance.navigationColors}
+      links={(Object.keys(sections) as Section[]).map((key) => ({
+        label: sections[key], href: "#" + key, active: key === section,
+        icon: key === "accounts" ? "artists" : key === "logs" ? "history" : "settings",
+      }))}
+      footer={<button className="nav-link" disabled={signingOut} onClick={() => void signOut()}>Sign out</button>}>
+      <PageHeading title="Administration" subtitle={`Signed in as ${profile.username}`}>
+        <a className="settings-button" href="/">Open Viewer <span aria-hidden="true">↗</span></a>
+      </PageHeading>
+      {error && <p className="settings-error notice" role="alert">{error}</p>}
+      {section === "accounts" && <Accounts />}
+      {section === "logs" && <Logs />}
+      {section === "server" && <Settings />}
+    </Shell>
   );
 }
 

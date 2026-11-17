@@ -92,48 +92,62 @@ export function artists(rows: Listen[]): Artist[] {
     }))
     .sort((a, b) => b.plays - a.plays || binary(a.name, b.name));
 }
-export function segments(rows: Listen[]) {
-  const top = artists(rows).slice(0, 3),
-    rank = new Map(top.map((a, i) => [a.name, i])),
-    counts = [0, 0, 0, 0];
+export function segments(rows: Listen[], top = artists(rows).slice(0, 3).map((artist) => artist.name)) {
+  const rank = new Map(top.map((name, i) => [name, i]));
+  const counts = Array<number>(top.length + 1).fill(0);
   for (const row of rows) {
-    let index = 3;
+    let index = top.length;
     for (const name of row.artists)
-      index = Math.min(index, rank.get(name) ?? 3);
+      index = Math.min(index, rank.get(name) ?? top.length);
     counts[index]++;
   }
   return [
-    ...top.map((a, i) => ({ name: a.name, count: counts[i], rank: i + 1 })),
-    { name: "Others", count: counts[3], rank: 4 },
+    ...top.map((name, i) => ({ name, count: counts[i], rank: i + 1 })),
+    { name: "Others", count: counts[top.length], rank: top.length + 1 },
   ].filter((s) => s.count > 0);
 }
-export function topAlbum(rows: Listen[]) {
-  const albums = new Map<
-    string,
-    { title: string; artists: string[]; plays: number; listenID: string }
-  >();
+export function albumKey(row: Listen) {
+  return row.album === null ? "" : JSON.stringify(row.release_mbid
+    ? [row.release_mbid] : [row.album, row.album_artists ?? row.artists]);
+}
+
+export type Album = { key: string; title: string; artists: string[]; plays: number; listenID: string };
+
+export function albums(rows: Listen[]) {
+  const result = new Map<string, Album>();
   for (const row of rows) {
     if (row.album === null) continue;
-    const credits = row.album_artists ?? row.artists;
-    const key = row.release_mbid ?? JSON.stringify([row.album, credits]),
-      a = albums.get(key) || {
-        title: row.album,
-        artists: credits,
-        listenID: row.id,
-        plays: 0,
-      };
-    a.plays++;
-    albums.set(key, a);
+    const key = albumKey(row);
+    const album = result.get(key);
+    if (album) album.plays++;
+    else result.set(key, { key, title: row.album, artists: row.album_artists ?? row.artists, listenID: row.id, plays: 1 });
   }
-  return (
-    [...albums.values()].sort(
-      (a, b) =>
-        b.plays - a.plays ||
-        binary(a.title, b.title) ||
-        binary(JSON.stringify(a.artists), JSON.stringify(b.artists)),
-    )[0] ?? null
-  );
+  return [...result.values()];
 }
+
+export function topAlbum(rows: Listen[]) {
+  return albums(rows).sort((a, b) => b.plays - a.plays || binary(a.title, b.title) ||
+    binary(JSON.stringify(a.artists), JSON.stringify(b.artists)) || binary(a.key, b.key))[0] ?? null;
+}
+
+export function rankedTracks(rows: Listen[]) {
+  const result = new Map<string, { row: Listen; plays: number }>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.title, row.artists, albumKey(row)]);
+    const track = result.get(key);
+    if (track) track.plays++;
+    else result.set(key, { row, plays: 1 });
+  }
+  return [...result.values()].sort((a, b) => b.plays - a.plays || binary(a.row.title, b.row.title));
+}
+
+export function listeningTime(seconds: number, unit: string) {
+  if (unit === "minutes") return recordedTime(seconds, unit) + " min";
+  if (seconds > 0 && seconds < 60) return "<1 min";
+  const minutes = Math.round(seconds / 60);
+  return `${Math.floor(minutes / 60).toLocaleString()} h ${minutes % 60} min`;
+}
+
 export function duration(rows: Listen[]) {
   let seconds = 0,
     known = 0;
