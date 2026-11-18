@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -416,5 +417,51 @@ func TestLifetimeAggregatesRecordedAndEstimatedTime(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].TrackLengthSeconds == nil || *page.Items[0].TrackLengthSeconds != length ||
 		page.Items[0].ID != rows[0].Identity()+".1" || page.Items[0].DurationSeconds != nil {
 		t.Fatalf("unexpected updated listen: %+v", page.Items)
+	}
+}
+
+func TestLibrarySearchAndExactHistory(t *testing.T) {
+	h := readHandler(seedDemo(t, false))
+	artists := get[store.LibraryPage](t, h, "/library/search?kind=artists&q=hArBoR")
+	if len(artists.Items) != 1 || artists.Items[0].Name != "Glass Harbor" || artists.Items[0].Plays != 4 {
+		t.Fatalf("incorrect artist results: %+v", artists)
+	}
+	albums := get[store.LibraryPage](t, h, "/library/search?kind=albums&q=folded")
+	if len(albums.Items) != 1 || albums.Items[0].Name != "Folded Maps" || albums.Items[0].Plays != 2 {
+		t.Fatalf("incorrect album results: %+v", albums)
+	}
+	first := get[store.LibraryPage](t, h, "/library/search?kind=tracks&q=a&sort=name&limit=1")
+	if len(first.Items) != 1 || first.Items[0].Name != "Magnet Kites" || first.NextOffset == nil || *first.NextOffset != 1 {
+		t.Fatalf("incorrect first song page: %+v", first)
+	}
+	second := get[store.LibraryPage](t, h, "/library/search?kind=tracks&q=a&sort=name&limit=1&offset=1")
+	if len(second.Items) != 1 || second.Items[0].Name != "Paper Satellites" || second.Items[0].Plays != 3 {
+		t.Fatalf("incorrect second song page: %+v", second)
+	}
+	track := url.QueryEscape(`["Paper Satellites",["Glass Harbor","North Circuit"]]`)
+	if hits := get[listenPage](t, h, "/listens?track="+track); len(hits.Items) != 3 {
+		t.Fatalf("track route failed to preserve canonical credits: %+v", hits)
+	}
+	album := url.QueryEscape(`["Folded Maps",["Glass Harbor","North Circuit"]]`)
+	if hits := get[listenPage](t, h, "/listens?album="+album); len(hits.Items) != 2 {
+		t.Fatalf("album route included another release: %+v", hits)
+	}
+}
+
+func TestArtistVelocityUsesLocalDatesAndFullCollaborationCredits(t *testing.T) {
+	h := readHandler(seedDemo(t, false))
+	const period = "?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki"
+	response := get[store.Velocity](t, h, "/stats/velocity"+period)
+	if !reflect.DeepEqual(response.Artists, []string{"Glass Harbor", "North Circuit"}) ||
+		!reflect.DeepEqual(response.Series, []store.VelocitySeries{
+			{Artist: "Glass Harbor", Values: []int64{2, 3, 4}},
+			{Artist: "North Circuit", Values: []int64{1, 2, 4}},
+		}) {
+		t.Fatalf("incorrect cumulative chart: %+v", response)
+	}
+	artists := url.QueryEscape(`["North Circuit","Glass Harbor","North Circuit"]`)
+	selection := get[store.Velocity](t, h, "/stats/velocity"+period+"&artists="+artists)
+	if len(selection.Artists) != 0 || len(selection.Series) != 2 || !reflect.DeepEqual(selection.Series[0], response.Series[1]) {
+		t.Fatalf("incorrect selected series: %+v", selection)
 	}
 }

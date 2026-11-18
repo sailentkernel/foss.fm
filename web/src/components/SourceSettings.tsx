@@ -12,7 +12,6 @@ export function SourceForm({
 }) {
   const [url, setURL] = useState(settings.source_url);
   const [zone, setZone] = useState(settings.source_timezone);
-  const [start, setStart] = useState(settings.import_start_date ?? "");
   const [interval, setInterval] = useState(String(settings.sync_interval_seconds));
   const [basicUser, setBasicUser] = useState("");
   const [basicPassword, setBasicPassword] = useState("");
@@ -38,8 +37,8 @@ export function SourceForm({
         ...credentials(),
       });
       setMessage(result.has_scrobbles
-        ? "Maloja is ready and its scrobbles endpoint is readable."
-        : "Maloja is ready. The scrobbles endpoint returned an empty history.");
+        ? "The server is ready and its listening history is readable."
+        : "The server is ready. No plays were found.");
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -54,7 +53,6 @@ export function SourceForm({
     const input: SettingsInput = {
       source_url: url,
       source_timezone: zone,
-      import_start_date: start || null,
       online_artwork: online,
       sync_interval_seconds: Number(interval),
       ...credentials(),
@@ -79,19 +77,13 @@ export function SourceForm({
   return (
     <form className="source-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label>
-        Maloja server URL
-        <input type="url" placeholder="http://maloja.local:42010" value={url}
+        Server URL
+        <input type="url" placeholder="http://music.local:42010" value={url}
           onChange={(event) => { setURL(event.target.value); setMessage(""); setError(""); }}
           autoComplete="url" spellCheck={false} required disabled={!!working} />
       </label>
       <label>
-        Import history from
-        <input type="date" min="0001-01-01" max="9999-12-31" value={start}
-          onChange={(event) => setStart(event.target.value)} disabled={!!working} />
-        <small>Oldest day to import. Leave blank to import all available Maloja history.</small>
-      </label>
-      <label>
-        Maloja source timezone
+        Source timezone
         <input value={zone} placeholder="Europe/Helsinki" spellCheck={false}
           onChange={(event) => setZone(event.target.value)} required disabled={!!working} />
         <small>Match the server’s timezone. Use UTC, a name such as Europe/Helsinki, or an offset such as +02:00.</small>
@@ -113,14 +105,14 @@ export function SourceForm({
         </select>
       </label>
       <details className="source-auth">
-        <summary>Maloja HTTP Basic credentials {settings.has_basic_auth && "· Saved"}</summary>
+        <summary>HTTP Basic credentials {settings.has_basic_auth && "· Saved"}</summary>
         <label>
-          Maloja username
+          Username
           <input value={basicUser} onChange={(event) => setBasicUser(event.target.value)}
             autoComplete="off" maxLength={256} disabled={!!working || clearAuth} />
         </label>
         <label>
-          Maloja password
+          Password
           <input type="password" value={basicPassword} onChange={(event) => setBasicPassword(event.target.value)}
             autoComplete="off" maxLength={1024} disabled={!!working || clearAuth} />
         </label>
@@ -135,7 +127,7 @@ export function SourceForm({
           onChange={(event) => setOnline(event.target.checked)} />
         <span>
           Online artwork
-          <small>Viewer uses artwork from your Maloja server first. If unavailable, Viewer may send album titles, credits, artist names, or public IDs to MusicBrainz, Cover Art Archive, Wikidata, and Wikimedia Commons. Cached and uploaded images are available with this setting off.</small>
+          <small>Viewer uses artwork from your listening source first. If unavailable, Viewer may send album titles, credits, artist names, or public IDs to MusicBrainz, Cover Art Archive, Wikidata, and Wikimedia Commons. Cached and uploaded images are available with this setting off.</small>
         </span>
       </label>
       <div className="settings-actions">
@@ -189,7 +181,7 @@ export function SyncDetails({
         <strong>
           {status?.state === "error"
             ? coverage?.covered_from
-              ? "Maloja refresh failed; showing committed history"
+              ? "Refresh failed. Showing imported history."
               : "Import failed; waiting to retry"
             : status?.state === "syncing"
               ? "Import in progress"

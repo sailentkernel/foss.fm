@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { resolve } from "node:path";
 import App from "./App";
-import type { Settings } from "./api/client";
+import type { Profile, Settings } from "./api/client";
 // jsdom does not implement the native dialog methods.
 if (!HTMLDialogElement.prototype.showModal) {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -37,10 +37,11 @@ const settings: Settings = {
 };
 const range = example("stats/overview", "threeDates").range;
 const historyPage = { ...example("listens/recent", "recent"), next_cursor: null, range };
-const profile = { username: "fixture-listener", has_avatar: false, avatar_version: 0, is_admin: false };
+const profile: Profile = { username: "fixture-listener", has_avatar: false, avatar_version: 0, is_admin: false, bio: "" };
 const defaults: Record<string, unknown> = {
   "auth/session": profile,
   "settings": settings,
+  "stats/velocity": { artists: ["Glass Harbor"], series: [{ artist: "Glass Harbor", values: Array(365).fill(3) }] },
   "stats/overview": example("stats/overview", "threeDates"),
   "stats/rankings": example("stats/rankings", "collaborations"),
   "stats/activity": example("stats/activity", "threeDates"),
@@ -70,7 +71,7 @@ it("renders contract counts, null durations/metadata and cached data despite an 
   );
   render(<App />);
   expect(
-    await screen.findByText("Maloja refresh failed; showing committed history"),
+    await screen.findByText("Refresh failed. Showing imported history."),
   ).toBeTruthy();
   expect(await screen.findByText("Magnet Kites")).toBeTruthy();
   expect(screen.getByText("Duration unavailable")).toBeTruthy();
@@ -96,7 +97,9 @@ it("tests and saves a blank installation, then opens history during backfill", a
     }
     if (path === "settings") {
       if (init?.method !== "PUT") return json({ ...settings, configured: false, source_url: "", source_id: "" });
-      expect(JSON.parse(String(init.body))).toMatchObject({ source_url: settings.source_url, import_start_date: null });
+      const data = JSON.parse(String(init.body));
+      expect(data).toMatchObject({ source_url: settings.source_url });
+      expect(data).not.toHaveProperty("import_start_date");
       return json(settings);
     }
     if (path === "sync/status") return json(firstWindowDone
@@ -106,11 +109,11 @@ it("tests and saves a blank installation, then opens history during backfill", a
   });
   vi.stubGlobal("fetch", fetcher);
   render(<App />);
-  await screen.findByRole("heading", { name: "Connect to Maloja" });
-  fireEvent.change(screen.getByLabelText("Maloja server URL"), { target: { value: settings.source_url } });
-  expect(screen.getByText(/Oldest day to import/)).toBeTruthy();
+  await screen.findByRole("heading", { name: "Connect your listening source" });
+  fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: settings.source_url } });
+  expect(screen.queryByLabelText("Import history from")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-  await screen.findByText("Maloja is ready. The scrobbles endpoint returned an empty history.");
+  await screen.findByText("The server is ready. No plays were found.");
   fireEvent.click(screen.getByRole("button", { name: "Save and import" }));
   expect((await screen.findByRole("progressbar")).hasAttribute("value")).toBe(false);
   await screen.findByText("Import window 2026-02-08 through 2026-02-13");
@@ -261,10 +264,10 @@ it("keeps Viewer behind sign-in and opens setup after registration", async () =>
   fireEvent.change(screen.getByLabelText(/Username/), { target: { value: profile.username } });
   fireEvent.change(screen.getByLabelText("Password", { exact: true }), { target: { value: "Synthetic passphrase for registration" } });
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
-  await screen.findByRole("heading", { name: "Connect to Maloja" });
+  await screen.findByRole("heading", { name: "Connect your listening source" });
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await screen.findByRole("heading", { name: "Sign in to Viewer" });
-  expect(screen.queryByRole("heading", { name: "Connect to Maloja" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Connect your listening source" })).toBeNull();
 });
 
 it("shows a not-found page at an unknown URL without loading account data", () => {
@@ -287,7 +290,6 @@ it("applies seasonal decorations only for a selected theme and restores the choi
 
   fireEvent.change(theme, { target: { value: "christmas" } });
   expect(document.querySelectorAll(".seasonal-corners[data-season='christmas'] .seasonal-bulb")).toHaveLength(12);
-  expect(document.querySelector(".account-details .seasonal-avatar[data-season='christmas'] .seasonal-avatar-hat")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Dark" }));
   expect(theme.value).toBe("christmas");
   expect(document.documentElement.style.getPropertyValue("--bg")).toBe("#111e1b");
@@ -295,13 +297,15 @@ it("applies seasonal decorations only for a selected theme and restores the choi
   app.unmount();
   history.replaceState(null, "", "/#overview");
   render(<App />);
-  const avatar = await screen.findByRole("link", { name: "Edit your profile picture" });
+  const avatar = await screen.findByRole("link", { name: "Open your profile" });
   expect(avatar.closest(".seasonal-avatar")?.getAttribute("data-season")).toBe("christmas");
 
   fireEvent.click(avatar);
+  await screen.findByRole("heading", { name: "View profile" });
+  expect(document.querySelector(".account-details .seasonal-avatar[data-season='christmas'] .seasonal-avatar-hat")).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
   fireEvent.change(await screen.findByRole("combobox", { name: "Theme" }), { target: { value: "halloween" } });
   expect(document.querySelectorAll(".seasonal-corners[data-season='halloween'] .seasonal-lantern")).toHaveLength(2);
-  expect(document.querySelector(".account-details .seasonal-avatar[data-season='halloween'] .seasonal-avatar-hat")).toBeTruthy();
   expect(document.querySelector(".seasonal-bulb")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Reset appearance" }));
   expect(document.querySelector(".seasonal-corners, .seasonal-avatar")).toBeNull();
@@ -351,7 +355,7 @@ it("shows the listener's profile header and puts all seven tools inside Labs", a
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
   render(<App />);
   await screen.findByRole("heading", { name: profile.username });
-  expect(screen.getByRole("link", { name: "Edit your profile picture" }).getAttribute("href")).toBe("#settings");
+  expect(screen.getByRole("link", { name: "Open your profile" }).getAttribute("href")).toBe("#profile");
   const navigation = screen.getByRole("navigation", { name: "Main navigation" });
   expect(within(navigation).queryByRole("link", { name: "Artist map" })).toBeNull();
   fireEvent.click(within(navigation).getByRole("link", { name: "Labs" }));
@@ -552,10 +556,6 @@ it("does not load admin data for a signed-in member at the admin URL", async () 
 
 it("keeps album identity when opening an album’s history", async () => {
   const original = historyPage.items.find((row: { album: string | null }) => row.album === "Night Index");
-  const anotherEdition = {
-    ...original, id: "another-edition", title: "A different recording",
-    artists: ["Another Artist"], album_artists: ["Another Artist"],
-  };
   const key = JSON.stringify(["Night Index", original.album_artists ?? original.artists]);
   const scope = new URLSearchParams({ album: key, title: "Night Index" });
   history.replaceState(null, "", "/#history?" + scope);
@@ -564,30 +564,70 @@ it("keeps album identity when opening an album’s history", async () => {
     const path = apiPath(url);
     if (path !== "listens") return json(defaults[path]);
     queries.push(new URL(url, "http://localhost").searchParams);
-    return json({ ...historyPage, items: [original, anotherEdition] });
+    return json({ ...historyPage, items: [original] });
   }));
   render(<App />);
   await screen.findByText(original.title);
-  expect(screen.queryByText(anotherEdition.title)).toBeNull();
-  expect(queries[0].get("q")).toBe("Night Index");
+  expect(queries[0].get("album")).toBe(key);
   expect(queries[0].get("start_date")).toBeTruthy();
 });
 
-it("searches all imported history and preserves the result type in the URL", async () => {
-  history.replaceState(null, "", "/#search?q=Glass+Harbor");
+it("searches the library by type and opens the exact song", async () => {
+  history.replaceState(null, "", "/#search?q=Night");
   const searches: URLSearchParams[] = [];
+  const row = historyPage.items.find((row: { album: string | null }) => row.album === "Night Index");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const path = apiPath(url);
-    if (path !== "listens") return json(defaults[path]);
-    searches.push(new URL(url, "http://localhost").searchParams);
-    return json(historyPage);
+    const params = new URL(url, "http://localhost").searchParams;
+    if (path === "library/search") {
+      searches.push(params);
+      const items = params.get("kind") === "albums"
+        ? [{ name: row.album, artists: row.artists, plays: 1, listen_id: row.id }]
+        : params.get("kind") === "tracks"
+          ? [{ name: row.title, artists: row.artists, plays: 3, listen_id: row.id, album: row.album }]
+          : [];
+      return json({ items, next_offset: null });
+    }
+    if (path === "listens") {
+      expect(JSON.parse(params.get("track")!)).toEqual([row.title, row.artists]);
+      return json({ ...historyPage, items: [row] });
+    }
+    return json(defaults[path]);
   }));
   render(<App />);
   const filters = await screen.findByRole("group", { name: "Result type" });
   await screen.findByRole("link", { name: "Night Index album" });
-  fireEvent.click(within(filters).getByRole("button", { name: "Artists" }));
+  fireEvent.click(within(filters).getByRole("button", { name: "Songs" }));
   expect(screen.queryByRole("link", { name: "Night Index album" })).toBeNull();
-  expect(location.hash).toContain("kind=artists");
-  expect(searches[0].get("q")).toBe("Glass Harbor");
-  expect(searches[0].has("start_date")).toBe(false);
+  fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "name" } });
+  const song = await screen.findByRole("link", { name: row.title });
+  expect(location.hash).toContain("kind=tracks");
+  expect(searches.at(-1)?.get("q")).toBe("Night");
+  expect(searches.at(-1)?.get("sort")).toBe("name");
+  expect(searches.at(-1)?.has("start_date")).toBe(false);
+  fireEvent.click(song);
+  await screen.findByRole("heading", { name: row.title });
+  expect(screen.getByRole("link", { name: "View listening history" }).getAttribute("href")).toContain("track=");
+});
+
+it("keeps profile editing separate from preferences and displays the saved bio", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+    const path = apiPath(url);
+    if (path === "auth/profile") {
+      expect(options?.method).toBe("PUT");
+      return json({ ...profile, bio: JSON.parse(String(options?.body)).bio });
+    }
+    return json(defaults[path]);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("link", { name: "View profile" }));
+  await screen.findByRole("heading", { name: "View profile" });
+  expect(screen.queryByLabelText("Bio")).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Edit profile" }));
+  const bio = await screen.findByLabelText("Bio");
+  fireEvent.change(bio, { target: { value: "Synthetic listener bio" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save bio" }));
+  await screen.findByText("Bio saved.");
+  fireEvent.click(screen.getByRole("link", { name: "Back to profile" }));
+  await screen.findByText("Synthetic listener bio");
 });

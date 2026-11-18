@@ -1,0 +1,2 @@
+ALTER TABLE accounts ADD COLUMN bio TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 2;

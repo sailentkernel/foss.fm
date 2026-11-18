@@ -9,7 +9,9 @@ All results are calculated from committed Viewer rows within the selected period
 - A track is the exact trimmed `title` and the canonical set of credited `artists`. Use the tuple `[title, artists]` as its grouping key. Album and duration can distinguish listen rows but do not split track rankings. Count each distinct track key once for `unique_tracks`. Different spellings remain distinct until corrected at the source and rescanned.
 - Give each distinct credited artist one full play for a collaboration. The same listen still adds one to the overview `plays` and to its track's count. Artist counts can sum to more than total plays. `unique_artists` counts the distinct credited names. Use the credits returned on the track as supplied by Maloja after normalization.
 - Return the top `limit` artists and top `limit` tracks separately, both by descending `plays`. Ties use UTF-8 byte order of names for artists, then for tracks compare title followed by the canonical artist list lexicographically, with the shorter list first when it is a prefix. Ranking position is the one-based position in each returned array.
-- Search the literal trimmed `q` substring against title, album or any single credited artist. Compare Unicode simple lowercase forms of the full query and the field, with accents preserved. Treat `%` and `_` literally. An empty query matches all rows within the date filter. Search preserves the history sort order and counts a listen once even when several fields match.
+- History searches the literal trimmed `q` substring against title, album or any single credited artist. Compare Unicode simple lowercase forms of the full query and the field, with accents preserved. Treat `%` and `_` literally. An empty query matches all rows within the date filter. Search preserves the history sort order and counts a listen once even when several fields match.
+- Library Search matches the selected entity name or title across all committed history. It returns distinct artists, albums, or tracks and their imported play counts. Use the type filter and sort by play count or name.
+- Artist Velocity groups plays into cumulative daily counts for up to three artists. It uses the selected display timezone and a date window of up to 366 days.
 
 ## Days and coverage
 
@@ -19,7 +21,7 @@ The API returns `coverage.covered_from` and `coverage.covered_to` as global UTC 
 
 Daily activity includes one bucket per requested local date in ascending order. A bucket with its entire real interval covered is `scanned`, including a scanned date with `plays: 0`. A date with some coverage is `partial` and reports the play count of the covered portion, possibly zero. A date without coverage is `unscanned` and has `plays: null`. An empty civil date counts as `scanned` with zero plays if its collapsed boundary is within the coverage bounds, including either edge. When a chart shows the most recent source data, `covered_to` indicates how much of the current day has been scanned and sync status provides the last successful refresh time.
 
-Lifetime uses the entire committed import, including the current partial day when covered. It is labeled as imported history because an explicit import floor can exclude older plays. Overview, rankings and history accept multi-year ranges; activity charts and comparisons remain bounded to 366 dates. The week chart requests just the visible week, and Lifetime has no preceding period.
+Lifetime uses the entire committed import, including the current partial day when covered. Older plays can still be pending during backfill. Overview, rankings and history accept multi-year ranges; activity charts and comparisons remain bounded to 366 dates. The week chart requests just the visible week, and Lifetime has no preceding period.
 
 ## Durations and period comparisons
 

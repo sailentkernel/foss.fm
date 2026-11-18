@@ -29,6 +29,9 @@ var schema string
 //go:embed 001_admin.sql
 var adminSchema string
 
+//go:embed 002_profile.sql
+var profileSchema string
+
 const SessionLifetime = 30 * 24 * time.Hour
 const passwordIterations = 600_000
 
@@ -44,6 +47,7 @@ var (
 type Profile struct {
 	ID            string `json:"-"`
 	Username      string `json:"username"`
+	Bio           string `json:"bio"`
 	AvatarVersion int64  `json:"avatar_version"`
 	HasAvatar     bool   `json:"has_avatar"`
 	IsAdmin       bool   `json:"is_admin"`
@@ -99,7 +103,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, adminSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 1:
+		if _, err := tx.ExecContext(ctx, profileSchema); err != nil {
+			return err
+		}
+	case 2:
 	default:
 		return fmt.Errorf("unsupported account schema version %d", version)
 	}
@@ -129,7 +138,7 @@ func (s *Store) hash(password string, salt []byte) ([]byte, error) {
 }
 
 func (s *Store) Register(ctx context.Context, username, password, oldToken string, now time.Time) (Profile, string, error) {
-	if !validCredentials(username, password) {
+	if !validCredentials(username, password, 8) {
 		return Profile{}, "", ErrInvalid
 	}
 	profile := Profile{ID: hex.EncodeToString(random(16)), Username: username}
@@ -169,8 +178,8 @@ func (s *Store) Register(ctx context.Context, username, password, oldToken strin
 	return profile, token, tx.Commit()
 }
 
-func validCredentials(username, password string) bool {
-	return usernamePattern.MatchString(username) && utf8.RuneCountInString(password) >= 15 && len(password) <= 512
+func validCredentials(username, password string, minimumCharacters int) bool {
+	return usernamePattern.MatchString(username) && utf8.RuneCountInString(password) >= minimumCharacters && len(password) <= 512
 }
 
 func (s *Store) Login(ctx context.Context, username, password, oldToken string, now time.Time) (Profile, string, error) {
@@ -180,9 +189,9 @@ func (s *Store) Login(ctx context.Context, username, password, oldToken string, 
 	var p Profile
 	var salt, expected []byte
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, username, avatar_version, avatar IS NOT NULL, is_admin, salt, password_hash
+		SELECT id, username, avatar_version, avatar IS NOT NULL, is_admin, bio, salt, password_hash
 		FROM accounts WHERE username = ? AND banned = 0`, username).
-		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin, &salt, &expected)
+		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin, &p.Bio, &salt, &expected)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Do equivalent expensive work for an unknown well-formed username.
 		salt, expected = make([]byte, 16), make([]byte, 32)
@@ -261,10 +270,10 @@ func (s *Store) Session(ctx context.Context, token string, now time.Time) (Profi
 	}
 	var p Profile
 	err := s.db.QueryRowContext(ctx, `
-		SELECT a.id, a.username, a.avatar_version, a.avatar IS NOT NULL, a.is_admin
+		SELECT a.id, a.username, a.avatar_version, a.avatar IS NOT NULL, a.is_admin, a.bio
 		FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id
 		WHERE s.digest = ? AND s.expires_at > ? AND a.banned = 0`, key, now.Unix()).
-		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin)
+		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin, &p.Bio)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrSession
 	}
@@ -281,17 +290,28 @@ func (s *Store) Logout(ctx context.Context, token string) error {
 
 func (s *Store) Profile(ctx context.Context, username string) (Profile, error) {
 	var p Profile
-	err := s.db.QueryRowContext(ctx, "SELECT id, username, avatar_version, avatar IS NOT NULL, is_admin FROM accounts WHERE username = ?", username).
-		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin)
+	err := s.db.QueryRowContext(ctx, "SELECT id, username, avatar_version, avatar IS NOT NULL, is_admin, bio FROM accounts WHERE username = ?", username).
+		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin, &p.Bio)
 	return p, err
 }
 
-func (s *Store) PutAvatar(ctx context.Context, id, mediaType string, image []byte) (int64, error) {
-	var version int64
+func (s *Store) PutBio(ctx context.Context, id, bio string) (Profile, error) {
+	var profile Profile
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE accounts SET bio = ? WHERE id = ? AND banned = 0
+		RETURNING id, username, avatar_version, avatar IS NOT NULL, is_admin, bio`, bio, id).
+		Scan(&profile.ID, &profile.Username, &profile.AvatarVersion, &profile.HasAvatar, &profile.IsAdmin, &profile.Bio)
+	return profile, err
+}
+
+func (s *Store) PutAvatar(ctx context.Context, id, mediaType string, image []byte) (Profile, error) {
+	var profile Profile
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE accounts SET avatar = ?, avatar_type = ?, avatar_version = avatar_version + 1
-		WHERE id = ? RETURNING avatar_version`, image, mediaType, id).Scan(&version)
-	return version, err
+		WHERE id = ? AND banned = 0
+		RETURNING id, username, avatar_version, avatar IS NOT NULL, is_admin, bio`, image, mediaType, id).
+		Scan(&profile.ID, &profile.Username, &profile.AvatarVersion, &profile.HasAvatar, &profile.IsAdmin, &profile.Bio)
+	return profile, err
 }
 
 func (s *Store) Avatar(ctx context.Context, id string) ([]byte, string, error) {

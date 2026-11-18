@@ -410,3 +410,37 @@ func TestUpgradeVersionOneAndLocalArtwork(t *testing.T) {
 		t.Fatalf("hide did not clear the thumbnail: %+v", hidden)
 	}
 }
+
+func TestAutomaticImportUsesTheFirstAvailablePlay(t *testing.T) {
+	today := calendar.Date(time.Now(), time.UTC)
+	oldest := today.AddDate(0, 0, -2)
+	playedAt := oldest.Unix() + 30
+	upstream(t, func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/serverinfo"):
+			return nativeReply(200, readyMaloja)
+		case strings.HasSuffix(r.URL.Path, "/tracks"):
+			return nativeReply(200, `{"status":"ok","list":[]}`)
+		case q.Get("reverse") == "no" || q.Get("from") == oldest.Format("2006/01/02"):
+			return nativeReply(200, `{"status":"ok","pagination":{"page":0,"perpage":`+q.Get("perpage")+
+				`},"list":[{"time":`+strconv.FormatInt(playedAt, 10)+
+				`,"track":{"title":"Synthetic First Play","artists":["Fixture Artist"]}}]}`)
+		default:
+			return nativeReply(200, `{"status":"ok","list":[],"pagination":{"page":0,"perpage":`+q.Get("perpage")+`}}`)
+		}
+	})
+	v := openViewer(t, setupConfig(t), true)
+	h := (api{viewer: v, now: time.Now}).handler(nil)
+	sendJSON(t, h, "PUT", "/settings", settingsInput{URL: "http://auto.fixture", Timezone: "UTC"}, 200)
+	status := waitStatus(t, h, func(s syncStatus) bool {
+		return s.State == "idle" && s.Coverage.From != nil
+	})
+	floor := instant(oldest.Unix())
+	if status.ImportStartAt != floor || *status.Coverage.From != floor || status.BackfillPending {
+		t.Fatalf("import did not start at the first source-local day: %+v", status)
+	}
+	if result := get[listenPage](t, h, "/listens/recent"); len(result.Items) != 1 || result.Items[0].Title != "Synthetic First Play" {
+		t.Fatalf("the first play was not imported: %+v", result)
+	}
+}

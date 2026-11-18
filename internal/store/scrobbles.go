@@ -52,7 +52,21 @@ type Bounds struct {
 	Start, End int64
 }
 
+type TrackIdentity struct {
+	Title   string
+	Artists []string
+}
+
+type AlbumIdentity struct {
+	ReleaseMBID string
+	Title       string
+	Artists     []string
+}
+
 type ListenQuery struct {
+	Artist string
+	Album  *AlbumIdentity
+	Track  *TrackIdentity
 	Bounds *Bounds
 	Search string
 	Before *Position
@@ -84,6 +98,23 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 				WHERE credit.listen_id = listens.id AND instr(viewer_lower(CAST(credit.artist AS BLOB)), ?) > 0))`)
 		needle := []byte(query.Search)
 		args = append(args, needle, needle, needle)
+	}
+	if query.Artist != "" {
+		condition = append(condition, "EXISTS (SELECT 1 FROM listen_artists WHERE listen_id = listens.id AND artist = ?)")
+		args = append(args, query.Artist)
+	}
+	if query.Album != nil {
+		if query.Album.ReleaseMBID != "" {
+			condition = append(condition, "album IS NOT NULL AND release_mbid = ?")
+			args = append(args, query.Album.ReleaseMBID)
+		} else {
+			condition = append(condition, "release_mbid = '' AND album = ? AND "+albumCreditsSQL+" = ?")
+			args = append(args, query.Album.Title, string(jsonTuple(query.Album.Artists)))
+		}
+	}
+	if query.Track != nil {
+		condition = append(condition, "title = ? AND artists_json = ?")
+		args = append(args, query.Track.Title, string(jsonTuple(query.Track.Artists)))
 	}
 	if query.Before != nil {
 		condition = append(condition, "(played_at_epoch, id) < (?, ?)")

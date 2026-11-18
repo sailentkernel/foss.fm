@@ -26,6 +26,8 @@ export class APIError extends Error {
   }
 }
 
+export type LibraryPage = components["schemas"]["LibraryPage"];
+export type Velocity = components["schemas"]["Velocity"];
 export type Listen = components["schemas"]["Listen"];
 export type Overview = components["schemas"]["Overview"];
 export type Rankings = components["schemas"]["Rankings"];

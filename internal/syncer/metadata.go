@@ -21,7 +21,7 @@ func (w *Worker) ConfigureMetadata(db *store.Store, client *maloja.Client, disco
 						date := calendar.Date(time.Unix(row.PlayedAtUnix, 0), w.zone)
 						floor := calendar.Boundary(date, w.zone)
 						if calendar.ValidYear(floor) {
-							_ = db.ExtendImportFloor(ctx, floor.Unix())
+							_ = db.DiscoverImportFloor(ctx, floor.Unix())
 						}
 					}
 				}

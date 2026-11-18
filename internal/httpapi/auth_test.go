@@ -90,7 +90,10 @@ func TestAccountSessionLifecycle(t *testing.T) {
 	foreign := func(r *http.Request) { r.Header.Set("Origin", "http://viewer.example") }
 	accountRequest(t, h, "POST", "/auth/register", credentialsFor("listener"), nil, foreign, 403)
 	accountRequest(t, h, "POST", "/auth/register", credentialsFor("a' OR 1=1"), nil, nil, 400)
-	created := accountRequest(t, h, "POST", "/auth/register", credentialsFor("Listener"), nil, nil, 201)
+	shortPassword := map[string]string{"username": "Listener", "password": "tune789"}
+	accountRequest(t, h, "POST", "/auth/register", shortPassword, nil, nil, 400)
+	listenerCredentials := map[string]string{"username": "Listener", "password": "tune7890"}
+	created := accountRequest(t, h, "POST", "/auth/register", listenerCredentials, nil, nil, 201)
 	first := cookieFrom(t, created)
 	if first.Name != "__Host-viewer_session" || first.Domain != "" || first.Path != "/" || !first.Secure ||
 		!first.HttpOnly || first.SameSite != http.SameSiteLaxMode || first.MaxAge != 30*86400 ||
@@ -110,7 +113,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		t.Fatal("login reveals whether the username exists")
 	}
 	accountRequest(t, h, "GET", "/auth/session", nil, first, nil, 200)
-	logged := accountRequest(t, h, "POST", "/auth/login", credentialsFor("listener"), first, nil, 200)
+	logged := accountRequest(t, h, "POST", "/auth/login", listenerCredentials, first, nil, 200)
 	second := cookieFrom(t, logged)
 	if first.Value == second.Value {
 		t.Fatal("login reused an existing token")
@@ -124,7 +127,7 @@ func TestAccountSessionLifecycle(t *testing.T) {
 		t.Fatal("logout did not clear the browser cookie")
 	}
 	accountRequest(t, h, "GET", "/auth/session", nil, second, nil, 401)
-	expiring := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentialsFor("listener"), nil, nil, 200))
+	expiring := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", listenerCredentials, nil, nil, 200))
 	now = now.Add(accounts.SessionLifetime - time.Second)
 	accountRequest(t, h, "GET", "/auth/session", nil, expiring, nil, 200)
 	now = now.Add(time.Second)
@@ -150,7 +153,8 @@ func TestAccountHistoryAndAvatarIsolation(t *testing.T) {
 	if err := json.Unmarshal(second.Body.Bytes(), &secondSettings); err != nil {
 		t.Fatal(err)
 	}
-	if firstSettings.SourceID == secondSettings.SourceID || firstSettings.SyncIntervalSeconds != firstInterval ||
+	if firstSettings.StartDate != nil || secondSettings.StartDate != nil ||
+		firstSettings.SourceID == secondSettings.SourceID || firstSettings.SyncIntervalSeconds != firstInterval ||
 		secondSettings.SyncIntervalSeconds != secondInterval {
 		t.Fatal("accounts shared their source identifiers or sync preferences")
 	}
@@ -190,6 +194,14 @@ func TestAccountHistoryAndAvatarIsolation(t *testing.T) {
 	}
 	accountRequest(t, h, "GET", "/auth/session", nil, sam,
 		func(r *http.Request) { r.Header.Set("X-Viewer-Account", "alex") }, 401)
+	accountRequest(t, h, "PUT", "/auth/profile", map[string]string{"bio": strings.Repeat("ø", 501)}, alex, nil, 400)
+	accountRequest(t, h, "PUT", "/auth/profile", map[string]string{"bio": "  Synthetic profile bio  "}, alex, nil, 200)
+	ownProfile := accountRequest(t, h, "GET", "/auth/session", nil, alex, nil, 200)
+	otherProfile := accountRequest(t, h, "GET", "/auth/session", nil, sam, nil, 200)
+	if !strings.Contains(ownProfile.Body.String(), `"bio":"Synthetic profile bio"`) ||
+		!strings.Contains(otherProfile.Body.String(), `"bio":""`) {
+		t.Fatal("the bio was not saved privately")
+	}
 	accountRequest(t, h, "GET", "/auth/avatar?username=alex", nil, sam, nil, 400)
 	accountRequest(t, h, "GET", "/auth/avatar", nil, sam, nil, 404)
 	accountRequest(t, h, "PUT", "/auth/avatar", map[string][]byte{"image_base64": []byte("<svg/>")}, alex, nil, 400)

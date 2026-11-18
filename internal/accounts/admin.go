@@ -19,7 +19,7 @@ var (
 // Website accounts are never promoted, even if the configured name matches one.
 func (s *Store) ConfigureAdmin(ctx context.Context, name, password string) error {
 	name = NormalizeUsername(name)
-	if (name != "" || password != "") && !validCredentials(name, password) {
+	if (name != "" || password != "") && !validCredentials(name, password, 15) {
 		return errors.New("VIEWER_ADMIN_USERNAME and VIEWER_ADMIN_PASSWORD must specify a valid username and a password of 15 or more characters up to 512 bytes")
 	}
 

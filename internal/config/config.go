@@ -121,7 +121,7 @@ func ParseURL(raw string) (*url.URL, error) {
 	if err != nil || (base.Scheme != "http" && base.Scheme != "https") ||
 		base.Hostname() == "" || base.User != nil || base.ForceQuery || base.RawQuery != "" ||
 		strings.Contains(raw, "#") || len(raw) > 2048 {
-		return nil, errors.New("Enter an HTTP or HTTPS Maloja base URL without credentials, a query or a fragment.")
+		return nil, errors.New("Enter an HTTP or HTTPS server URL without credentials, a query or a fragment.")
 	}
 	prefix := strings.TrimRight(base.EscapedPath(), "/")
 	base.Path, _ = url.PathUnescape(prefix)

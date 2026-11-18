@@ -3,14 +3,14 @@ import { legacyThemes, seasonalThemes } from "../themes";
 import type { Season } from "../themes";
 
 const palettes = {
-  maloja: { label: "Maloja", light: ["#f8f7ff", "#1b1b29", "#4e58a5"], dark: ["#14151e", "#e7e5f2", "#bdc3ff"] },
+  maloja: { label: "Default", light: ["#f8f7ff", "#1b1b29", "#4e58a5"], dark: ["#14151e", "#e7e5f2", "#bdc3ff"] },
   gruvbox: { label: "Gruvbox", light: ["#fbf1c7", "#3c3836", "#076678"], dark: ["#282828", "#ebdbb2", "#83a598"] },
   nord: { label: "Nord", light: ["#eceff4", "#2e3440", "#426780"], dark: ["#2e3440", "#eceff4", "#88c0d0"] },
   catppuccin: { label: "Catppuccin", light: ["#eff1f5", "#4c4f69", "#8839ef"], dark: ["#1e1e2e", "#cdd6f4", "#cba6f7"] },
   everforest: { label: "Everforest", light: ["#f3f3df", "#414a3e", "#48683a"], dark: ["#2d353b", "#d3c6aa", "#a7c080"] },
 };
 const allPalettes = { ...palettes, ...seasonalThemes };
-const classicMaloja = { light: ["#ffffff", "#272727", "#444444"], dark: ["#242424", "#eeeeee", "#d8d8d8"] };
+const classicDefault = { light: ["#ffffff", "#272727", "#444444"], dark: ["#242424", "#eeeeee", "#d8d8d8"] };
 const fonts = {
   default: ["Interface default", ""],
   system: ["System sans", "system-ui, sans-serif"],
@@ -21,7 +21,13 @@ const fonts = {
 type Mode = "system" | "light" | "dark";
 type Palette = keyof typeof allPalettes;
 type Font = keyof typeof fonts;
+const artworkShapes = { rounded: "Padded square", circle: "Circle", square: "Square", cross: "Padded X" } as const;
+type ArtworkShape = keyof typeof artworkShapes;
+const artworkShape = (value?: ArtworkShape) => value && Object.hasOwn(artworkShapes, value) ? value : "rounded";
+
 type Appearance = {
+  artistShape: ArtworkShape;
+  albumShape: ArtworkShape;
   interfaceStyle: "material" | "classic";
   mode: Mode;
   palette: Palette | string;
@@ -34,7 +40,7 @@ type Appearance = {
 };
 const defaults: Appearance = {
   interfaceStyle: "material", mode: "system", palette: "maloja", font: "default", layout: "sidebar", nav: "",
-  background: "", foreground: "", accent: "",
+  background: "", foreground: "", accent: "", artistShape: "rounded", albumShape: "rounded",
 };
 const modes: Mode[] = ["system", "light", "dark"];
 const isHex = (value: unknown): value is string => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
@@ -53,6 +59,8 @@ function load(key: string): Appearance {
     const value = JSON.parse(stored(key + "appearance", "{}")) as Partial<Appearance>;
     return {
       ...defaults,
+      artistShape: artworkShape(value.artistShape),
+      albumShape: artworkShape(value.albumShape),
       interfaceStyle: value.interfaceStyle === "classic" ? "classic" : defaults.interfaceStyle,
       mode: value.mode && modes.includes(value.mode) ? value.mode : defaults.mode,
       palette: typeof value.palette === "string" ? value.palette : legacy || defaults.palette,
@@ -128,7 +136,7 @@ export function useAppearance(username?: string) {
   const palette = Object.hasOwn(allPalettes, value.palette) ? allPalettes[value.palette as Palette] : palettes.maloja;
   const [bg, ink, accent] = legacy
     ? [legacy.colors.bg, legacy.colors.ink, legacy.colors.accent]
-    : (classic && palette === palettes.maloja ? classicMaloja : palette)[mode];
+    : (classic && palette === palettes.maloja ? classicDefault : palette)[mode];
   const colors = {
     background: value.background || bg,
     foreground: value.foreground || ink,
@@ -139,13 +147,15 @@ export function useAppearance(username?: string) {
     const root = document.documentElement;
     root.dataset.themeMode = mode;
     root.dataset.interfaceStyle = value.interfaceStyle;
+    root.dataset.artistArtwork = value.artistShape;
+    root.dataset.albumArtwork = value.albumShape;
     root.style.setProperty("--bg", colors.background);
     root.style.setProperty("--ink", colors.foreground);
     root.style.setProperty("--accent", colors.accent);
     root.style.setProperty("--accent-ink", contrastingInk(colors.accent));
     root.style.setProperty("--ui-font", fonts[value.font][1]);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors.background);
-  }, [mode, colors.background, colors.foreground, colors.accent, value.font, value.interfaceStyle]);
+  }, [mode, colors.background, colors.foreground, colors.accent, value.font, value.interfaceStyle, value.artistShape, value.albumShape]);
 
   function change(next: Partial<Appearance>) {
     const updated = { ...value, ...next };
@@ -178,10 +188,9 @@ function ColorField({ label, color, onChange }: { label: string; color: string; 
   </span>;
 }
 
-export function Preferences({ appearance }: { appearance: AppearanceSettings }) {
-  const { value, change, colors, navigationColor } = appearance;
-  return <>
-    <section className="preference-section" aria-labelledby="appearance-preferences">
+export function AppearancePreferences({ appearance }: { appearance: AppearanceSettings }) {
+  const { value, change, colors } = appearance;
+  return <section className="preference-section" aria-labelledby="appearance-preferences">
       <h2 id="appearance-preferences">Appearance</h2>
       <p>Changes are saved on this device.</p>
       <label className="preference-row">Interface style
@@ -228,9 +237,32 @@ export function Preferences({ appearance }: { appearance: AppearanceSettings }) 
       <button className="text-link" onClick={() => change({
         interfaceStyle: defaults.interfaceStyle, mode: defaults.mode, palette: defaults.palette,
         font: defaults.font, accent: "", background: "", foreground: "",
+        artistShape: defaults.artistShape, albumShape: defaults.albumShape,
       })}>Reset appearance</button>
-    </section>
-    <section className="preference-section" aria-labelledby="navigation-preferences">
+  </section>;
+}
+
+export function ArtworkPreferences({ appearance }: { appearance: AppearanceSettings }) {
+  const { value, change } = appearance;
+  return <section className="preference-section" aria-labelledby="artwork-preferences">
+    <h2 id="artwork-preferences">Artwork shapes</h2>
+    {([["artistShape", "Artist photos"], ["albumShape", "Album covers"]] as const).map(([field, label]) =>
+      <fieldset className="artwork-shape-picker" key={field}>
+        <legend>{label}</legend>
+        <div className="artwork-shape-choices">
+          {Object.entries(artworkShapes).map(([shape, name]) =>
+            <button type="button" className="theme-choice" key={shape} aria-pressed={value[field] === shape}
+              onClick={() => change({ [field]: shape })}>
+              <span className="artwork-shape-swatch" data-shape={shape} aria-hidden="true" />{name}
+            </button>)}
+        </div>
+      </fieldset>)}
+  </section>;
+}
+
+export function NavigationPreferences({ appearance }: { appearance: AppearanceSettings }) {
+  const { value, change, navigationColor } = appearance;
+  return <section className="preference-section" aria-labelledby="navigation-preferences">
       <h2 id="navigation-preferences">Navigation</h2>
       <label className="preference-row">Layout
         <select value={value.layout} onChange={(event) => change({ layout: event.target.value === "top" ? "top" : "sidebar" })}>
@@ -241,6 +273,5 @@ export function Preferences({ appearance }: { appearance: AppearanceSettings }) 
         <ColorField label="Navigation color" color={navigationColor} onChange={(nav) => change({ nav })} />
       </div>
       <button className="text-link" disabled={!value.nav} onClick={() => change({ nav: defaults.nav })}>Use theme color</button>
-    </section>
-  </>;
+  </section>;
 }

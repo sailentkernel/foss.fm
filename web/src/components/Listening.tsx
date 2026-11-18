@@ -1,14 +1,16 @@
 import type { CSSProperties, ReactNode, Ref } from "react";
 import type { Activity, ArtworkBatch, Listen } from "../api/client";
 import type { Album } from "../model";
-import { albumKey, label, localTimestamp, rankedTracks, segments } from "../model";
+import { albumKey, label, localTimestamp, segments } from "../model";
 import { ArtworkImage, PhotoCredit } from "./Artwork";
 import { Icon } from "./Shell";
 
 export const fmt = (value: number) => value.toLocaleString();
 export const artistLink = (name: string) => "#artist?" + new URLSearchParams({ name });
 export const albumLink = (key: string, title: string) => "#album?" + new URLSearchParams({ key, title });
-export const historyLink = (scope?: { artist: string } | { album: string; title: string }) =>
+export const trackLink = (title: string, artists: string[]) =>
+  "#track?" + new URLSearchParams({ key: JSON.stringify([title, artists]) });
+export const historyLink = (scope?: { artist: string } | { album: string; title: string } | { track: string; title: string }) =>
   "#history" + (scope ? "?" + new URLSearchParams(scope) : "");
 
 export function SectionHeading({ title, children }: { title: string; children?: ReactNode }) {
@@ -19,15 +21,14 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   return <div className="empty-state"><h3>{title}</h3>{children}</div>;
 }
 
-export function SearchBox({ value, onChange, label, placeholder, inputRef, onSubmit }: {
+export function SearchBox({ value, onChange, label, placeholder, inputRef }: {
   value: string;
   onChange: (value: string) => void;
   label: string;
   placeholder: string;
   inputRef?: Ref<HTMLInputElement>;
-  onSubmit?: () => void;
 }) {
-  return <form className="feed-search" role="search" onSubmit={(event) => { event.preventDefault(); onSubmit?.(); }}>
+  return <form className="feed-search" role="search" onSubmit={(event) => event.preventDefault()}>
     <Icon name="search" />
     <input aria-label={label} type="search" ref={inputRef} value={value} placeholder={placeholder} maxLength={100}
       onChange={(event) => onChange(event.target.value)} />
@@ -60,7 +61,7 @@ export function ArtistCards({ entries, artwork, list = false }: {
 }) {
   return <div className={list ? "artist-ranking" : "artist-grid"}>
     {entries.map(({ name, plays, tracks }, index) => <div className="artist-card" key={name}>
-      <a href={artistLink(name)} className={list ? "rotation-row" : "artist-tile"}>
+      <a href={artistLink(name)} className={list ? "rotation-row" : "artist-tile"} title={name}>
         {list && <span className="rank-number">{index + 1}</span>}
         <ArtworkImage kind="artist" title={name} item={artwork.artists[name]} />
         <strong>{name}</strong>
@@ -88,7 +89,7 @@ export function ListenTable({ rows, zone, artwork, edit }: {
             {edit && row.album && artwork.albums[row.id] && <button className="thumb-edit" onClick={() => edit(row)}
               aria-label={`Edit artwork for ${row.album}`}><Icon name="edit" /></button>}
           </span>
-          <div className="track-name"><strong>{row.title}</strong><small><ArtistLinks names={row.artists} /></small>
+          <div className="track-name"><strong><a href={trackLink(row.title, row.artists)}>{row.title}</a></strong><small><ArtistLinks names={row.artists} /></small>
             {href && <small className="mobile-album"><a href={href}>{row.album}</a></small>}
           </div>
         </div></td>
@@ -101,13 +102,13 @@ export function ListenTable({ rows, zone, artwork, edit }: {
   </table>;
 }
 
-export function TrackRanks({ entries, artwork }: { entries: ReturnType<typeof rankedTracks>; artwork: ArtworkBatch }) {
+export function TrackRanks({ entries, artwork }: { entries: { row: Pick<Listen, "id" | "title" | "artists" | "album">; plays: number }[]; artwork: ArtworkBatch }) {
   return <div className="top-track-list">
     {entries.map(({ row, plays }, i) => <div className="top-track-row" key={row.id}>
       <span className="rank-number">{i + 1}</span>
       <span className="track-thumb"><ArtworkImage title={row.album ?? row.title} item={artwork.albums[row.id]} /></span>
       <div className="track-name">
-        <strong>{row.album ? <a href={albumLink(albumKey(row), row.album)}>{row.title}</a> : row.title}</strong>
+        <strong><a href={trackLink(row.title, row.artists)}>{row.title}</a></strong>
         <small><ArtistLinks names={row.artists} /></small>
       </div>
       <small>{fmt(plays)} plays</small>

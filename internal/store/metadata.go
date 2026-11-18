@@ -42,7 +42,10 @@ func (s *Store) ImportTrackLengths(ctx context.Context, lengths []TrackLength) e
 	})
 }
 
-// ExtendImportFloor never narrows coverage or removes committed history.
-func (s *Store) ExtendImportFloor(ctx context.Context, floor int64) error {
-	return s.exec(ctx, "UPDATE sync_checkpoint SET import_start_at = min(import_start_at, ?) WHERE id = 1", floor)
+// DiscoverImportFloor can replace the provisional floor before the first window.
+// After scanning starts, it only extends history backward.
+func (s *Store) DiscoverImportFloor(ctx context.Context, floor int64) error {
+	return s.exec(ctx, `UPDATE sync_checkpoint SET import_start_at =
+		CASE WHEN covered_from IS NULL AND pending_kind IS NULL THEN ?
+		ELSE min(import_start_at, ?) END WHERE id = 1`, floor, floor)
 }

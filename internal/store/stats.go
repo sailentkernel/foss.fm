@@ -99,17 +99,14 @@ func rankedAlbums(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]
 	rows, err := tx.QueryContext(ctx, `
 		WITH base AS (
 			SELECT id, album, release_mbid,
-				CASE WHEN json_array_length(album_artists_json) > 0 THEN album_artists_json ELSE artists_json END AS credits
+				`+albumCreditsSQL+` AS credits, `+albumIdentitySQL+` AS album_key
 			FROM covered_listens
 			WHERE album IS NOT NULL AND played_at_epoch >= ? AND played_at_epoch < ?
-		), selected AS (
-			SELECT *, CASE WHEN release_mbid != '' THEN json_array(release_mbid)
-				ELSE json_array(album, json(credits)) END AS album_key FROM base
 		), ranked AS (
-			SELECT album_key, min(id) AS listen_id, count(*) AS plays FROM selected GROUP BY album_key
+			SELECT album_key, min(id) AS listen_id, count(*) AS plays FROM base GROUP BY album_key
 		)
-		SELECT selected.id, selected.album, selected.credits, selected.release_mbid, ranked.plays
-		FROM ranked JOIN selected ON selected.id = ranked.listen_id
+		SELECT base.id, base.album, base.credits, base.release_mbid, ranked.plays
+		FROM ranked JOIN base ON base.id = ranked.listen_id
 		ORDER BY ranked.plays DESC, ranked.album_key COLLATE BINARY LIMIT ?`, bounds.Start, bounds.End, limit)
 	if err != nil {
 		return nil, err

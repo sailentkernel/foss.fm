@@ -7,6 +7,7 @@ const glyphs = {
   overview: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
   history: <><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></>,
   artists: <><circle cx="9" cy="7" r="3"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 4 5v2"/></>,
+  albums: <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="5"/><path d="M12 12h.01"/></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4m-8 7h1m6 0h1m-8 3h1"/></>,
   atlas: <><circle cx="5" cy="6" r="3"/><circle cx="19" cy="9" r="3"/><circle cx="10" cy="19" r="3"/><path d="m8 7 8 1m-10 1 3 7m3 1 5-6"/></>,
   labs: <path d="M9 3h6M10 3v6L4 19a1.5 1.5 0 0 0 1.3 2h13.4a1.5 1.5 0 0 0 1.3-2L14 9V3M8 14h8"/>,
@@ -25,10 +26,10 @@ export function Icon({ name }: { name: IconName }) {
 }
 
 export function Brand({ href }: { href?: string }) {
-  const wordmark = <><span className="brand-mark"><Icon name="record" /></span><span className="brand-name">maloja<small>viewer</small></span></>;
+  const wordmark = <><span className="brand-mark"><Icon name="record" /></span><span className="brand-name">Viewer</span></>;
   return href
-    ? <a className="brand" href={href} aria-label="Maloja Viewer home">{wordmark}</a>
-    : <div className="brand" aria-label="Maloja Viewer">{wordmark}</div>;
+    ? <a className="brand" href={href} aria-label="Viewer home">{wordmark}</a>
+    : <div className="brand" aria-label="Viewer">{wordmark}</div>;
 }
 
 type NavLink = { label: string; href: string; icon: IconName; active?: boolean };
