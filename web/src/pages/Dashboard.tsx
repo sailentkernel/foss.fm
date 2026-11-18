@@ -498,7 +498,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     </>;
   }
 
-  return <Shell links={[...shellLinks]} layout={appearance.value.layout} navigationColors={appearance.navigationColors}
+  return <Shell links={[...shellLinks]} layout={appearance.value.layout} navigationColors={appearance.navigationColors} season={appearance.season}
     pageClass={page + "-page"} footer={<>
       <button className="source-button" aria-haspopup="dialog" onClick={() => setSourceOpen(true)}>
         <span className="source-mark" data-error={!!syncError || sync?.state === "error"} aria-hidden="true" />
@@ -525,7 +525,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
             ? `${fmt(settings.sync_interval_seconds / 60)} minutes` : `${fmt(settings.sync_interval_seconds)} seconds`} while Viewer is running.</p>
           {syncDetails()}
         </section>
-        <AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} />
+        <AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} season={appearance.season} />
         {profile.is_admin && <a className="settings-button" href="/admin">Open administration</a>}
       </div>
     </> : page === "missing" ? <>
@@ -540,7 +540,8 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         <a className="text-link" href="#settings">Edit Maloja settings</a>
       </section>
     </> : <>
-      {page === "overview" ? <ListenerHeader profile={profile} period={periodLabel} albums={bannerAlbums} artwork={artwork.batch} streak={overviewStreakDays}>{periodControls}</ListenerHeader> : isProfile ? <header className="page-heading">
+      {page === "overview" ? <ListenerHeader profile={profile} period={periodLabel} albums={bannerAlbums}
+        artwork={artwork.batch} streak={overviewStreakDays} season={appearance.season}>{periodControls}</ListenerHeader> : isProfile ? <header className="page-heading">
         <nav className="breadcrumb" aria-label="Breadcrumb">
           <a href="#overview">Overview</a><span>/</span><a href={page === "artist" ? "#artists" : "#albums"}>{page === "artist" ? "Artists" : "Albums"}</a>
           <span>/</span><span aria-current="page">{title}</span>
@@ -560,21 +561,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
       {page === "overview" && <>
         {statsError && listNotice(statsError)}
         {!summary && hasWindow && !statsError && <p className="notice" role="status">Loading imported statistics…</p>}
-        {summary && <section className="stat-grid overview-summary" aria-label="Listening summary">
-          <a className="stat" href={historyLink()}><strong>{fmt(summary.plays)}</strong><span>Plays</span></a>
-          <button className="stat time-stat" onClick={toggleTime} aria-label={timeAction} title={timeAction}>
-            <strong>{!summary.plays || summary.plays_with_duration || summary.plays_with_estimated_duration
-              ? (summary.plays_with_estimated_duration ? "≈ " : "") + listeningTime(summary.known_duration_seconds + (summary.estimated_duration_seconds ?? 0), unit)
-              : "Unavailable"}</strong>
-            <span>Listening time</span>
-            {!!(summary.plays_with_estimated_duration || summary.plays_without_duration) && <small>{[
-              !!summary.plays_with_estimated_duration && `${fmt(summary.plays_with_estimated_duration)} estimated from track length`,
-              summary.plays_without_duration > (summary.plays_with_estimated_duration ?? 0) &&
-                missingTime(summary.plays_without_duration - (summary.plays_with_estimated_duration ?? 0)),
-            ].filter(Boolean).join(" · ")}</small>}
-          </button>
-          <a className="stat" href="#artists"><strong>{fmt(summary.unique_artists)}</strong><span>Artists</span></a>
-        </section>}
+        {summary && <OverviewSummary totals={summary} unit={unit} timeAction={timeAction} onToggleTime={toggleTime} />}
         <section className="overview-albums" data-compact={shelf.length < 3 || undefined}>
           <SectionHeading title="Recently played albums"><a className="text-link" href="#albums">View all albums</a></SectionHeading>
           {shelf.length ? <AlbumShelf albums={shelf} artwork={artwork.batch} /> :
@@ -779,6 +766,42 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         onSaved={() => { setEditingArtwork(null); artwork.refresh(); }} />
     </Dialog>}
   </Shell>;
+}
+
+function OverviewSummary({ totals, unit, timeAction, onToggleTime }: {
+  totals: Overview["totals"]; unit: string; timeAction: string; onToggleTime: () => void;
+}) {
+  const estimates = totals.plays_with_estimated_duration ?? 0;
+  const missing = totals.plays_without_duration - estimates;
+  const seconds = totals.known_duration_seconds + (totals.estimated_duration_seconds ?? 0);
+  const hasTime = !totals.plays || totals.plays_with_duration > 0 || estimates > 0;
+  const canSwitchUnits = hasTime && seconds >= 3600;
+  const value = hasTime ? listeningTime(seconds, canSwitchUnits ? unit : "minutes") : "Unavailable";
+  const time = estimates > 0 ? `≈ ${value}` : value;
+
+  return <section className="overview-summary" aria-label="Listening summary">
+    <a className="overview-metric" href={historyLink()}>
+      <span className="overview-metric-label">Plays</span><strong>{fmt(totals.plays)}</strong>
+    </a>
+    <div className="overview-metric overview-duration">
+      <div className="overview-metric-label">
+        <span>Listening time</span>
+        {(estimates > 0 || missing > 0) && <details className="overview-duration-details">
+          <summary aria-label="Listening time details"><span aria-hidden="true">i</span></summary>
+          <div className="overview-duration-note">
+            {estimates > 0 && <p>{fmt(estimates)} estimated from track length</p>}
+            {missing > 0 && <p>{missingTime(missing)}</p>}
+          </div>
+        </details>}
+      </div>
+      {canSwitchUnits ? <button type="button" aria-label={`${time}. ${timeAction}`} title={timeAction} onClick={onToggleTime}>
+        <strong>{time}</strong>
+      </button> : <strong>{time}</strong>}
+    </div>
+    <a className="overview-metric" href="#artists">
+      <span className="overview-metric-label">Artists</span><strong>{fmt(totals.unique_artists)}</strong>
+    </a>
+  </section>;
 }
 
 function timeForRows(rows: Listen[], unit: string) {

@@ -51,7 +51,7 @@ export default function Admin({ profile, onSignOut, appearance }: { profile: Pro
 
   return (
     <Shell home="/" navLabel="Administration navigation" skipLabel="Skip to administration" pageClass="admin-page"
-      layout={appearance.value.layout} navigationColors={appearance.navigationColors}
+      layout={appearance.value.layout} navigationColors={appearance.navigationColors} season={appearance.season}
       links={(Object.keys(sections) as Section[]).map((key) => ({
         label: sections[key], href: "#" + key, active: key === section,
         icon: key === "accounts" ? "artists" : key === "logs" ? "history" : "settings",

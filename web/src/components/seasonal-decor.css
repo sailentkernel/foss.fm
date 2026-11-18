@@ -1,0 +1,161 @@
+.seasonal-corners {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 29px;
+  z-index: 40;
+  pointer-events: none;
+}
+.seasonal-corner {
+  position: absolute;
+  top: -2px;
+  width: clamp(108px, 16vw, 224px);
+  height: 100%;
+}
+.seasonal-corner-left { left: 0; }
+.seasonal-corner-right { right: 0; transform: scaleX(-1); }
+.seasonal-cord {
+  position: absolute;
+  inset: -16% 0 46%;
+  border-bottom: 2px solid #4c7860;
+  border-radius: 0 0 48% 54%;
+  filter: drop-shadow(0 1px 0 #0c211b70);
+}
+.seasonal-bulb {
+  position: absolute;
+  width: clamp(5px, .9vw, 9px);
+  height: clamp(7px, 1.1vw, 12px);
+  border-radius: 42% 42% 51% 51% / 32% 32% 70% 70%;
+  background: radial-gradient(circle at 36% 38%, #fff9df 3%, var(--bulb-color) 55%);
+  box-shadow: 0 0 8px var(--bulb-color);
+  transform: translateX(-50%) rotate(var(--bulb-tilt));
+  transform-origin: 50% 0%;
+  animation: seasonal-light-in .7s ease-out var(--bulb-delay) backwards;
+}
+.seasonal-bulb::before {
+  content: "";
+  position: absolute;
+  inset: -3px 16% auto;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: #456550;
+}
+@keyframes seasonal-light-in {
+  from { opacity: .35; box-shadow: 0 0 1px var(--bulb-color); }
+}
+
+.seasonal-corners[data-season="halloween"] .seasonal-corner { width: clamp(86px, 13vw, 155px); }
+.seasonal-web {
+  position: absolute;
+  inset: 0 20% 0 0;
+  color: #9b81c5;
+  background:
+    repeating-radial-gradient(ellipse at 0 0, transparent 0 15px, currentColor 16px 17px, transparent 18px 30px),
+    repeating-conic-gradient(at 0 0, currentColor 0 1deg, transparent 2deg 13deg);
+  clip-path: polygon(0 0, 100% 0, 75% 24%, 43% 52%, 18% 76%, 0 100%);
+}
+.seasonal-lantern {
+  position: absolute;
+  top: 47%;
+  left: 55%;
+  width: 17px;
+  height: 12px;
+  border-radius: 42%;
+  background: repeating-linear-gradient(90deg, #ac4c1c 0 1px, #f99742 2px 5px);
+  box-shadow: 0 0 9px #ff93456b;
+}
+.seasonal-lantern::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: calc(50% - .5px);
+  height: 16px;
+  border-left: 1px solid #a18ac8;
+}
+.seasonal-lantern i {
+  position: absolute;
+  inset: 3px 3px 2px;
+  background: #221428;
+  clip-path: polygon(0% 46%, 23% 0%, 40% 42%, 61% 43%, 79% 0%, 100% 46%, 82% 60%, 90% 68%, 69% 100%, 32% 100%, 10% 69%, 18% 60%);
+}
+
+.seasonal-avatar {
+  position: relative;
+  display: inline-grid;
+  width: max-content;
+  flex: none;
+  isolation: isolate;
+}
+.seasonal-avatar-trim, .seasonal-avatar-hat { position: absolute; pointer-events: none; }
+.seasonal-avatar-trim {
+  inset: -2px;
+  border: 2px solid #e9ca95;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px #295a46, inset 0 0 0 1px #661d30a6;
+}
+.seasonal-avatar-hat {
+  top: -19%;
+  right: -10%;
+  width: 57%;
+  aspect-ratio: 1.35;
+  transform: rotate(12deg);
+  filter: drop-shadow(0 2px 3px #0006);
+}
+.seasonal-hat-crown, .seasonal-hat-brim, .seasonal-hat-detail { position: absolute; }
+.seasonal-hat-crown {
+  inset: 0 6% 18% 2%;
+  background: linear-gradient(135deg, #ff6d75 8%, #cc234b 49%, #8c183c 83%);
+  clip-path: polygon(0 96%, 13% 69%, 22% 39%, 36% 16%, 53% 7%, 70% 12%, 84% 25%, 96% 51%, 90% 69%, 74% 55%, 66% 44%, 70% 69%, 78% 99%);
+}
+.seasonal-hat-brim {
+  inset: 72% 27% 8% 0;
+  border-radius: 38% 28% 32% 35%;
+  background: linear-gradient(#fffdf5, #f9f3e5 60%, #e4d8ca);
+  transform: rotate(-4deg);
+}
+.seasonal-hat-detail {
+  top: 44%;
+  right: 1%;
+  width: 20%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #fffdf6 40%, #e5d6c4 90%);
+}
+.seasonal-avatar[data-season="halloween"] .seasonal-avatar-trim {
+  border-color: #d28353;
+  box-shadow: 0 0 0 1px #5d3972, inset 0 0 0 1px #442452b3;
+}
+.seasonal-avatar[data-season="halloween"] .seasonal-avatar-hat { right: -12%; transform: rotate(14deg); }
+.seasonal-avatar[data-season="halloween"] .seasonal-hat-crown {
+  inset: 0 9% 18% 12%;
+  background: linear-gradient(150deg, #9a73b9, #594075 50%, #291b43 85%);
+  clip-path: polygon(5% 100%, 23% 69%, 29% 43%, 47% 6%, 78% 0%, 100% 24%, 72% 18%, 54% 36%, 66% 54%, 71% 77%, 96% 100%);
+}
+.seasonal-avatar[data-season="halloween"] .seasonal-hat-brim {
+  inset: 74% 0 9%;
+  border-radius: 50%;
+  background: linear-gradient(#6d4d8a, #2b1b40);
+  box-shadow: 0 1px 0 #ae79b9;
+}
+.seasonal-avatar[data-season="halloween"] .seasonal-hat-detail {
+  inset: 66% 31% 20% 30%;
+  width: auto;
+  aspect-ratio: auto;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #d87832 43%, #ffdf9b 43% 60%, #d87832 60%);
+  transform: rotate(-5deg);
+}
+.listener-header[data-season="christmas"][data-has-artwork="false"] .listener-banner {
+  background: linear-gradient(110deg, #3e907a, #519584 42%, #bd5165 100%);
+}
+.listener-header[data-season="halloween"][data-has-artwork="false"] .listener-banner {
+  background: linear-gradient(110deg, #634795, #9761ab 52%, #d78254 100%);
+}
+@media (max-width: 650px) {
+  .seasonal-corners { height: 19px; }
+  .seasonal-corner { width: clamp(85px, 24vw, 136px); }
+  .seasonal-bulb { height: 7px; }
+  .seasonal-lantern { top: 32%; width: 13px; height: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .seasonal-bulb { animation: none; }
+}

@@ -11,3 +11,10 @@ export const legacyThemes = [
   { id: "lavender", label: "Lavender", mode: "light", colors: { bg: "#f2eef8", ink: "#40304f", accent: "#775194" } },
   { id: "rose", label: "Rose", mode: "light", colors: { bg: "#fbf0ef", ink: "#503038", accent: "#9d4d65" } },
 ] as const;
+
+export const seasonalThemes = {
+  christmas: { label: "Christmas", light: ["#f3f8f6", "#142d26", "#9d2441"], dark: ["#111e1b", "#f6f0e6", "#ff8c9a"] },
+  halloween: { label: "Halloween", light: ["#f6f0fa", "#30203b", "#9f3c16"], dark: ["#191322", "#f6e6ed", "#ffb164"] },
+} as const;
+
+export type Season = keyof typeof seasonalThemes;
