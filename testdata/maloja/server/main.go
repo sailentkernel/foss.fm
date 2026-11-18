@@ -77,8 +77,9 @@ func main() {
 		all := !q.Has("from") && !q.Has("until")
 		page, pageErr := strconv.Atoi(q.Get("page"))
 		size, sizeErr := strconv.Atoi(q.Get("perpage"))
+		reverse := q.Get("reverse")
 		if (!all && (startErr != nil || endErr != nil || until.Before(from))) || pageErr != nil ||
-			sizeErr != nil || page < 0 || size < 1 || size > 5000 || q.Get("reverse") != "yes" {
+			sizeErr != nil || page < 0 || size < 1 || size > 5000 || (reverse != "yes" && reverse != "no") {
 			write(w, http.StatusBadRequest, map[string]any{"status": "error"})
 			return
 		}
@@ -107,7 +108,12 @@ func main() {
 				matches = append(matches, scrobble{start, track{"Fixture Padding", []string{"Synthetic Artist"}, nil, 0}, nil})
 			}
 		}
-		sort.SliceStable(matches, func(i, j int) bool { return matches[i].Time > matches[j].Time })
+		sort.SliceStable(matches, func(i, j int) bool {
+			if reverse == "no" {
+				return matches[i].Time < matches[j].Time
+			}
+			return matches[i].Time > matches[j].Time
+		})
 		items := matches[len(matches):]
 		if page <= len(matches)/size {
 			offset := page * size

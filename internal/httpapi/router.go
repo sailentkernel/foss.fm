@@ -23,6 +23,8 @@ type Reader interface {
 	CheckReady(context.Context) error
 	LoadSyncCheckpoint(context.Context) (store.Checkpoint, error)
 	ListListens(context.Context, store.ListenQuery) (store.ListenPage, error)
+	SearchLibrary(context.Context, store.LibraryQuery) (store.LibraryPage, error)
+	ReadVelocity(context.Context, []store.DayBounds, *time.Location, []string) (store.Velocity, error)
 	ReadOverview(context.Context, store.Bounds) (store.Overview, error)
 	ReadRankings(context.Context, store.Bounds, int) (store.Rankings, error)
 	ReadActivity(context.Context, []store.DayBounds, *time.Location) (store.Activity, error)
@@ -59,7 +61,9 @@ func (a api) handler(assets http.Handler) http.Handler {
 	routes := map[string]map[string]endpoint{
 		"/api/v1/health":           {"GET": {"", api.health, false}},
 		"/api/v1/listens/recent":   {"GET": {"limit cursor", api.recent, true}},
-		"/api/v1/listens":          {"GET": {dates + " q limit cursor", api.history, true}},
+		"/api/v1/listens":          {"GET": {dates + " q artist album track limit cursor", api.history, true}},
+		"/api/v1/library/search":   {"GET": {"q kind sort limit offset", api.searchLibrary, true}},
+		"/api/v1/stats/velocity":   {"GET": {dates + " artists", api.velocity, true}},
 		"/api/v1/stats/overview":   {"GET": {dates, statsRoute(false, api.overview), true}},
 		"/api/v1/stats/rankings":   {"GET": {dates + " limit", statsRoute(false, api.rankings), true}},
 		"/api/v1/stats/activity":   {"GET": {dates, statsRoute(true, api.activity), true}},
@@ -77,6 +81,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 		routes["/api/v1/auth/register"] = map[string]endpoint{"POST": {"", api.register, false}}
 		routes["/api/v1/auth/session"] = map[string]endpoint{"GET": {"", api.me, false}}
 		routes["/api/v1/auth/logout"] = map[string]endpoint{"POST": {"", api.logout, false}}
+		routes["/api/v1/auth/profile"] = map[string]endpoint{"PUT": {"", api.saveBio, false}}
 		routes["/api/v1/auth/avatar"] = map[string]endpoint{"GET": {"", api.avatar, false}, "PUT": {"", api.saveAvatar, false}}
 		routes["/api/v1/admin/accounts"] = map[string]endpoint{"GET": {"after prefix", api.adminAccounts, false}, "PUT": {"", api.adminBan, false}}
 		routes["/api/v1/admin/logs"] = map[string]endpoint{"GET": {"before", api.adminLogs, false}}
@@ -193,7 +198,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 			source, release := target.viewer.Active()
 			defer release()
 			if source == nil {
-				writeError(w, http.StatusConflict, "setup_required", "Set up a Maloja source first.")
+				writeError(w, http.StatusConflict, "setup_required", "Set up a listening source first.")
 				return
 			}
 			target.source, target.db, target.worker = source, source.DB, source.Sync

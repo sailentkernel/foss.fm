@@ -69,7 +69,7 @@ func (a api) saveSettings(w http.ResponseWriter, r *http.Request, query url.Valu
 			invalidQuery(w, invalid.Message)
 		} else if errors.Is(err, viewer.ErrSourceBusy) {
 			w.Header().Set("Retry-After", "4")
-			writeError(w, http.StatusServiceUnavailable, "source_busy", "Maloja is syncing. Try saving your settings again in a moment.")
+			writeError(w, http.StatusServiceUnavailable, "source_busy", "History is syncing. Try saving your settings again in a moment.")
 		} else {
 			unavailable(w)
 		}

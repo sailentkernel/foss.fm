@@ -5,7 +5,7 @@ import type { Profile } from "../api/client";
 import { Brand, Icon } from "./Shell";
 import "./Auth.css";
 
-const minimumCharacters = 15;
+const minimumCharacters = 8;
 const maximumBytes = 512;
 
 function passwordRequirements(password: string) {
@@ -45,7 +45,7 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
   const passwordError = touched.password && (!password || (creating && !requirements.valid));
 
   useEffect(() => {
-    document.title = `${creating ? "Create account" : admin ? "Administrator sign in" : "Sign in"} — Maloja Viewer`;
+    document.title = `${creating ? "Create account" : admin ? "Administrator sign in" : "Sign in"} — Viewer`;
   }, [creating, admin]);
 
   useEffect(() => {
@@ -162,24 +162,24 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
             <rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" />
           </svg>
-          <p>{admin ? "Use the administrator account configured on your server." : "Your account lives on this Viewer instance. Connect your Maloja server after signing in."}</p>
+          <p>{admin ? "Use the administrator account configured on your server." : "Your account lives on this Viewer instance. Connect your listening source after signing in."}</p>
         </div>
       </section>
       <ListeningPanel />
     </main>
-    <footer className="auth-footer"><span>Maloja Viewer</span><span>Self-hosted. Made for your music.</span></footer>
+    <footer className="auth-footer"><span>Viewer</span><span>Self-hosted. Made for your music.</span></footer>
   </div>;
 }
 
 function PasswordMeter({ password }: { password: string }) {
   const { characters, tooLong, remaining, valid } = passwordRequirements(password);
   const status = tooLong ? "Password is too long" : valid ? "Length requirement met" : !characters
-    ? "Use at least 15 characters" : `${remaining} more ${remaining === 1 ? "character" : "characters"} needed`;
-  const state = tooLong ? "too-long" : valid ? "ready" : !characters ? "empty" : characters < 8 ? "short" : "almost";
+    ? `Use at least ${minimumCharacters} characters` : `${remaining} more ${remaining === 1 ? "character" : "characters"} needed`;
+  const state = tooLong ? "too-long" : valid ? "ready" : !characters ? "empty" : characters < minimumCharacters / 2 ? "short" : "almost";
   return <div className="auth-password-meter" data-state={state}>
     <div className="auth-meter-label" id="auth-password-status" aria-live="polite" aria-atomic="true">
       <span>{valid && <span aria-hidden="true">✓ </span>}{status}</span>
-      <span className="auth-character-count" aria-hidden="true">{valid ? `${characters} characters` : `${characters} / 15`}</span>
+      <span className="auth-character-count" aria-hidden="true">{valid ? `${characters} characters` : `${characters} / ${minimumCharacters}`}</span>
     </div>
     <div className="auth-meter-track" role="meter" aria-label="Password requirements" aria-valuemin={0}
       aria-valuemax={minimumCharacters} aria-valuenow={Math.min(characters, minimumCharacters)} aria-valuetext={status}>
@@ -217,7 +217,7 @@ function ListeningPanel() {
           <path d="M218 287a127 127 0 0 0 143 3l-52-74-22-6-20 6Z" fill="#fff" opacity=".055" />
           <circle cx="288" cy="184" r="45" fill="var(--record-label, var(--accent))" />
           <circle cx="288" cy="184" r="38" stroke="var(--record-label-ink, var(--accent-ink))" strokeOpacity=".4" strokeWidth=".7" />
-          <text x="288" y="173" fill="var(--record-label-ink, var(--accent-ink))" textAnchor="middle" fontSize="11" fontWeight="700">maloja</text>
+          <text x="288" y="173" fill="var(--record-label-ink, var(--accent-ink))" textAnchor="middle" fontSize="11" fontWeight="700">Viewer</text>
           <circle cx="288" cy="184" r="4" fill="#e9e7e0" />
         </g>
         <circle cx="431" cy="52" r="15" fill="#d0d1ce" />

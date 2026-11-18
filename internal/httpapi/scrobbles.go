@@ -150,10 +150,47 @@ func (a api) history(w http.ResponseWriter, r *http.Request, query url.Values) {
 		return
 	}
 	params.Search = strings.ToLower(strings.TrimSpace(text))
+	params.Artist = query.Get("artist")
+	if query.Has("track") {
+		title, artists, ok := readIdentity(query.Get("track"), false)
+		if !ok {
+			invalidQuery(w, "The track identity is invalid.")
+			return
+		}
+		params.Track = &store.TrackIdentity{Title: title, Artists: artists}
+	}
+	if query.Has("album") {
+		title, artists, ok := readIdentity(query.Get("album"), true)
+		if !ok {
+			invalidQuery(w, "The album identity is invalid.")
+			return
+		}
+		params.Album = &store.AlbumIdentity{Title: title, Artists: artists}
+		if artists == nil {
+			params.Album.ReleaseMBID = title
+		}
+	}
 	page, err := a.readListens(r, params)
 	if err != nil {
 		unavailable(w)
 		return
 	}
 	writeJSON(w, http.StatusOK, historyPage{listenPage: page, Range: applied})
+}
+
+func readIdentity(value string, allowRelease bool) (string, []string, bool) {
+	var parts []json.RawMessage
+	var title string
+	var artists []string
+	if json.Unmarshal([]byte(value), &parts) != nil || len(parts) < 1 || len(parts) > 2 ||
+		json.Unmarshal(parts[0], &title) != nil || title == "" {
+		return "", nil, false
+	}
+	if len(parts) == 1 {
+		return title, nil, allowRelease
+	}
+	if json.Unmarshal(parts[1], &artists) != nil || len(artists) == 0 {
+		return "", nil, false
+	}
+	return title, artists, true
 }

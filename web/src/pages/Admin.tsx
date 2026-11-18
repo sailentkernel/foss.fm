@@ -26,7 +26,7 @@ export default function Admin({ profile, onSignOut, appearance }: { profile: Pro
 
   useEffect(() => {
     const previous = document.title;
-    document.title = "Administration · Maloja Viewer";
+    document.title = "Administration · Viewer";
     const change = () => {
       if (location.hash !== "#main") setSection(currentSection());
     };

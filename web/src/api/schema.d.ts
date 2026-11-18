@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update the current account's private bio */
+        put: operations["updateProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/avatar": {
         parameters: {
             query?: never;
@@ -203,6 +220,43 @@ export interface paths {
          *     searching all imported history. Query text, dates and cursor combine with AND.
          */
         get: operations["searchListens"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find distinct artists, albums, or songs across imported history */
+        get: operations["searchLibrary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stats/velocity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cumulative imported plays by artist and local date
+         * @description Select up to 366 calendar dates. Each series contains one cumulative play count per date, in chronological order.
+         */
+        get: operations["artistVelocity"];
         put?: never;
         post?: never;
         delete?: never;
@@ -433,8 +487,28 @@ export interface components {
         Profile: {
             username: string;
             has_avatar: boolean;
+            bio: string;
             avatar_version: number;
             is_admin: boolean;
+        };
+        LibraryPage: {
+            next_offset: number | null;
+            items: {
+                name: string;
+                plays: number;
+                artists?: string[];
+                listen_id?: string;
+                release_mbid?: string;
+                album?: string;
+            }[];
+        };
+        Velocity: {
+            /** @description Artist names ranked by plays when no artist selection is provided. Otherwise empty. */
+            artists: string[];
+            series: {
+                artist: string;
+                values: number[];
+            }[];
         };
         AdminAccount: {
             username: string;
@@ -480,7 +554,8 @@ export interface components {
             source_timezone: string;
             /**
              * Format: date
-             * @description Oldest source-local day to import. Leave blank for the seven most recent completed days plus elapsed time today.
+             * @deprecated
+             * @description Viewer accounts automatically discover the first available play. Older clients may still send this field.
              */
             import_start_date?: string | null;
             /** @description Preferred interval between automatic polls. Omit to keep the saved interval or use the server default for a new source. */
@@ -903,7 +978,7 @@ export interface components {
                     username: string;
                     /**
                      * Format: password
-                     * @description Registration requires at least 15 characters. Both operations accept up to 512 UTF-8 bytes.
+                     * @description Registration requires at least 8 characters. Both operations accept up to 512 UTF-8 bytes.
                      */
                     password: string;
                 };
@@ -999,6 +1074,27 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["SignInRequired"];
+        };
+    };
+    updateProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    bio: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["OwnProfile"];
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            429: components["responses"]["RateLimit"];
         };
     };
     getAvatar: {
@@ -1270,6 +1366,12 @@ export interface operations {
                  * @example harbor
                  */
                 q?: components["parameters"]["SearchText"];
+                /** @description Exact credited artist name. */
+                artist?: string;
+                /** @description JSON array with one release MBID, or the exact album title and canonical album credits. */
+                album?: string;
+                /** @description JSON tuple with the exact track title and canonical track credits. */
+                track?: string;
                 /** @description Maximum number of listens on this page. */
                 limit?: components["parameters"]["ListenLimit"];
                 /** @description Omit for the first page. For a later page pass the previous next_cursor unchanged. An empty or malformed value is invalid. */
@@ -1293,6 +1395,75 @@ export interface operations {
             400: components["responses"]["InvalidQuery"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    searchLibrary: {
+        parameters: {
+            query: {
+                /** @description Case-insensitive substring of the requested name or title. */
+                q: string;
+                kind: "artists" | "albums" | "tracks";
+                sort?: "plays" | "name";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of distinct matches with their imported play counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryPage"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+        };
+    };
+    artistVelocity: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
+                 * @example 2026-02-11
+                 */
+                start_date?: components["parameters"]["StartDate"];
+                /**
+                 * @description Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+                 * @example 2026-02-14
+                 */
+                end_date?: components["parameters"]["EndDate"];
+                /**
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
+                 * @example Europe/Helsinki
+                 */
+                timezone?: components["parameters"]["Timezone"];
+                /** @description JSON array of up to three exact artist names. Omit for artists ranked by play count and series for the top three. */
+                artists?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available artist names and the requested series. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Velocity"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
         };
     };
     getOverview: {

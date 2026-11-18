@@ -2,18 +2,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AccountProps } from "../App";
 import { allListens, get } from "../api/client";
 import type { Activity, Comparison, Listen, Overview, Rankings, Settings, SyncStatus } from "../api/client";
-import { AccountSettings } from "../components/Account";
+import { AccountSettings, ListenerProfile } from "../components/Account";
 import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "../components/Artwork";
 import { ArtistList, Details, Dialog, missingTime } from "../components/Details";
 import {
   AlbumShelf, ArtistCards, ArtistLinks, DailyChart, EmptyState, ListenTable, SearchBox, SectionHeading, TrackRanks,
   albumLink, artistLink, fmt, historyLink,
 } from "../components/Listening";
-import { keep, Preferences, stored } from "../components/Preferences";
+import { SearchResults, searchKinds } from "../components/LibrarySearch";
+import type { SearchKind } from "../components/LibrarySearch";
+import { AppearancePreferences, ArtworkPreferences, keep, NavigationPreferences, stored } from "../components/Preferences";
 import type { AppearanceSettings } from "../components/Preferences";
 import { Icon, PageHeading, Shell } from "../components/Shell";
 import { SourceForm, SyncDetails } from "../components/SourceSettings";
-import { albumKey, albums, artists, connections, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, validZone } from "../model";
+import { albums, artists, connections, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, validZone } from "../model";
 import { useHistory } from "./useHistory";
 import { Labs, labDefinitions } from "../labs/Labs";
 import { albums as labAlbums, monthsBefore, observedStreak } from "../labs/model";
@@ -22,9 +24,11 @@ import { ListenerHeader } from "../components/ListenerHeader";
 const pages = {
   overview: "Overview", history: "Listening history", artists: "Artists", albums: "Albums",
   calendar: "Listening calendar", labs: "Labs", settings: "Preferences", search: "Search",
-  artist: "Artist", album: "Album", other: "Other artists",
+  artist: "Artist", album: "Album", track: "Song", other: "Other artists",
+  profile: "View profile", "edit-profile": "Edit profile",
 } as const;
 type Page = keyof typeof pages;
+const emptyListens: Listen[] = [];
 type Edit = { kind: "album" | "artist"; title: string; reference: string };
 
 function readRoute() {
@@ -43,13 +47,6 @@ function rangeLabel(start: string, end: string) {
   return start.slice(0, 7) === last.slice(0, 7)
     ? `${Number(start.slice(-2)) === Number(last.slice(-2)) ? "" : Number(start.slice(-2)) + "–"}${format(last, { day: "numeric", month: "long", year: "numeric" })}`
     : `${label(start, start.slice(0, 4) !== last.slice(0, 4))} – ${label(last, true)}`;
-}
-
-function albumSearchTitle(key: string) {
-  try {
-    const value: unknown = JSON.parse(key);
-    return Array.isArray(value) && value.length === 2 && typeof value[0] === "string" ? value[0] : "";
-  } catch { return ""; }
 }
 
 function routeDate(value: string | null) {
@@ -135,13 +132,15 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const isLabs = page === "labs";
   const isAtlas = isLabs && experiment === "atlas";
   const isLabActivity = isLabs && experiment === "activity";
+  const isVelocity = isLabs && experiment === "velocity";
   const isLabGrid = isLabs && experiment === "pixels";
   const labEnd = shift(today, 1);
   const labRange = isLabActivity ? { start_date: monthsBefore(labEnd, activityMonths), end_date: labEnd }
     : isLabGrid ? { start_date: monthStart, end_date: monthEnd }
-    : isLabs && experiment === "velocity" && lifetime ? { start_date: [start, shift(end, -366)].sort()[1], end_date: end }
     : { start_date: start, end_date: end };
-  const isProfile = page === "artist" || page === "album";
+  const isProfile = page === "artist" || page === "album" || page === "track";
+  const showPeriod = !["calendar", "search", "other"].includes(page) && !isLabActivity && !isLabGrid && !isVelocity;
+  const isListenerProfile = page === "profile" || page === "edit-profile";
   const isOther = page === "other";
   const outsideStart = isOther ? routeDate(params.get("from")) : null;
   const outsideEnd = isOther ? routeDate(params.get("to")) : null;
@@ -151,13 +150,13 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     ? { start_date: outsideStart, end_date: outsideEnd, timezone: zone } : null;
   const scopedArtist = params.get(page === "artist" ? "name" : "artist") || "";
   const scopedAlbum = params.get(page === "album" ? "key" : "album") || "";
+  const scopedTrack = params.get(page === "track" ? "key" : "track") || "";
   const scopedTitle = params.get("title") || "";
-  const scopedHistory = page === "history" && !!(scopedArtist || scopedAlbum);
+  const scopedHistory = page === "history" && !!(scopedArtist || scopedAlbum || scopedTrack);
   const query = Array.from(params.get("q") ?? "").slice(0, 100).join("");
-  const inlineSearch = page === "overview" && !!query.trim();
-  const librarySearch = page === "search" || inlineSearch;
   const requestedCategory = params.get("kind");
-  const category = requestedCategory && ["artists", "albums", "tracks"].includes(requestedCategory) ? requestedCategory : "all";
+  const category = requestedCategory && Object.hasOwn(searchKinds, requestedCategory) ? requestedCategory as SearchKind : "all";
+  const sort = params.get("sort") === "name" ? "name" : "plays";
   const maxWeekOffset = validDates ? Math.floor((Date.parse(end) - Date.parse(start) - 1) / 604800000) : 0;
   const chartEnd = validDates ? shift(end, -Math.min(weekOffset, maxWeekOffset) * 7) : today;
   const chartStart = preset === "month" ? start : validDates ? [start, shift(chartEnd, -7)].sort()[1] : today;
@@ -179,7 +178,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     return () => window.removeEventListener("hashchange", change);
   }, []);
   useEffect(() => {
-    document.title = `${page === "missing" ? "Page not found" : isLabs && experiment ? labDefinitions[experiment].name : pages[page]} — Maloja Viewer`;
+    document.title = `${page === "missing" ? "Page not found" : isLabs && experiment ? labDefinitions[experiment].name : pages[page]} — Viewer`;
   }, [page, experiment, isLabs]);
   useEffect(() => { keep(preferenceKey + "time-unit", unit); }, [preferenceKey, unit]);
   useEffect(() => {
@@ -190,7 +189,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
       if ((event.key === "/" && !inField && !event.altKey && !event.ctrlKey && !event.metaKey) ||
           (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey))) {
         event.preventDefault();
-        if (searchRef.current) searchRef.current.focus();
+        if (location.hash.startsWith("#search") && searchRef.current) searchRef.current.focus();
         else location.hash = "search";
       }
     }
@@ -266,16 +265,16 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   }, [showOverviewStreak, overviewStreakStart, labEnd, zone, revision, reload]);
   const overviewStreakDays = overviewStreak?.end === labEnd && overviewStreak.zone === zone ? overviewStreak.days : undefined;
 
-  const candidate = Array.from(scopedArtist || albumSearchTitle(scopedAlbum)).slice(0, 100).join("");
-  const collectionFilter = !ready ? null : activityFilter ?? outsideWindow ?? (isLabs && hasWindow ? { ...labRange, timezone: zone } : isProfile
-    ? { ...(candidate ? { q: candidate } : {}) }
-    : hasWindow && (["artists", "albums"].includes(page) || scopedHistory)
-      ? { ...filters, ...(scopedHistory && candidate ? { q: candidate } : {}) } : null);
+  const scope = {
+    ...(scopedArtist ? { artist: scopedArtist } : {}),
+    ...(scopedAlbum ? { album: scopedAlbum } : {}),
+    ...(scopedTrack ? { track: scopedTrack } : {}),
+  };
+  const collectionFilter = !ready || isVelocity ? null : activityFilter ?? outsideWindow ?? (isLabs && hasWindow
+    ? { ...labRange, timezone: zone } : isProfile && Object.keys(scope).length ? scope
+    : hasWindow && (["artists", "albums"].includes(page) || scopedHistory) ? { ...filters, ...(scopedHistory ? scope : {}) } : null);
   const { rows, error: rowsError, progress } = useCollection(collectionFilter, revision, reload);
-  const scopedRows = useMemo(() => {
-    if (!rows || (!scopedArtist && !scopedAlbum)) return rows;
-    return rows.filter((row) => (!scopedArtist || row.artists.includes(scopedArtist)) && (!scopedAlbum || albumKey(row) === scopedAlbum));
-  }, [rows, scopedArtist, scopedAlbum]);
+  const scopedRows = isProfile && !Object.keys(scope).length ? emptyListens : rows;
   const profileRows = useMemo(() => isProfile && validDates ? scopedRows?.filter((row) => {
     const date = localDay(row.played_at, zone);
     return start <= date && date < end;
@@ -297,10 +296,9 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const dayAlbum = pickedDay ? topByDay.get(pickedDay) : undefined;
 
   const recentFilter = day ? { start_date: day, end_date: shift(day, 1), timezone: zone } : filters;
-  const feedQuery = !ready ? null : librarySearch ? query.trim() ? { q: query } : null
-    : hasWindow && page === "overview" ? recentFilter
+  const feedQuery = hasWindow && page === "overview" ? recentFilter
     : hasWindow && page === "history" && !scopedHistory ? { ...filters, q: query } : null;
-  const feed = useHistory(feedQuery, page === "overview" && !inlineSearch ? 5 : 20, revision);
+  const feed = useHistory(feedQuery, page === "overview" ? 5 : 20, revision);
   const otherRows = isOther ? (rows ?? []).filter((row) =>
     !row.artists.some((artist) => excludedArtists.includes(artist))) : [];
   const otherArtists = isOther ? artists(otherRows) : [];
@@ -322,28 +320,21 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const profileAlbums = useMemo(() => isProfile ? albums(scopedRows ?? []) : [], [isProfile, scopedRows]);
   const profileCounts = useMemo(() => new Map(albums(profileRows).map((album) => [album.key, album.plays])), [profileRows]);
   const albumList = useMemo(() => {
-    if (page === "artist") return profileAlbums.map((album) => ({ ...album, plays: profileCounts.get(album.key) ?? 0 }));
-    const needle = query.trim().toLowerCase();
-    if (librarySearch) return albums(feedRows).filter((album) => album.title.toLowerCase().includes(needle) ||
-      album.artists.some((artist) => artist.toLowerCase().includes(needle)));
+    if (page === "artist" || page === "track") return profileAlbums.map((album) => ({ ...album, plays: profileCounts.get(album.key) ?? 0 }));
     if (page === "albums") return albums(rows ?? []).sort((a, b) => b.plays - a.plays);
     return [];
-  }, [page, profileAlbums, profileCounts, librarySearch, query, feedRows, rows]);
-  const artistList = useMemo(() => {
-    if (page !== "artists" && !librarySearch) return [];
-    const needle = query.trim().toLowerCase();
-    return artists(librarySearch ? feedRows : rows ?? []).filter((artist) => !librarySearch || artist.name.toLowerCase().includes(needle))
-      .map((artist) => ({ name: artist.name, plays: artist.plays, tracks: artist.songs.length }));
-  }, [page, librarySearch, feedRows, rows, query]);
-  const trackList = useMemo(() => isProfile ? rankedTracks(profileRows).slice(0, 5)
-    : librarySearch ? rankedTracks(feedRows) : [], [isProfile, librarySearch, profileRows, feedRows]);
+  }, [page, profileAlbums, profileCounts, rows]);
+  const artistList = useMemo(() => page === "artists" ? artists(rows ?? [])
+    .map((artist) => ({ name: artist.name, plays: artist.plays, tracks: artist.songs.length })) : [], [page, rows]);
+  const trackList = useMemo(() => page === "artist" || page === "album"
+    ? rankedTracks(profileRows).slice(0, 5) : [], [page, profileRows]);
   const displayedAlbums = albumList.slice(0, limit);
   const displayedArtists = artistList.slice(0, limit);
-  const heroAlbum = page === "album" ? profileAlbums[0] : undefined;
+  const heroAlbum = page === "album" || page === "track" ? profileAlbums[0] : undefined;
 
   const albumIDs = [...new Set([
     ...shelf.map((album) => album.listenID), ...displayedAlbums.map((album) => album.listenID),
-    ...(!librarySearch ? feedRows : []).filter((row) => row.album).map((row) => row.id),
+    ...feedRows.filter((row) => row.album).map((row) => row.id),
     ...trackList.slice(0, limit).filter(({ row }) => row.album).map(({ row }) => row.id),
     ...(detail ? (byDay.get(detail) ?? []).slice(0, 8) : profileRows.slice(0, 5)).filter((row) => row.album).map((row) => row.id),
     ...otherRows.slice(0, limit).filter((row) => row.album).map((row) => row.id),
@@ -425,13 +416,15 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     { icon: "overview", label: "Overview", href: "#overview", active: page === "overview" || page === "other" },
     { icon: "history", label: "History", href: "#history", active: page === "history" },
     { icon: "artists", label: "Artists", href: "#artists", active: page === "artists" || page === "artist" },
+    { icon: "albums", label: "Albums", href: "#albums", active: page === "albums" || page === "album" },
+    { icon: "search", label: "Search", href: "#search", active: page === "search" || page === "track" },
     { icon: "calendar", label: "Calendar", href: "#calendar", active: page === "calendar" },
     { icon: "labs", label: "Labs", href: "#labs", active: isLabs },
   ] as const;
 
   const timeAction = "Show listening time in " + (unit === "hours" ? "minutes" : "hours");
   const toggleTime = () => setUnit(unit === "hours" ? "minutes" : "hours");
-  const title = page === "artist" ? scopedArtist : page === "album" ? heroAlbum?.title ?? scopedTitle : page === "missing" ? "Page not found"
+  const title = page === "artist" ? scopedArtist : page === "album" ? heroAlbum?.title ?? scopedTitle : page === "track" ? scopedRows?.[0]?.title ?? "Song" : page === "missing" ? "Page not found"
     : isLabs && experiment ? labDefinitions[experiment].name : pages[page];
   const periodControls = <div className="period-controls">
     <select aria-label="Timeframe" className="period-select" value={preset} onChange={(event) => choosePreset(event.target.value)}>
@@ -444,12 +437,14 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
       <button className="icon-button" aria-label="Next period" disabled={!periodOffset} onClick={() => changePeriod(-1)}><Icon name="right" /></button>
     </div>}
   </div>;
-  const searchBox = (library: boolean) => <SearchBox value={query} label={library ? "Search artists, albums and tracks" : "Search listening history"}
-    placeholder={library ? "Search artists, albums and tracks" : "Filter these plays"} inputRef={searchRef}
-    onChange={(value) => updateParam("q", value)}
-    onSubmit={page === "overview" && query.trim() ? () => { location.hash = "search?" + params.toString(); } : undefined} />;
+  const searchBox = (name: string, placeholder: string) => <SearchBox value={query} label={name}
+    placeholder={placeholder} inputRef={page === "search" ? searchRef : undefined} onChange={(value) => updateParam("q", value)} />;
+  const searchResults = (kind: SearchKind, compact = false) => <SearchResults key={kind} kind={kind} query={query}
+    sort={compact ? "plays" : sort} compact={compact} sourceID={settings.source_id} online={settings.online_artwork} revision={revision} />;
+  const profileHistory = page === "artist" ? { artist: scopedArtist }
+    : page === "album" ? { album: scopedAlbum, title } : { track: scopedTrack, title };
   const listNotice = (message: string, action = retry) => <p className="notice" role="alert">{message} <button className="text-link" onClick={action}>Retry</button></p>;
-  const collectionStatus = rowsError ? listNotice(rowsError) : !rows ? <p className="notice" role="status">
+  const collectionStatus = rowsError ? listNotice(rowsError) : collectionFilter && !rows ? <p className="notice" role="status">
     Loading listening history…{progress > 0 && ` ${fmt(progress)} plays loaded.`}
   </p> : null;
   const feedStatus = feed.error ? listNotice(feed.error, feed.retry) :
@@ -465,39 +460,6 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const hasPartialDays = activity?.days.some((item) => item.scan_status !== "scanned");
   const monthLabel = new Date(monthStart + "T12:00:00Z").toLocaleDateString(undefined, { timeZone: "UTC", month: "long", year: "numeric" });
 
-  function results() {
-    return <>
-      {!query.trim() ? <EmptyState title="Search your library"><p>Find an artist, album or track across your imported history.</p></EmptyState> : <>
-        <div className="search-filters" role="group" aria-label="Result type">
-          {["all", "artists", "albums", "tracks"].map((kind) => <button key={kind} aria-pressed={kind === category}
-            onClick={() => updateParam("kind", kind === "all" ? "" : kind)}>{kind[0].toUpperCase() + kind.slice(1)}</button>)}
-        </div>
-        {feedStatus}
-        {feed.page && <>
-          {(category === "all" || category === "artists") && displayedArtists.length > 0 && <section className="search-section">
-            <SectionHeading title="Artists" /><ArtistCards entries={displayedArtists} artwork={artwork.batch} />
-          </section>}
-          {(category === "all" || category === "albums") && displayedAlbums.length > 0 && <section className="search-section">
-            <SectionHeading title="Albums" /><AlbumShelf albums={displayedAlbums} artwork={artwork.batch} library showCounts={false} />
-          </section>}
-          {(category === "all" || category === "tracks") && trackList.length > 0 && <section className="search-section">
-            <SectionHeading title="Tracks" /><TrackRanks entries={trackList.slice(0, limit)} artwork={artwork.batch} />
-          </section>}
-          {!(category === "all" ? artistList.length || albumList.length || trackList.length
-            : category === "artists" ? artistList.length : category === "albums" ? albumList.length : trackList.length) &&
-            <EmptyState title="No matches found"><p>Try another artist, album or track name.</p>
-              <button className="settings-button" onClick={() => updateParam("q", "")}>Clear search</button>
-            </EmptyState>}
-          {(feed.page.next_cursor || limit < Math.max(artistList.length, albumList.length, trackList.length)) &&
-            <button className="settings-button" disabled={feed.busy} onClick={() => {
-              setLimit((value) => value + 24);
-              feed.more();
-            }}>{feed.busy ? "Loading…" : "Load more results"}</button>}
-        </>}
-      </>}
-    </>;
-  }
-
   return <Shell links={[...shellLinks]} layout={appearance.value.layout} navigationColors={appearance.navigationColors} season={appearance.season}
     pageClass={page + "-page"} footer={<>
       <button className="source-button" aria-haspopup="dialog" onClick={() => setSourceOpen(true)}>
@@ -507,32 +469,31 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
       {settingsLink}
     </>}>
     {page === "settings" ? <>
-      <PageHeading title="Preferences" subtitle="Navigation, appearance and importing" />
+      <PageHeading title="Preferences" />
       <div className="preferences">
-        <div className="preferences-stack">
-          <Preferences appearance={appearance} />
-          <section className="settings-panel">
-            <h2>Time display</h2>
-            {timeZoneForm()}
-          </section>
-        </div>
-        <div className="preferences-stack">
-          <section className="settings-panel">
-            <h2>Maloja source</h2>
-            <p>A different server URL or source timezone uses a separate history database.</p>
-            <SourceForm settings={settings} onSaved={onSaved} />
-          </section>
-          <section className="settings-panel">
-            <h2>Sync</h2>
-            <p>Automatic sync runs every {settings.sync_interval_seconds >= 60
-              ? `${fmt(settings.sync_interval_seconds / 60)} minutes` : `${fmt(settings.sync_interval_seconds)} seconds`} while Viewer is running.</p>
-            {syncDetails()}
-          </section>
-          <AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} season={appearance.season} />
-          {profile.is_admin && <a className="settings-button" href="/admin">Open administration</a>}
-        </div>
+        <AppearancePreferences appearance={appearance} />
+        <section className="settings-panel">
+          <h2>Listening source</h2>
+          <p>Changing the server URL or source timezone selects a separate history.</p>
+          <SourceForm settings={settings} onSaved={onSaved} />
+        </section>
+        <ArtworkPreferences appearance={appearance} />
+        <NavigationPreferences appearance={appearance} />
+        <section className="settings-panel">
+          <h2>Sync</h2>
+          <p>Automatic sync runs every {settings.sync_interval_seconds >= 60
+            ? `${fmt(settings.sync_interval_seconds / 60)} minutes` : `${fmt(settings.sync_interval_seconds)} seconds`} while Viewer is running.</p>
+          {syncDetails()}
+        </section>
+        <section className="settings-panel">
+          <h2>Time display</h2>
+          {timeZoneForm()}
+        </section>
+        <AccountSettings profile={profile} onSignOut={onSignOut} />
+        {profile.is_admin && <a className="settings-button" href="/admin">Open administration</a>}
       </div>
-    </> : page === "missing" ? <>
+    </> : isListenerProfile ? <ListenerProfile profile={profile} editing={page === "edit-profile"} onProfile={onProfile} season={appearance.season} />
+    : page === "missing" ? <>
       <PageHeading title="Page not found" />
       <EmptyState title="This page may have moved"><a className="settings-button" href="#overview">Back to overview</a></EmptyState>
     </> : !ready ? <>
@@ -541,25 +502,25 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         {sync?.state !== "error" && !syncError && <progress aria-label="Import in progress" />}
         <p>Overview opens after the first date window commits.</p>
         {syncDetails()}
-        <a className="text-link" href="#settings">Edit Maloja settings</a>
+        <a className="text-link" href="#settings">Edit source settings</a>
       </section>
     </> : <>
       {page === "overview" ? <ListenerHeader profile={profile} period={periodLabel} albums={bannerAlbums}
         artwork={artwork.batch} streak={overviewStreakDays} season={appearance.season}>{periodControls}</ListenerHeader> : isProfile ? <header className="page-heading">
         <nav className="breadcrumb" aria-label="Breadcrumb">
-          <a href="#overview">Overview</a><span>/</span><a href={page === "artist" ? "#artists" : "#albums"}>{page === "artist" ? "Artists" : "Albums"}</a>
+          <a href="#overview">Overview</a><span>/</span><a href={page === "artist" ? "#artists" : page === "album" ? "#albums" : "#search"}>{page === "artist" ? "Artists" : page === "album" ? "Albums" : "Search"}</a>
           <span>/</span><span aria-current="page">{title}</span>
         </nav>
         {periodControls}
-      </header> : <PageHeading title={title} subtitle={isLabActivity || isLabGrid ? labDefinitions[experiment].description
+      </header> : <PageHeading title={title} subtitle={isLabActivity || isLabGrid || isVelocity ? labDefinitions[experiment].description
         : isLabs && validDates ? rangeLabel(labRange.start_date, labRange.end_date) : page === "calendar" ? monthLabel : page === "search"
         ? "Search all imported history" : isOther ? outsideWindow ? rangeLabel(outsideWindow.start_date, outsideWindow.end_date) : undefined : periodLabel}>
-        {page !== "calendar" && page !== "search" && !isOther && !isLabActivity && !isLabGrid && periodControls}
+        {showPeriod && periodControls}
       </PageHeading>}
-      {page !== "calendar" && page !== "search" && !isOther && !isLabActivity && !isLabGrid && preset === "custom" && timeZoneForm(true)}
+      {showPeriod && preset === "custom" && timeZoneForm(true)}
       {page === "overview" && sync?.backfill_pending && <p className="chart-range" role="status">Older history is still being imported.</p>}
       {page === "overview" && (syncError || sync?.state === "error") && <p className="notice sync-warning" role="status">
-        {sync?.state === "error" ? "Maloja refresh failed; showing committed history" : syncError}{" "}
+        {sync?.state === "error" ? "Refresh failed. Showing imported history." : syncError}{" "}
         <button className="text-link" onClick={() => setSourceOpen(true)}>View sync status</button>
       </p>}
       {page === "overview" && <>
@@ -596,43 +557,59 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
           </section>
           <section className="rotation-panel">
             <SectionHeading title="Most played artists"><a className="text-link" href="#artists">View all</a></SectionHeading>
-            {!!rankings.length ? <ArtistCards entries={rankings.map(({ artist, plays }) => ({ name: artist, plays }))} artwork={artwork.batch} list /> :
+            {searchBox("Search listened artists", "Search listened artists")}
+            {query.trim() ? searchResults("artists", true) :
+              rankings.length ? <ArtistCards entries={rankings.map(({ artist, plays }) => ({ name: artist, plays }))} artwork={artwork.batch} list /> :
               summary && <EmptyState title="No artists in this period" />}
           </section>
         </div>
       </>}
 
-      {(page === "overview" || page === "history" || page === "search") && <section className="feed-panel">
-        <SectionHeading title={librarySearch ? "Search results" : page === "overview" ? "Recently played" : scopedTitle || scopedArtist || "All tracks"}>
-          {searchBox(page !== "history")}
+      {page === "search" && <section className="feed-panel">
+        <div className="search-toolbar">
+          {searchBox("Search artists, albums and songs", "Search artists, albums and songs")}
+          <label>Sort by
+            <select className="period-select" value={sort} onChange={(event) => updateParam("sort", event.target.value)}>
+              <option value="plays">Most played</option><option value="name">Name (A–Z)</option>
+            </select>
+          </label>
+        </div>
+        <div className="search-filters" role="group" aria-label="Result type">
+          <button aria-pressed={category === "all"} onClick={() => updateParam("kind", "")}>All</button>
+          {Object.entries(searchKinds).map(([kind, label]) => <button key={kind} aria-pressed={kind === category}
+            onClick={() => updateParam("kind", kind)}>{label}</button>)}
+        </div>
+        {query.trim() ? (category === "all" ? Object.keys(searchKinds) as SearchKind[] : [category]).map(kind => searchResults(kind)) :
+          <EmptyState title="Search your library"><p>Find an artist, album or song across your imported history.</p></EmptyState>}
+      </section>}
+
+      {(page === "overview" || page === "history") && <section className="feed-panel">
+        <SectionHeading title={page === "overview" ? "Recently played" : scopedTitle || scopedArtist || "All tracks"}>
+          {page === "history" && searchBox("Search listening history", "Filter these plays")}
         </SectionHeading>
-        {librarySearch ? results() : <>
-          {day && <div className="filter-message">
-            <span>{label(day, true)}</span>
-            <button className="text-link" onClick={() => setDetail(day)}>Day details</button>
-            <button className="text-link" onClick={clearDay}>Clear day filter</button>
+        {day && <div className="filter-message">
+          <span>{label(day, true)}</span>
+          <button className="text-link" onClick={() => setDetail(day)}>Day details</button>
+          <button className="text-link" onClick={clearDay}>Clear day filter</button>
+        </div>}
+        {scopedHistory ? collectionStatus : feedStatus}
+        {scopedHistory && <p className="filter-message"><span>Filtered history</span><a className="text-link" href={historyLink()}>Clear filter</a></p>}
+        {feedRows.length ? table(feedRows) : (feed.page || scopedHistory && rows) && <EmptyState title="No matching plays">
+          {query ? <button className="settings-button" onClick={() => updateParam("q", "")}>Clear search</button> : <p>Choose another listening period.</p>}
+        </EmptyState>}
+        {page === "overview" ? <div className="table-toolbar">
+          {feedRows.length > 0 && <span>Showing {fmt(feedRows.length)} plays</span>}
+          <a className="text-link" href={historyLink()}>View listening history</a>
+        </div> : (scopedHistory ? historyRows.length > limit : feed.page?.next_cursor) &&
+          <div className="table-toolbar"><span>Showing {fmt(feedRows.length)} plays</span>
+            <button className="settings-button" disabled={feed.busy} onClick={scopedHistory ? () => setLimit((value) => value + 24) : feed.more}>
+              {feed.busy ? "Loading…" : "Load more plays"}
+            </button>
           </div>}
-          {scopedHistory ? collectionStatus : feedStatus}
-          {scopedHistory && <p className="filter-message"><span>Filtered history</span><a className="text-link" href={historyLink()}>Clear filter</a></p>}
-          {feedRows.length ? table(feedRows) : (feed.page || scopedHistory && rows) && <EmptyState title="No matching plays">
-            {query ? <button className="settings-button" onClick={() => updateParam("q", "")}>Clear search</button> : <p>Choose another listening period.</p>}
-          </EmptyState>}
-          {page === "overview" ? <div className="table-toolbar">
-            {feedRows.length > 0 && <span>Showing {fmt(feedRows.length)} plays</span>}
-            <a className="text-link" href={historyLink()}>View listening history</a>
-          </div> : (scopedHistory ? historyRows.length > limit : feed.page?.next_cursor) &&
-            <div className="table-toolbar"><span>Showing {fmt(feedRows.length)} plays</span>
-              <button className="settings-button" disabled={feed.busy} onClick={scopedHistory ? () => setLimit((value) => value + 24) : feed.more}>
-                {feed.busy ? "Loading…" : "Load more plays"}
-              </button>
-            </div>}
-        </>}
       </section>}
 
       {(page === "albums" || page === "artists") && <section>
-        <SectionHeading title={page === "albums" ? "Albums in your library" : "Artists in your library"}>
-          <a className="text-link" href={page === "albums" ? "#artists" : "#albums"}>{page === "albums" ? "View artists" : "View albums"}</a>
-        </SectionHeading>
+        <SectionHeading title={page === "albums" ? "Albums in your library" : "Artists in your library"} />
         {hasWindow && collectionStatus}
         {rows && (page === "artists" ? artistList.length
           ? <ArtistCards entries={displayedArtists} artwork={artwork.batch} /> : <EmptyState title="No artists in this period" />
@@ -645,14 +622,17 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         {collectionStatus}
         {scopedRows && (scopedRows.length ? <>
           <section className={"profile-hero " + (page === "artist" ? "artist-profile" : "")}>
-            {editableArtwork(page === "artist" ? "artist" : "album", title, heroAlbum?.listenID ?? scopedArtist, true)}
+            {page === "track" && !heroAlbum ?
+              <div className="editable-artwork"><ArtworkImage title={title} large /></div> :
+              editableArtwork(page === "artist" ? "artist" : "album", heroAlbum?.title ?? title, heroAlbum?.listenID ?? scopedArtist, true)}
             <div>
               <h1>{title}</h1>
-              <p className="profile-meta">{heroAlbum ? <ArtistLinks names={heroAlbum.artists} /> :
+              <p className="profile-meta">{page === "track" ? <ArtistLinks names={scopedRows[0].artists} /> :
+                heroAlbum ? <ArtistLinks names={heroAlbum.artists} /> :
                 `${fmt(profileAlbums.length)} ${profileAlbums.length === 1 ? "album" : "albums"} in your library`}</p>
               <p className="profile-period">Listening in {periodLabel}</p>
               <dl className="profile-stats">
-                <div><dt>Plays</dt><dd><a href={historyLink(page === "artist" ? { artist: scopedArtist } : { album: scopedAlbum, title })}>{fmt(profileRows.length)}</a></dd></div>
+                <div><dt>Plays</dt><dd><a href={historyLink(profileHistory)}>{fmt(profileRows.length)}</a></dd></div>
                 <div><dt>Listening time</dt><dd><button className="time-value-toggle" aria-label={timeAction} onClick={toggleTime}>
                   {timeForRows(profileRows, unit)}
                 </button></dd></div>
@@ -661,17 +641,16 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
             </div>
           </section>
           <div className={page === "artist" ? "profile-columns" : ""}>
-            {page === "artist" && <section><SectionHeading title="Albums" />
+            {page !== "album" && <section><SectionHeading title="Albums" />
               {displayedAlbums.length ? <AlbumShelf albums={displayedAlbums} artwork={artwork.batch} library /> : <EmptyState title="No album metadata" />}
               {albumList.length > limit && <button className="settings-button load-more" onClick={() => setLimit((value) => value + 24)}>Load more albums</button>}
             </section>}
-            <section><SectionHeading title="Most played tracks"><span className="chart-range">{periodLabel}</span></SectionHeading>
+            {page !== "track" && <section><SectionHeading title="Most played tracks"><span className="chart-range">{periodLabel}</span></SectionHeading>
               {trackList.length ? <TrackRanks entries={trackList} artwork={artwork.batch} /> : <EmptyState title="No plays in this period" />}
-            </section>
+            </section>}
           </div>
           {profileRows.length > 0 && <section className="profile-recent">
-            <SectionHeading title="Recently played"><a className="text-link" href={historyLink(
-              page === "artist" ? { artist: scopedArtist } : { album: scopedAlbum, title })}>View listening history</a></SectionHeading>
+            <SectionHeading title="Recently played"><a className="text-link" href={historyLink(profileHistory)}>View listening history</a></SectionHeading>
             {table(profileRows.slice(0, 5))}
           </section>}
         </> : <EmptyState title="Profile not found"><p>No imported plays match this profile.</p></EmptyState>)}
@@ -704,7 +683,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
       {isLabs && <>
         {!experiment && collectionStatus}
         <Labs key={experiment || "gallery"} experiment={experiment} rows={rows ?? []} loaded={!!rows && (!(isLabActivity || isLabGrid) || !!activity)}
-          range={labRange} zone={zone} activity={activity ?? null} activityMonths={activityMonths} onActivityMonths={setActivityMonths}
+          range={labRange} zone={zone} today={today} revision={revision} activity={activity ?? null} activityMonths={activityMonths} onActivityMonths={setActivityMonths}
           onDay={setDetail} month={month} onMonthChange={setMonth} onAlbumSelection={setLabAlbumSelection}
           error={rowsError || activityError ? listNotice(rowsError || activityError!) : undefined}
           prefs={{ bg: appearance.colors.background, ink: appearance.colors.foreground, accent: appearance.colors.accent }}
@@ -751,7 +730,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
       </section>}
     </>}
 
-    {sourceOpen && <Dialog title="Maloja source" onClose={() => setSourceOpen(false)}>
+    {sourceOpen && <Dialog title="Listening source" onClose={() => setSourceOpen(false)}>
       <dl className="source-facts"><dt>Server</dt><dd>{settings.source_url}</dd><dt>Source timezone</dt><dd>{settings.source_timezone}</dd></dl>
       {syncDetails()}
       <a className="settings-button" href="#settings" onClick={() => setSourceOpen(false)}>Open preferences</a>

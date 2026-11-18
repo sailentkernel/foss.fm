@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Maloja Viewer API
+  title: Viewer API
   version: 1.0.0
   description: |
     Same-origin API for history, local settings, sync controls, and cached artwork.
@@ -111,6 +111,29 @@ paths:
           description: Session revoked and cookie cleared.
         '401':
           $ref: '#/components/responses/SignInRequired'
+  /api/v1/auth/profile:
+    put:
+      operationId: updateProfile
+      summary: Update the current account's private bio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [bio]
+              properties:
+                bio: {type: string, maxLength: 500}
+      responses:
+        '200':
+          $ref: '#/components/responses/OwnProfile'
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '429':
+          $ref: '#/components/responses/RateLimit'
   /api/v1/auth/avatar:
     get:
       operationId: getAvatar
@@ -353,6 +376,18 @@ paths:
         - $ref: '#/components/parameters/EndDate'
         - $ref: '#/components/parameters/Timezone'
         - $ref: '#/components/parameters/SearchText'
+        - name: artist
+          in: query
+          description: Exact credited artist name.
+          schema: {type: string}
+        - name: album
+          in: query
+          description: JSON array with one release MBID, or the exact album title and canonical album credits.
+          schema: {type: string}
+        - name: track
+          in: query
+          description: JSON tuple with the exact track title and canonical track credits.
+          schema: {type: string}
         - $ref: '#/components/parameters/ListenLimit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -389,6 +424,62 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/library/search:
+    get:
+      operationId: searchLibrary
+      summary: Find distinct artists, albums, or songs across imported history
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Case-insensitive substring of the requested name or title.
+          schema: {type: string, minLength: 1, maxLength: 100}
+        - name: kind
+          in: query
+          required: true
+          schema: {type: string, enum: [artists, albums, tracks]}
+        - name: sort
+          in: query
+          schema: {type: string, enum: [plays, name], default: plays}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 24}
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: A page of distinct matches with their imported play counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LibraryPage'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+  /api/v1/stats/velocity:
+    get:
+      operationId: artistVelocity
+      summary: Cumulative imported plays by artist and local date
+      description: Select up to 366 calendar dates. Each series contains one cumulative play count per date, in chronological order.
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - name: artists
+          in: query
+          description: JSON array of up to three exact artist names. Omit for artists ranked by play count and series for the top three.
+          schema: {type: string}
+      responses:
+        '200':
+          description: Available artist names and the requested series.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Velocity'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
   /api/v1/stats/overview:
     get:
       operationId: getOverview
@@ -838,7 +929,7 @@ components:
               password:
                 type: string
                 format: password
-                description: Registration requires at least 15 characters. Both operations accept up to 512 UTF-8 bytes.
+                description: Registration requires at least 8 characters. Both operations accept up to 512 UTF-8 bytes.
   parameters:
     StartDate:
       name: start_date
@@ -979,12 +1070,46 @@ components:
     Profile:
       type: object
       additionalProperties: false
-      required: [username, has_avatar, avatar_version, is_admin]
+      required: [username, has_avatar, avatar_version, is_admin, bio]
       properties:
         username: {type: string}
         has_avatar: {type: boolean}
+        bio: {type: string, maxLength: 500}
         avatar_version: {type: integer, minimum: 0}
         is_admin: {type: boolean}
+    LibraryPage:
+      type: object
+      required: [items, next_offset]
+      properties:
+        next_offset: {type: integer, nullable: true}
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, plays]
+            properties:
+              name: {type: string}
+              plays: {type: integer, minimum: 0}
+              artists: {type: array, items: {type: string}}
+              listen_id: {type: string}
+              release_mbid: {type: string}
+              album: {type: string}
+    Velocity:
+      type: object
+      required: [artists, series]
+      properties:
+        artists:
+          type: array
+          description: Artist names ranked by plays when no artist selection is provided. Otherwise empty.
+          items: {type: string}
+        series:
+          type: array
+          items:
+            type: object
+            required: [artist, values]
+            properties:
+              artist: {type: string}
+              values: {type: array, items: {type: integer, minimum: 0}}
     AdminAccount:
       type: object
       required: [username, is_admin, banned]
@@ -1050,7 +1175,8 @@ components:
           type: string
           format: date
           nullable: true
-          description: Oldest source-local day to import. Leave blank for the seven most recent completed days plus elapsed time today.
+          deprecated: true
+          description: Viewer accounts automatically discover the first available play. Older clients may still send this field.
         sync_interval_seconds:
           type: integer
           minimum: 60

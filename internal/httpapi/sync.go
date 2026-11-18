@@ -36,11 +36,11 @@ type syncStatus struct {
 }
 
 var syncMessages = map[string]string{
-	"upstream_unavailable": "Maloja could not be reached or did not respond successfully from Viewer.",
-	"upstream_not_ready":   "Maloja is responding, but its database is not ready.",
-	"upstream_auth":        "Maloja rejected the configured authentication.",
-	"upstream_contract":    "Maloja returned an incompatible response.",
-	"unstable_window":      "The Maloja history window did not settle.",
+	"upstream_unavailable": "The listening source could not be reached or did not respond successfully from Viewer.",
+	"upstream_not_ready":   "The source server is responding, but its database is not ready.",
+	"upstream_auth":        "The source server rejected the configured authentication.",
+	"upstream_contract":    "The source server returned an incompatible response.",
+	"unstable_window":      "The listening history window did not settle.",
 	"store_unavailable":    "The local history store is unavailable.",
 }
 
@@ -131,7 +131,7 @@ func (a api) runSync(w http.ResponseWriter, r *http.Request, _ url.Values) {
 		accepted = a.source.Sync.RequestSync()
 	}
 	if !accepted {
-		writeError(w, http.StatusConflict, "sync_busy", "A sync is already queued, running, or waiting for Maloja to allow a retry.")
+		writeError(w, http.StatusConflict, "sync_busy", "A sync is already queued, running, or waiting for the source server to allow a retry.")
 		return
 	}
 	writeJSON(w, http.StatusAccepted, struct {

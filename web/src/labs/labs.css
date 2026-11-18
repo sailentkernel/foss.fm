@@ -76,7 +76,6 @@
 .experiment-wall { width:min(100%,381px); display:flex; align-items:center; justify-content:center; gap:clamp(7px,1.1vw,14px); }
 :where([data-interface-style="classic"]) .experiment-wall-print { width:30%; max-width:116px; min-width:0; padding:4px; background:var(--bg); box-shadow:0 1px 3px #0002; }
 :where([data-interface-style="material"]) .experiment-wall-print { width:30%; max-width:116px; min-width:0; padding:5px; background:var(--bg); border-radius:var(--radius-small); box-shadow:var(--cover-shadow); }
-:where([data-interface-style="material"]) .experiment-wall-print > :is(.sleeve-fallback,.artwork-image) { border-radius:4px; }
 .experiment-wall-print:nth-child(2) { margin-top:22px; }
 .experiment-wall-print > .sleeve-fallback { background:var(--print-color); color:var(--print-ink); }
 .experiment-wall-print .sleeve-fallback small { display:none; }
@@ -143,7 +142,7 @@
 .quilt-records { display:grid; grid-template-columns:repeat(var(--quilt-columns),minmax(0,1fr)); gap:var(--poster-gap); }
 .quilt-record { min-width:0; }
 .quilt-record > span:not(.sleeve-fallback) { display:block; padding:9px 0 2px; }
-.quilt-record > img,.quilt-record > .sleeve-fallback { width:100%; aspect-ratio:1; }
+.quilt-record > :is(img,.sleeve-fallback) { width:100%; aspect-ratio:1; clip-path:inset(0); }
 .quilt-record .sleeve-fallback small { display:none; }
 .quilt-record strong,.quilt-record small { display:block; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 .quilt-record small { font-size:10px; opacity:.75; margin-top:3px; }
@@ -188,7 +187,6 @@
 .bubble-breakdown h2 { font-size:18px; margin-bottom:15px; }
 .bubble-share-row { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
 .bubble-share-row > a { width:32px; flex-shrink:0; }
-.bubble-share-row .artwork-image,.bubble-share-row .sleeve-fallback { border-radius:50%; }
 .bubble-share-row .sleeve-fallback b { font-size:12px; }
 .bubble-share-row .sleeve-fallback small { display:none; }
 .bubble-share-row > span:nth-child(2) { flex:1; min-width:0; }
@@ -202,8 +200,6 @@
 .wall-limit-label { display:flex; gap:8px; align-items:center; }
 .artist-poster-wall { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:22px; }
 .artist-poster { display:block; min-width:0; }
-:where([data-interface-style="classic"]) .artist-poster > .artwork-image, :where([data-interface-style="classic"]) .artist-poster > .sleeve-fallback { width:100%; aspect-ratio:1; object-fit:cover; border-radius:4px; }
-:where([data-interface-style="material"]) .artist-poster > .artwork-image, :where([data-interface-style="material"]) .artist-poster > .sleeve-fallback { width:100%; aspect-ratio:1; object-fit:cover; border-radius:var(--radius-large); }
 .artist-poster .sleeve-fallback small { display:none; }
 .artist-poster > div { display:flex; align-items:baseline; gap:10px; padding:12px 0; }
 .wall-rank { font-size:11px; color:var(--muted); }

@@ -23,21 +23,21 @@ function enterPassword(password: string) {
 
 it("shows remaining password characters and changes the meter as requirements are met", () => {
   registration();
-  expect(document.title).toBe("Create account — Maloja Viewer");
+  expect(document.title).toBe("Create account — Viewer");
   const meter = screen.getByRole("meter", { name: "Password requirements" });
   expect(meter).toHaveAttribute("aria-valuenow", "0");
-  expect(meter).toHaveAttribute("aria-valuetext", "Use at least 15 characters");
-  enterPassword("a few");
-  expect(meter).toHaveAttribute("aria-valuetext", "10 more characters needed");
+  expect(meter).toHaveAttribute("aria-valuetext", "Use at least 8 characters");
+  enterPassword("abc");
+  expect(meter).toHaveAttribute("aria-valuetext", "5 more characters needed");
   expect(meter.closest(".auth-password-meter")).toHaveAttribute("data-state", "short");
-  enterPassword("a few more");
+  enterPassword("a few");
   expect(meter.closest(".auth-password-meter")).toHaveAttribute("data-state", "almost");
-  enterPassword("a few more words");
-  expect(meter).toHaveAttribute("aria-valuenow", "15");
+  enterPassword("8-char!!");
+  expect(meter).toHaveAttribute("aria-valuenow", "8");
   expect(meter).toHaveAttribute("aria-valuetext", "Length requirement met");
   expect(meter.closest(".auth-password-meter")).toHaveAttribute("data-state", "ready");
-  enterPassword("short");
-  expect(meter).toHaveAttribute("aria-valuenow", "5");
+  enterPassword("abc");
+  expect(meter).toHaveAttribute("aria-valuenow", "3");
   expect(meter.closest(".auth-password-meter")).toHaveAttribute("data-state", "short");
 });
 
@@ -46,9 +46,9 @@ it("matches the server's Unicode character count and UTF-8 byte boundary", async
   vi.stubGlobal("fetch", fetcher);
   registration();
   const meter = screen.getByRole("meter");
-  enterPassword("🎵".repeat(14));
+  enterPassword("🎵".repeat(7));
   expect(meter).toHaveAttribute("aria-valuetext", "1 more character needed");
-  enterPassword("🎵".repeat(15));
+  enterPassword("🎵".repeat(8));
   expect(meter).toHaveAttribute("aria-valuetext", "Length requirement met");
   enterPassword("🎵".repeat(128));
   expect(meter).toHaveAttribute("aria-valuetext", "Length requirement met");
@@ -70,10 +70,10 @@ it("keeps invalid registration local and focuses the field that needs fixing", (
   fireEvent.change(screen.getByLabelText("Username"), { target: { value: ".listener" } });
   expect(screen.getByText("Start with a letter or number.")).toBeVisible();
   fireEvent.change(screen.getByLabelText("Username"), { target: { value: "fixture-listener" } });
-  enterPassword("short");
+  enterPassword("abc");
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
   expect(screen.getByLabelText("Password", { exact: true })).toHaveFocus();
-  expect(screen.getByText("10 more characters needed")).toBeVisible();
+  expect(screen.getByText("5 more characters needed")).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -84,7 +84,7 @@ it("submits a valid passphrase and attaches a taken-username response to the use
   vi.stubGlobal("fetch", fetcher);
   registration();
   fireEvent.change(screen.getByLabelText("Username"), { target: { value: "fixture-listener" } });
-  enterPassword("a few unrelated words");
+  enterPassword("8-char!!");
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
   await screen.findByText("That username is taken. Try another.");
   expect(fetcher).toHaveBeenCalledOnce();
@@ -100,7 +100,7 @@ it("reveals a password on request and resets it when changing auth modes", async
   expect(screen.getByLabelText("Password", { exact: true })).toHaveAttribute("type", "text");
   location.hash = "#login";
   await screen.findByRole("heading", { name: "Sign in to Viewer" });
-  expect(document.title).toBe("Sign in — Maloja Viewer");
+  expect(document.title).toBe("Sign in — Viewer");
   expect(screen.getByLabelText("Password", { exact: true })).toHaveValue("");
   expect(screen.getByLabelText("Password", { exact: true })).toHaveAttribute("type", "password");
   expect(screen.queryByRole("meter")).toBeNull();

@@ -1,0 +1,140 @@
+import { memo, useEffect, useMemo, useState } from "react";
+import { get } from "../api/client";
+import type { Velocity as VelocityResponse } from "../api/client";
+import { fmt } from "../components/Listening";
+import { label, shift } from "../model";
+import { artistURL, datesBetween, palette } from "./model";
+
+export function Velocity({ today, zone, revision }: { today: string; zone: string; revision?: number }) {
+  const [preset, setPreset] = useState("365");
+  const [from, setFrom] = useState(() => shift(today, -29));
+  const [through, setThrough] = useState(today);
+  const end = preset === "custom" ? (/^\d{4}-\d{2}-\d{2}$/.test(through) && through <= today ? shift(through, 1) : "") : shift(today, 1);
+  const start = preset === "custom" ? from : shift(end, -Number(preset));
+  const valid = !!start && !!end && start < end && (Date.parse(end) - Date.parse(start)) <= 366 * 86400000;
+  const range = useMemo(() => ({ start_date: start, end_date: end, timezone: zone }), [start, end, zone]);
+  const dates = useMemo(() => valid ? datesBetween(start, end) : [], [start, end, valid]);
+  const rangeKey = JSON.stringify(range);
+  const [base, setBase] = useState<{ key: string; data?: VelocityResponse; error?: string }>();
+  const [selection, setSelection] = useState<string[]>();
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    if (!valid) return;
+    const controller = new AbortController();
+    void get<VelocityResponse>("stats/velocity", range, controller.signal).then((data) => {
+      if (!controller.signal.aborted) setBase({ key: rangeKey, data });
+    }).catch((error: Error) => {
+      if (!controller.signal.aborted) setBase({ key: rangeKey, error: error.message });
+    });
+    return () => controller.abort();
+  }, [range, rangeKey, valid, revision, retry]);
+
+  const baseResult = base?.key === rangeKey ? base : undefined;
+  const choices = baseResult?.data?.artists;
+  const names = selection ?? baseResult?.data?.series.map(({ artist }) => artist) ?? [];
+  const requested = selection ? JSON.stringify([...new Set(selection.filter(Boolean))]) : "";
+  const seriesKey = rangeKey + requested;
+  const [result, setResult] = useState<{ key: string; data?: VelocityResponse; error?: string }>();
+  useEffect(() => {
+    if (!valid || !requested || requested === "[]") return;
+    const controller = new AbortController();
+    void get<VelocityResponse>("stats/velocity", { ...range, artists: requested }, controller.signal).then((data) => {
+      if (!controller.signal.aborted) setResult({ key: seriesKey, data });
+    }).catch((error: Error) => {
+      if (!controller.signal.aborted) setResult({ key: seriesKey, error: error.message });
+    });
+    return () => controller.abort();
+  }, [range, seriesKey, valid, requested, revision, retry]);
+
+  const seriesResult = result?.key === seriesKey ? result : undefined;
+  const series = selection ? seriesResult?.data?.series : baseResult?.data?.series;
+  const error = baseResult?.error || seriesResult?.error;
+  const options = useMemo(() => [...new Set([...(choices ?? []), ...(selection ?? []).filter(Boolean)])]
+    .map((name) => <option key={name}>{name}</option>), [choices, selection]);
+
+  return <section className="velocity-studio">
+    <div className="velocity-period">
+      <label className="lab-field">Timeframe
+        <select value={preset} onChange={(event) => setPreset(event.target.value)}>
+          <option value="7">Last 7 days</option><option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option><option value="365">Last 365 days</option>
+          <option value="custom">Custom dates</option>
+        </select>
+      </label>
+      {preset === "custom" && <>
+        <label className="lab-field">From<input type="date" max={today} value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+        <label className="lab-field">Through<input type="date" max={today} value={through} onChange={(event) => setThrough(event.target.value)} /></label>
+      </>}
+    </div>
+    {!valid ? <p className="lab-empty">Choose a period of 1–366 calendar days.</p> : error ?
+      <p role="alert" className="notice">{error} <button className="text-link" onClick={() => {
+        setBase(undefined);
+        setResult(undefined);
+        setRetry((value) => value + 1);
+      }}>Retry</button></p> :
+      !choices ? <p role="status" className="scope-note">Loading artist totals…</p> :
+      !choices.length && !selection ? <p className="lab-empty">No imported plays in this period.</p> : <>
+        <div className="velocity-selectors">{[0, 1, 2].map(i => <label className="lab-field" key={i}>
+          Artist {i + 1}
+          <select value={names[i] ?? ""} onChange={event => {
+            const next = [names[0] ?? "", names[1] ?? "", names[2] ?? ""];
+            next[i] = event.target.value;
+            setSelection(next);
+          }}><option value="">None</option>{options}</select>
+        </label>)}</div>
+        <VelocityTrend key={rangeKey} dates={dates} series={series} hasSelection={requested !== "[]"} />
+      </>}
+  </section>;
+}
+
+function VelocityTrend({ dates, series, hasSelection }: {
+  dates: string[]; series?: VelocityResponse["series"]; hasSelection: boolean;
+}) {
+  const [day, setDay] = useState<number>();
+  const index = day ?? dates.length - 1;
+
+  if (!hasSelection) return <p className="lab-empty">Choose an artist to see their plays.</p>;
+  if (!series) return <p role="status" className="scope-note">Loading artist totals…</p>;
+  return <>
+    <div className="velocity-chart-frame">
+      <div className="canvas-toolbar"><span>Cumulative plays</span><output>{label(dates[index], true)}</output></div>
+      <div className="velocity-readouts">{series.map((line, i) => <div className="velocity-readout" key={line.artist}>
+        <a href={artistURL(line.artist)}><i style={{ background: palette[i] }}/>{line.artist}</a>
+        <strong>{fmt(line.values[index] ?? 0)} <small>plays</small></strong>
+      </div>)}</div>
+      <Chart series={series} dates={dates} index={index} />
+      <div className="velocity-scrubber">
+        <label htmlFor="velocity-day">Inspect day</label>
+        <input id="velocity-day" type="range" min="0" max={dates.length - 1} value={index}
+          aria-valuetext={label(dates[index], true)} onChange={event => setDay(Number(event.target.value))} />
+      </div>
+    </div>
+    <p className="lab-footnote">Every credited artist receives a play, including collaborations.</p>
+  </>;
+}
+
+const Chart = memo(function Chart({ series, dates, index }: {
+  series: VelocityResponse["series"]; dates: string[]; index: number;
+}) {
+  const { max, x, y, paths } = useMemo(() => {
+    const max = Math.max(1, ...series.map(({ values }) => values.at(-1) ?? 0));
+    const x = (i: number) => 54 + i / Math.max(1, dates.length - 1) * 886;
+    const y = (n: number) => 250 - n / max * 210;
+    const paths = series.map(({ values }) => values.map((value, i) => x(i) + "," + y(value)).join(" "));
+    return { max, x, y, paths };
+  }, [series, dates.length]);
+  return <svg className="velocity-visual" viewBox="0 0 980 290" role="img" aria-label="Cumulative artist plays">
+    {[...new Set([0, Math.floor(max / 2), max])].map(value => <g key={value}>
+      <line className="lab-grid-line" x1="54" x2="940" y1={y(value)} y2={y(value)} />
+      <text className="lab-axis" x="46" y={y(value) + 4} textAnchor="end">{fmt(value)}</text>
+    </g>)}
+    {series.map((line, i) => <g key={line.artist}>
+      <polyline fill="none" stroke={palette[i]} strokeWidth="3" points={paths[i]} />
+      <circle cx={x(index)} cy={y(line.values[index] ?? 0)} r="5" fill={palette[i]} />
+    </g>)}
+    <line className="velocity-guide" x1={x(index)} x2={x(index)} y1="20" y2="250" />
+    <text className="lab-axis" x="54" y="280">{label(dates[0])}</text>
+    {dates.length > 1 && <text className="lab-axis" x="940" y="280" textAnchor="end">{label(dates.at(-1)!)}</text>}
+  </svg>;
+});

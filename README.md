@@ -1,4 +1,4 @@
-# Maloja Viewer
+# Viewer
 
 A self-hosted dashboard for exploring Maloja listening history. The Go backend
 imports Maloja history into SQLite and serves the dashboard API. The React and
@@ -15,16 +15,17 @@ Run `docker compose up --build` and open Viewer at
 the Maloja URL reachable from Viewer and the source timezone. **Test connection**
 checks Maloja's readiness and scrobbles API. Empty histories pass the check.
 
-**Settings → Account** lets you upload or remove your profile picture and sign
-out. Viewer remembers the browser for 30 days from each sign-in and then asks
-you to sign in again. Each account manages its own Maloja server, optional
-HTTPS Basic credentials, timezone, sync interval, history, and artwork.
+New user passwords must be at least **8 characters**. Use **View profile** to
+open your private profile and **Edit profile** to update your bio or picture.
+Sign out from **Preferences → Account**. Viewer remembers the browser for
+30 days from each sign-in. Each account manages its own listening source,
+optional HTTPS Basic credentials, timezone, sync interval, history, and artwork.
 
-**Import history from** sets the oldest source-local day to scan. Leave it
-blank to import all available Maloja history. Overview opens after the first
-date window commits. It defaults to **Lifetime**, which shows all imported
-plays as backfill runs. Choose a shorter timeframe or custom dates from the
-dropdown. Unscanned dates are marked in the activity charts and calendar.
+Viewer automatically finds the first available play and imports all available
+history. Overview opens after the first date window commits and defaults to
+**Lifetime**, which shows committed plays as older history is imported. You can
+also pick a shorter timeframe or custom dates. The activity charts and calendar
+mark unscanned dates.
 
 **Total listening time** uses recorded time when supplied, estimates missing
 durations from Maloja's track lengths, and reports plays for which neither value
@@ -89,7 +90,7 @@ bind for local use. [Environment example](.env.example)
 
 ### Upgrade a single-account installation
 
-Register your account and open the initial **Connect to Maloja** screen to
+Register your account and open the initial **Connect your listening source** screen to
 create its blank history database. Use a fresh account if you want to copy
 legacy history. Stop Viewer and back up its volume. On the host with that
 volume mounted, read the destination account ID from `${DATABASE_PATH}.accounts/accounts.db`
@@ -101,7 +102,7 @@ Copy any old `<database>.source-<hash>.db` files there as
 `history.db.source-<hash>.db` using the same backup method. Keep the original
 files and make sure the copies are writable by Viewer. Start Viewer, sign in,
 and save the owner's source settings once to schedule sync. Re-enter any
-Maloja Basic credentials in Settings. A new account starts with its own blank
+HTTP Basic credentials in Preferences. A new account starts with its own blank
 configuration.
 
 ## Sync and artwork
@@ -188,18 +189,19 @@ Open http://localhost:5173. Vite proxies relative `/api/v1` requests to Go on
 from the repository root so it can serve `web/dist`. `docker compose up --build`
 builds both components automatically.
 
-The overview, history, search, profiles, artist map, and calendar use committed
-Maloja history. Artist and album profiles link to filtered listening history.
-The artist map links artists credited together on an imported listen.
+Use **Search** to find artists, albums, and songs across imported history.
+Filter by result type and sort by play count or name. The Overview also lets
+you look up artists directly. Artist, album, and song pages link to filtered
+listening history. **Albums** in the navigation opens the full album library.
 
-Use Preferences to change the navigation layout, appearance, and display
-timezone, or to manage your Maloja source and Viewer account.
+Use **Preferences** to change the navigation layout, choose shapes for artist
+photos and album covers, set the display timezone, and manage your connection.
 
 **Labs** collects Activity history, Album quilt (with PNG export), Artist
 velocity, Listening grid, Artist bubbles, Artist wall, and Artist map. Each tool
 uses the current account's imported listening history and cached artwork. The
 activity calendar has its own 3, 6, or 12 month range; Listening grid has a month
-picker. Artist velocity shows at most the latest 366 days of the selected period.
+picker. Artist Velocity supports quick date ranges and custom periods up to 366 days.
 Existing `#atlas` bookmarks still open Artist map inside Labs.
 
 The overview shows your username and profile picture. Select the picture or

@@ -10,7 +10,9 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sailentkernel/maloja-viewer/internal/accounts"
 )
@@ -121,7 +123,7 @@ func (a api) credentials(w http.ResponseWriter, r *http.Request, register bool) 
 		writeError(w, http.StatusConflict, "username_unavailable", "Choose a different username.")
 	case errors.Is(err, accounts.ErrInvalid):
 		if register {
-			invalidQuery(w, "Use a 3–32 character username with letters, numbers, dots, underscores or hyphens, starting with a letter or number. Use a password of at least 15 characters and at most 512 bytes.")
+			invalidQuery(w, "Use a 3–32 character username with letters, numbers, dots, underscores or hyphens, starting with a letter or number. Use a password of at least 8 characters and at most 512 bytes.")
 		} else {
 			writeError(w, http.StatusUnauthorized, "invalid_credentials", "The username or password is incorrect.")
 		}
@@ -143,6 +145,28 @@ func (a api) register(w http.ResponseWriter, r *http.Request, _ url.Values) {
 
 func (a api) me(w http.ResponseWriter, _ *http.Request, _ url.Values) {
 	writeJSON(w, http.StatusOK, a.profile)
+}
+
+func (a api) saveBio(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	if !a.limit(w, r, accounts.Limit{Key: "bio:" + a.profile.ID, Window: time.Minute, Max: 12}) {
+		return
+	}
+	var input struct {
+		Bio *string `json:"bio"`
+	}
+	if !readJSON(w, r, 8192, &input) {
+		return
+	}
+	if input.Bio == nil || utf8.RuneCountInString(*input.Bio) > 500 {
+		invalidQuery(w, "Enter a bio of up to 500 characters.")
+		return
+	}
+	profile, err := a.accounts.Store.PutBio(r.Context(), a.profile.ID, strings.TrimSpace(*input.Bio))
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, profile)
 }
 
 func (a api) logout(w http.ResponseWriter, r *http.Request, _ url.Values) {
@@ -198,14 +222,12 @@ func (a api) saveAvatar(w http.ResponseWriter, r *http.Request, _ url.Values) {
 			return
 		}
 	}
-	version, err := a.accounts.Store.PutAvatar(r.Context(), a.profile.ID, mime, data)
+	profile, err := a.accounts.Store.PutAvatar(r.Context(), a.profile.ID, mime, data)
 	if err != nil {
 		unavailable(w)
 		return
 	}
-	a.profile.AvatarVersion = version
-	a.profile.HasAvatar = len(data) > 0
-	writeJSON(w, http.StatusOK, a.profile)
+	writeJSON(w, http.StatusOK, profile)
 }
 
 func cleanAvatar(data []byte) ([]byte, string) {

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { get, APIError, setSessionAccount } from "./api/client";
 import type { Profile, Settings, SyncStatus } from "./api/client";
-import { AccountSettings } from "./components/Account";
+import { AccountSettings, ListenerProfile } from "./components/Account";
 import { SignIn } from "./components/Auth";
 import { ErrorPage, isPageError, LoadFailure } from "./components/ErrorPage";
 import { useAppearance } from "./components/Preferences";
@@ -107,6 +107,15 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
   const [pollVersion, setPollVersion] = useState(0);
   const refresh = useCallback(() => setPollVersion((version) => version + 1), []);
   const sourceID = settings?.source_id;
+  const [setupRoute, setSetupRoute] = useState(() => location.hash);
+  const configured = settings?.configured;
+  useEffect(() => {
+    if (configured) return;
+    const readHash = () => setSetupRoute(location.hash);
+    readHash();
+    window.addEventListener("hashchange", readHash);
+    return () => window.removeEventListener("hashchange", readHash);
+  }, [configured]);
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
@@ -169,12 +178,14 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
         <SeasonalCorners season={appearance.season} />
         <section className="setup-card">
           <Brand />
-          {settings ? (
+          {settings && (setupRoute === "#profile" || setupRoute === "#edit-profile") ?
+            <><ListenerProfile profile={profile} editing={setupRoute === "#edit-profile"} onProfile={onProfile} season={appearance.season} />
+              <a className="text-link" href="#overview">Back to setup</a></> : settings ? (
             <>
-              <h1>Connect to Maloja</h1>
+              <h1>Connect your listening source</h1>
               <SourceForm settings={settings} onSaved={saved} />
               {profile.is_admin && <a className="settings-link" href="/admin">Administration</a>}
-              <div className="setup-account"><AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} season={appearance.season} /></div>
+              <div className="setup-account"><AccountSettings profile={profile} onSignOut={onSignOut} /></div>
             </>
           ) : <p role="status">Loading Viewer settings…</p>}
         </section>

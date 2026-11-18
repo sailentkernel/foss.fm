@@ -105,7 +105,19 @@ func (v *Viewer) restore(ctx context.Context) error {
 		err = errors.New("the selected source's history database is missing its settings")
 	}
 	if err == nil {
-		err = v.activate(db, v.savedSettings(*id, saved))
+		settings := v.savedSettings(*id, saved)
+		if v.namespace != "" && settings.StartDate != nil {
+			// Retire the former date preference without changing the committed coverage.
+			settings.StartDate = nil
+			checkpoint, loadErr := db.LoadSyncCheckpoint(ctx)
+			err = loadErr
+			if err == nil {
+				err = db.SaveSource(ctx, *id, settings.storeSettings(), checkpoint.ImportStartAt)
+			}
+		}
+		if err == nil {
+			err = v.activate(db, settings)
+		}
 	}
 	if err != nil {
 		v.closeHistory(db)
@@ -203,13 +215,13 @@ func (v *Viewer) savedSettings(id store.SourceIdentity, saved *store.SourceSetti
 func (v *Viewer) validateMaloja(base *url.URL, auth *maloja.Credentials) error {
 	if v.transport != nil {
 		if addr, err := netip.ParseAddr(base.Hostname()); err == nil && !maloja.AllowedAddress(addr, v.config.MalojaAllowedNetworks) {
-			return &InputError{"This Maloja network address is blocked by the server's network policy."}
+			return &InputError{"This network address is blocked by the server's network policy."}
 		}
 	}
 	if auth != nil && ((auth.Username == "") != (auth.Password == "") ||
 		(auth.Username != "" && (base.Scheme != "https" || strings.ContainsAny(auth.Username, ":\r\n") ||
 			strings.ContainsAny(auth.Password, "\r\n") || len(auth.Username) > 256 || len(auth.Password) > 1024))) {
-		return &InputError{"Maloja Basic authentication requires both fields and an HTTPS server URL."}
+		return &InputError{"HTTP Basic authentication requires both fields and an HTTPS server URL."}
 	}
 	return nil
 }
@@ -262,7 +274,7 @@ func (v *Viewer) save(ctx context.Context, settings Settings, prepare func() err
 	}
 	zone, err := calendar.LoadSourceZone(strings.TrimSpace(settings.Timezone))
 	if err != nil {
-		return &InputError{"Enter the Maloja timezone as UTC, an IANA name such as Europe/Helsinki, or a fixed offset such as +02:00."}
+		return &InputError{"Enter the source timezone as UTC, an IANA name such as Europe/Helsinki, or a fixed offset such as +02:00."}
 	}
 	settings.URL, settings.Timezone = base.String(), zone.String()
 	defaultFloor, requested, err := importFloor(zone, settings.StartDate)
@@ -484,7 +496,7 @@ func (v *Viewer) startSync(source *Source) {
 		interval = v.config.SyncInterval
 	}
 	source.Sync = syncer.New(source.DB, source.client, source.zone, interval)
-	source.Sync.ConfigureMetadata(source.DB, source.client, source.Settings.StartDate == nil)
+	source.Sync.ConfigureMetadata(source.DB, source.client, v.namespace != "" || source.Settings.StartDate == nil)
 	source.stopSync = func() {}
 	if v.run {
 		source.stopSync = runWorker(v.ctx, source.Sync.Run)

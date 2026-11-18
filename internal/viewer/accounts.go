@@ -164,6 +164,7 @@ func (a *Accounts) release(id string, item *entry) {
 }
 
 func (a *Accounts) SaveSettings(ctx context.Context, v *Viewer, id string, settings Settings, now time.Time) error {
+	settings.StartDate = nil
 	err := v.save(ctx, settings, func() error {
 		return a.Store.ScheduleSettings(ctx, id, now)
 	})

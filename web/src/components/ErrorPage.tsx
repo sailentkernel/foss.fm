@@ -25,7 +25,7 @@ export function ErrorPage({ status, message, onRetry }: {
   const [heading, description] = errors[status];
   useEffect(() => {
     const previous = document.title;
-    document.title = `${heading} · Maloja Viewer`;
+    document.title = `${heading} · Viewer`;
     return () => { document.title = previous; };
   }, [heading]);
 

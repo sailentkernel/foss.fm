@@ -34,6 +34,10 @@ func (w *Worker) ScheduledTurn(ctx context.Context, pollDue bool) (polled, backf
 			}
 			if w.refreshMetadata != nil {
 				w.refreshMetadata(ctx, now)
+				checkpoint, err = w.db.LoadSyncCheckpoint(ctx)
+				if err != nil {
+					return false, false, storeFailure()
+				}
 			}
 			job := w.poll(checkpoint, now)
 			for index := 0; index < 2; index++ {

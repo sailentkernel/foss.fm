@@ -329,12 +329,16 @@ func (w *Worker) beginPoll(ctx context.Context, checkpoint store.Checkpoint, now
 		if checkpoint.Coverage.To != nil && now.Unix()+1 < *checkpoint.Coverage.To {
 			return nil, nil
 		}
-		plan := w.poll(checkpoint, now)
 		err := w.begin(ctx, true)
 		if err == nil {
 			if w.refreshMetadata != nil {
 				w.refreshMetadata(ctx, now)
+				checkpoint, err = w.db.LoadSyncCheckpoint(ctx)
+				if err != nil {
+					return nil, storeFailure()
+				}
 			}
+			plan := w.poll(checkpoint, now)
 			return &plan, nil
 		}
 		if err := w.retry(ctx, err, true, &delay); err != nil {
