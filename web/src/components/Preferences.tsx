@@ -1,17 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { legacyThemes, seasonalThemes } from "../themes";
 import type { Season } from "../themes";
 
 const palettes = {
-  maloja: { label: "Maloja", light: ["#ffffff", "#272727", "#444444"], dark: ["#242424", "#eeeeee", "#d8d8d8"] },
+  maloja: { label: "Maloja", light: ["#f8f7ff", "#1b1b29", "#4e58a5"], dark: ["#14151e", "#e7e5f2", "#bdc3ff"] },
   gruvbox: { label: "Gruvbox", light: ["#fbf1c7", "#3c3836", "#076678"], dark: ["#282828", "#ebdbb2", "#83a598"] },
   nord: { label: "Nord", light: ["#eceff4", "#2e3440", "#426780"], dark: ["#2e3440", "#eceff4", "#88c0d0"] },
   catppuccin: { label: "Catppuccin", light: ["#eff1f5", "#4c4f69", "#8839ef"], dark: ["#1e1e2e", "#cdd6f4", "#cba6f7"] },
   everforest: { label: "Everforest", light: ["#f3f3df", "#414a3e", "#48683a"], dark: ["#2d353b", "#d3c6aa", "#a7c080"] },
 };
 const allPalettes = { ...palettes, ...seasonalThemes };
+const classicMaloja = { light: ["#ffffff", "#272727", "#444444"], dark: ["#242424", "#eeeeee", "#d8d8d8"] };
 const fonts = {
-  system: ["System sans", "Arial, Helvetica, sans-serif"],
+  default: ["Interface default", ""],
+  system: ["System sans", "system-ui, sans-serif"],
   sans: ["DM Sans", "'DM Sans', sans-serif"],
   serif: ["Serif", "'DM Serif Display', Georgia, serif"],
   mono: ["Monospace", "'IBM Plex Mono', monospace"],
@@ -20,6 +22,7 @@ type Mode = "system" | "light" | "dark";
 type Palette = keyof typeof allPalettes;
 type Font = keyof typeof fonts;
 type Appearance = {
+  interfaceStyle: "material" | "classic";
   mode: Mode;
   palette: Palette | string;
   font: Font;
@@ -30,7 +33,7 @@ type Appearance = {
   accent: string;
 };
 const defaults: Appearance = {
-  mode: "light", palette: "maloja", font: "system", layout: "sidebar", nav: "#000000",
+  interfaceStyle: "material", mode: "system", palette: "maloja", font: "default", layout: "sidebar", nav: "",
   background: "", foreground: "", accent: "",
 };
 const modes: Mode[] = ["system", "light", "dark"];
@@ -50,7 +53,8 @@ function load(key: string): Appearance {
     const value = JSON.parse(stored(key + "appearance", "{}")) as Partial<Appearance>;
     return {
       ...defaults,
-      mode: value.mode && modes.includes(value.mode) ? value.mode : "light",
+      interfaceStyle: value.interfaceStyle === "classic" ? "classic" : defaults.interfaceStyle,
+      mode: value.mode && modes.includes(value.mode) ? value.mode : defaults.mode,
       palette: typeof value.palette === "string" ? value.palette : legacy || defaults.palette,
       font: value.font && Object.hasOwn(fonts, value.font) ? value.font : defaults.font,
       layout: value.layout === "top" ? "top" : "sidebar",
@@ -120,25 +124,28 @@ export function useAppearance(username?: string) {
   const legacy = legacyThemes.find((theme) => theme.id === value.palette);
   const season = Object.hasOwn(seasonalThemes, value.palette) ? value.palette as Season : undefined;
   const mode = legacy?.mode ?? (value.mode === "system" ? (systemDark ? "dark" : "light") : value.mode);
+  const classic = value.interfaceStyle === "classic";
+  const palette = Object.hasOwn(allPalettes, value.palette) ? allPalettes[value.palette as Palette] : palettes.maloja;
   const [bg, ink, accent] = legacy
     ? [legacy.colors.bg, legacy.colors.ink, legacy.colors.accent]
-    : (Object.hasOwn(allPalettes, value.palette) ? allPalettes[value.palette as Palette] : palettes.maloja)[mode];
+    : (classic && palette === palettes.maloja ? classicMaloja : palette)[mode];
   const colors = {
     background: value.background || bg,
     foreground: value.foreground || ink,
     accent: value.accent || accent,
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.themeMode = mode;
+    root.dataset.interfaceStyle = value.interfaceStyle;
     root.style.setProperty("--bg", colors.background);
     root.style.setProperty("--ink", colors.foreground);
     root.style.setProperty("--accent", colors.accent);
     root.style.setProperty("--accent-ink", contrastingInk(colors.accent));
     root.style.setProperty("--ui-font", fonts[value.font][1]);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors.background);
-  }, [mode, colors.background, colors.foreground, colors.accent, value.font]);
+  }, [mode, colors.background, colors.foreground, colors.accent, value.font, value.interfaceStyle]);
 
   function change(next: Partial<Appearance>) {
     const updated = { ...value, ...next };
@@ -147,7 +154,9 @@ export function useAppearance(username?: string) {
     // The signed-out screens have their own device appearance.
     keep("viewer:appearance", JSON.stringify(updated));
   }
-  return { value, change, colors, season, navigationColors: navigationColors(value.nav) };
+  const navigationColor = value.nav || (classic ? "#000000" : mix(colors.background, colors.accent, .93));
+  return { value, change, colors, season, navigationColor,
+    navigationColors: classic || value.nav ? navigationColors(navigationColor) : undefined };
 }
 
 export type AppearanceSettings = ReturnType<typeof useAppearance>;
@@ -170,23 +179,18 @@ function ColorField({ label, color, onChange }: { label: string; color: string; 
 }
 
 export function Preferences({ appearance }: { appearance: AppearanceSettings }) {
-  const { value, change, colors } = appearance;
+  const { value, change, colors, navigationColor } = appearance;
   return <>
-    <section className="preference-section" aria-labelledby="navigation-preferences">
-      <h2 id="navigation-preferences">Navigation</h2>
-      <label className="preference-row">Layout
-        <select value={value.layout} onChange={(event) => change({ layout: event.target.value === "top" ? "top" : "sidebar" })}>
-          <option value="sidebar">Sidebar</option><option value="top">Top navigation</option>
-        </select>
-      </label>
-      <div className="preference-row">Color
-        <ColorField label="Navigation color" color={value.nav} onChange={(nav) => change({ nav })} />
-      </div>
-      <button className="text-link" onClick={() => change({ nav: defaults.nav })}>Reset navigation color</button>
-    </section>
     <section className="preference-section" aria-labelledby="appearance-preferences">
       <h2 id="appearance-preferences">Appearance</h2>
-      <p>Choose your colors and type. Changes are saved on this device.</p>
+      <p>Changes are saved on this device.</p>
+      <label className="preference-row">Interface style
+        <select value={value.interfaceStyle} onChange={event => change({
+          interfaceStyle: event.target.value === "classic" ? "classic" : "material",
+        })}>
+          <option value="material">Material You</option><option value="classic">Classic</option>
+        </select>
+      </label>
       <div className="mode-control">
         <span id="theme-mode">Mode</span>
         <div className="theme-choices" role="group" aria-labelledby="theme-mode">
@@ -222,8 +226,21 @@ export function Preferences({ appearance }: { appearance: AppearanceSettings }) 
         {contrast(colors.background, colors.foreground) < 4.5 && <p role="status">Text and background have low contrast.</p>}
       </details>
       <button className="text-link" onClick={() => change({
-        mode: defaults.mode, palette: defaults.palette, font: defaults.font, accent: "", background: "", foreground: "",
+        interfaceStyle: defaults.interfaceStyle, mode: defaults.mode, palette: defaults.palette,
+        font: defaults.font, accent: "", background: "", foreground: "",
       })}>Reset appearance</button>
+    </section>
+    <section className="preference-section" aria-labelledby="navigation-preferences">
+      <h2 id="navigation-preferences">Navigation</h2>
+      <label className="preference-row">Layout
+        <select value={value.layout} onChange={(event) => change({ layout: event.target.value === "top" ? "top" : "sidebar" })}>
+          <option value="sidebar">{value.interfaceStyle === "classic" ? "Sidebar" : "Sidebar / bottom bar"}</option><option value="top">Top navigation</option>
+        </select>
+      </label>
+      <div className="preference-row">Color
+        <ColorField label="Navigation color" color={navigationColor} onChange={(nav) => change({ nav })} />
+      </div>
+      <button className="text-link" disabled={!value.nav} onClick={() => change({ nav: defaults.nav })}>Use theme color</button>
     </section>
   </>;
 }

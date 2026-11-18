@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Activity, Listen } from "../api/client";
 import { artists, duration, label, localDay, shift } from "../model";
@@ -6,6 +6,8 @@ import { albums, albumURL, artistURL, datesBetween, observedStreak, palette, col
 import type { Album, LabColors } from "./model";
 import { fmt } from "../components/Listening";
 import { Icon } from "../components/Shell";
+import type { IconName } from "../components/Shell";
+import { ExperimentPreview, previewData } from "./ExperimentPreview";
 import { FlameGallery, StreakFlame, flameStageFor, streakDays } from "./StreakFlame";
 import "./labs.css";
 export const labDefinitions: Record<string, {
@@ -45,40 +47,59 @@ type Props = {
     error?: ReactNode;
 };
 export function Labs(props: Props) {
-    const { experiment, rows, loaded, art } = props, records = albums(rows);
-    const quilt = <div className="featured-poster"><div className="featured-poster-heading"><span>On repeat</span><small>{label(props.range.start_date)} – {label(shift(props.range.end_date, -1))}</small></div><div>{records.slice(0, 6).map(record => <span key={record.key}>{art(record)}</span>)}</div><span className="featured-poster-footer">Maloja Viewer</span></div>;
-    if (!experiment)
-        return <><section className="lab-featured"><div className="lab-feature-copy"><h2>Album quilt</h2><p>Create and download an album grid.</p><a className="lab-primary" href="#labs/quilt">Open quilt editor</a></div><a className="lab-feature-art" href="#labs/quilt" aria-label="Open album quilt editor">{quilt}</a></section><section className="experiment-gallery" aria-label="More listening experiments">{Object.entries(labDefinitions).filter(([key]) => key !== "quilt").map(([key, lab]) => <a key={key} href={"#labs/" + key} className="experiment-link"><div className="experiment-preview"><Preview experiment={key} rows={rows} zone={props.zone}/></div><div className="experiment-caption"><span><h2>{lab.name}</h2><p>{lab.description}</p></span><Icon name="right"/></div></a>)}</section></>;
+    const { experiment, loaded } = props;
+    if (!experiment) return <LabGallery {...props} />;
     return <><div className="lab-toolbar"><a className="lab-back" href="#labs"><Icon name="left"/>All Labs</a><label className="lab-jump"><span className="screen-reader">Choose an experiment</span><select aria-label="Choose an experiment" value={experiment} onChange={e => { location.hash = "labs/" + e.target.value; }}>{Object.entries(labDefinitions).map(([key, lab]) => <option key={key} value={key}>{lab.name}</option>)}</select></label></div>
     {props.error ? props.error : experiment === "atlas" ? props.artistMap : !loaded ? <p role="status" className="scope-note">Loading imported history for this experiment…</p> : experiment === "quilt" ? <Quilt {...props}/> : experiment === "velocity" ? <Velocity {...props}/> : experiment === "activity" ? <ActivityHistory {...props}/> : experiment === "pixels" ? <PixelGrid {...props}/> : experiment === "bubbles" ? <Bubbles {...props}/> : <Wall {...props}/>}
   </>;
 }
-function Preview({ experiment, rows, zone }: {
-    experiment: string;
-    rows: Listen[];
-    zone: string;
-}) {
-    const ranked = artists(rows);
-    if (!rows.length)
-        return <span className="scope-note">Your listening, visualized</span>;
-    if (["activity", "pixels"].includes(experiment)) {
-        const counts = new Map<string, number>();
-        rows.forEach(row => { const day = localDay(row.played_at, zone); counts.set(day, (counts.get(day) ?? 0) + 1); });
-        const max = Math.max(...counts.values(), 1), values = [...counts.values()].slice(0, 70);
-        return <div className="activity-preview" aria-hidden="true" style={{ "--preview-weeks": Math.ceil(values.length / 7) } as CSSProperties}>
-            {values.map((count, i) => <i key={i} data-level={Math.ceil(count / max * 4)} />)}
-        </div>;
-    }
-    if (experiment === "velocity") {
-        const keys = rows.map(row => localDay(row.played_at, zone)).sort(), end = shift(keys.at(-1)!, 1), start = keys[0] > shift(end, -366) ? keys[0] : shift(end, -366), dates = datesBetween(start, end);
-        const series = ranked.slice(0, 3).map(artist => { const counts = new Map<string, number>(); rows.filter(row => row.artists.includes(artist.name)).forEach(row => { const day = localDay(row.played_at, zone); counts.set(day, (counts.get(day) ?? 0) + 1); }); let sum = 0; return { name: artist.name, values: dates.map(day => { sum += counts.get(day) ?? 0; return sum; }) }; });
-        const max = Math.max(1, ...series.flatMap(s => s.values));
-        return <svg viewBox="0 0 480 185" aria-hidden="true" className="experiment-lines">{series.map((s, i) => <polyline key={s.name} fill="none" stroke={palette[i]} strokeWidth="3" points={s.values.map((n, i) => `${20 + i / Math.max(1, dates.length - 1) * 440},${155 - n / max * 120}`).join(" ")}/>)}</svg>;
-    }
-    return <div className="live-lab-preview" aria-hidden="true">{ranked.slice(0, 5).map((artist, i) => <span key={artist.name} style={{
-        background: palette[i], borderRadius: experiment === "bubbles" ? "50%" : 4,
-        width: 48 + Math.sqrt(artist.plays / ranked[0].plays) * 48,
-    }}>{artist.name.split(/\s+/).slice(0, 2).map(w => w[0]).join("")}</span>)}</div>;
+const previewIcons: Record<string, IconName> = {
+    activity: "history", velocity: "overview", pixels: "calendar", bubbles: "artists", wall: "artists", atlas: "atlas",
+};
+
+function LabGallery({ rows, zone, loaded, range, art, artistArt, artistCredit }: Props) {
+    const records = useMemo(() => albums(rows).slice(0, 6), [rows]);
+    const previews = useMemo(() => previewData(rows, zone), [rows, zone]);
+    return <>
+        <section className="lab-featured">
+            <div className="lab-feature-copy">
+                <h2>Album quilt</h2>
+                <p>Create and download an album grid.</p>
+                <a className="lab-primary" href="#labs/quilt">Open quilt editor</a>
+            </div>
+            <a className="lab-feature-art" href="#labs/quilt" aria-label="Open album quilt editor">
+                <div className="featured-poster" aria-hidden="true">
+                    <div className="featured-poster-heading"><span>On repeat</span>
+                        {records.length > 0 && <small>{label(range.start_date)} – {label(shift(range.end_date, -1))}</small>}
+                    </div>
+                    <div className="featured-poster-covers">
+                        {records.map(record => <span key={record.key}>{art(record)}</span>)}
+                        {Array.from({ length: 6 - records.length }, (_, index) => <span key={index} />)}
+                    </div>
+                    <span className="featured-poster-footer">Maloja Viewer</span>
+                </div>
+            </a>
+        </section>
+        {loaded && !rows.length && <p className="lab-gallery-empty">No imported plays in this period.</p>}
+        <section className="experiment-gallery" aria-label="More listening experiments">
+            {Object.entries(labDefinitions).filter(([key]) => key !== "quilt").map(([key, lab]) => (
+                <div className="experiment-entry" key={key}>
+                    <a href={"#labs/" + key} className="experiment-link">
+                        <div className="experiment-preview" data-experiment={key} aria-hidden="true">
+                            {previews ? <ExperimentPreview experiment={key} data={previews} artistArt={artistArt} />
+                                : <span className="experiment-empty-icon"><Icon name={previewIcons[key]} /></span>}
+                        </div>
+                        <div className="experiment-caption">
+                            <div><h2>{lab.name}</h2><p>{lab.description}</p></div><Icon name="right" />
+                        </div>
+                    </a>
+                    {key === "wall" && previews && <div className="experiment-credits">
+                        {previews.ranked.slice(0, 3).map(({ name }) => <div key={name}>{artistCredit(name)}</div>)}
+                    </div>}
+                </div>
+            ))}
+        </section>
+    </>;
 }
 function Quilt({ rows, range, art, onAlbumSelection }: Props) {
     const [title, setTitle] = useState("On repeat"), [layout, setLayout] = useState("3x2"), [labels, setLabels] = useState(true), [order, setOrder] = useState("plays"), [gap, setGap] = useState(12), [background, setBackground] = useState("#ffffff"), [status, setStatus] = useState(""), [busy, setBusy] = useState(false);

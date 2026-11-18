@@ -107,13 +107,12 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
   return <div className="auth-screen">
     <header className="auth-header">
       <Brand href="/" />
-      <span>Your listening, in focus.</span>
     </header>
     <main className="auth-layout">
       <section className="auth-form-panel" aria-labelledby="auth-title">
         <div className="auth-intro">
           <h1 id="auth-title">{creating ? "Create your account" : admin ? "Administrator sign in" : "Sign in to Viewer"}</h1>
-          <p>{creating ? "A new way to look at the music you love." : admin ? "Manage your Viewer instance and its accounts." : "Welcome back. There’s more to rediscover."}</p>
+          <p>{creating ? "Set up a profile for your listening history." : admin ? "Manage your Viewer instance and its accounts." : "Open your listening history and stats."}</p>
         </div>
         <form className="auth-form" noValidate aria-busy={working} onSubmit={(event) => void submit(event)}>
           <div className="auth-field">
@@ -202,12 +201,12 @@ function ListeningPanel() {
     <div className="auth-record-scene" data-paused={paused}>
       <svg className="auth-record-art" viewBox="0 0 480 350" fill="none" aria-hidden="true">
         <g transform="rotate(-12 156 188)">
-          <rect x="35" y="67" width="244" height="244" rx="3" fill="#d4dfe0" />
-          <path d="M35 232 279 90v221H35Z" fill="#718e92" />
-          <circle cx="121" cy="156" r="52" fill="#eef1ed" />
-          <path d="M69 156a52 52 0 0 0 104 0Z" fill="#b7c9c8" />
-          <path d="M57 88h59M57 95h36" stroke="#4d6569" strokeWidth="3" />
-          <path d="M185 284h71" stroke="#e9efeb" strokeWidth="3" />
+          <rect x="35" y="67" width="244" height="244" rx="18" fill="var(--record-paper, var(--surface-low))" />
+          <path d="M35 231 253 104a17 17 0 0 1 26 15v174a18 18 0 0 1-18 18H53a18 18 0 0 1-18-18Z" fill="var(--record-print, var(--accent))" />
+          <circle cx="121" cy="156" r="52" fill="var(--record-illustration, var(--accent-soft))" />
+          <path d="M69 156a52 52 0 0 0 104 0Z" fill="var(--record-illustration-shadow, var(--surface-high))" />
+          <path d="M57 88h59M57 95h36" stroke="var(--record-sleeve-lines, var(--accent))" strokeLinecap="round" strokeWidth="3" />
+          <path d="M185 284h71" stroke="var(--record-sleeve-credit, var(--accent-ink))" strokeLinecap="round" strokeWidth="3" />
         </g>
         <circle cx="288" cy="188" r="132" fill="#000" opacity=".07" transform="translate(2 6)" />
         <g className="auth-vinyl-disc">
@@ -216,10 +215,9 @@ function ListeningPanel() {
             <circle key={r} cx="288" cy="184" r={r} stroke="#414143" strokeWidth=".7" />)}
           <path d="M212 82a127 127 0 0 1 147-4l-49 71-21 7-24-3Z" fill="#fff" opacity=".055" />
           <path d="M218 287a127 127 0 0 0 143 3l-52-74-22-6-20 6Z" fill="#fff" opacity=".055" />
-          <circle cx="288" cy="184" r="45" fill="#b84c3e" />
-          <circle cx="288" cy="184" r="38" stroke="#f4dfcc" strokeOpacity=".4" strokeWidth=".7" />
-          <text x="288" y="173" fill="#fff2df" textAnchor="middle" fontFamily="Arial, sans-serif" fontSize="11" fontWeight="700" letterSpacing="1">maloja</text>
-          <text x="288" y="202" fill="#fff2df" textAnchor="middle" fontFamily="Arial, sans-serif" fontSize="6" letterSpacing="1.5">YOUR COLLECTION</text>
+          <circle cx="288" cy="184" r="45" fill="var(--record-label, var(--accent))" />
+          <circle cx="288" cy="184" r="38" stroke="var(--record-label-ink, var(--accent-ink))" strokeOpacity=".4" strokeWidth=".7" />
+          <text x="288" y="173" fill="var(--record-label-ink, var(--accent-ink))" textAnchor="middle" fontSize="11" fontWeight="700">maloja</text>
           <circle cx="288" cy="184" r="4" fill="#e9e7e0" />
         </g>
         <circle cx="431" cy="52" r="15" fill="#d0d1ce" />
