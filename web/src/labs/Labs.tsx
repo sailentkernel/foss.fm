@@ -65,7 +65,9 @@ function Preview({ experiment, rows, zone }: {
         const counts = new Map<string, number>();
         rows.forEach(row => { const day = localDay(row.played_at, zone); counts.set(day, (counts.get(day) ?? 0) + 1); });
         const max = Math.max(...counts.values(), 1), values = [...counts.values()].slice(0, 70);
-        return <div className="activity-preview" aria-hidden="true">{values.map((count, i) => <i key={i} data-level={Math.ceil(count / max * 4)}/>)}</div>;
+        return <div className="activity-preview" aria-hidden="true" style={{ "--preview-weeks": Math.ceil(values.length / 7) } as CSSProperties}>
+            {values.map((count, i) => <i key={i} data-level={Math.ceil(count / max * 4)} />)}
+        </div>;
     }
     if (experiment === "velocity") {
         const keys = rows.map(row => localDay(row.played_at, zone)).sort(), end = shift(keys.at(-1)!, 1), start = keys[0] > shift(end, -366) ? keys[0] : shift(end, -366), dates = datesBetween(start, end);
@@ -73,7 +75,10 @@ function Preview({ experiment, rows, zone }: {
         const max = Math.max(1, ...series.flatMap(s => s.values));
         return <svg viewBox="0 0 480 185" aria-hidden="true" className="experiment-lines">{series.map((s, i) => <polyline key={s.name} fill="none" stroke={palette[i]} strokeWidth="3" points={s.values.map((n, i) => `${20 + i / Math.max(1, dates.length - 1) * 440},${155 - n / max * 120}`).join(" ")}/>)}</svg>;
     }
-    return <div className="live-lab-preview" aria-hidden="true">{ranked.slice(0, 5).map((artist, i) => <span key={artist.name} style={{ background: palette[i], borderRadius: experiment === "bubbles" ? "50%" : 4, width: 35 + Math.sqrt(artist.plays / ranked[0].plays) * 35, height: 35 + Math.sqrt(artist.plays / ranked[0].plays) * 35 }}>{artist.name.split(/\s+/).slice(0, 2).map(w => w[0]).join("")}</span>)}</div>;
+    return <div className="live-lab-preview" aria-hidden="true">{ranked.slice(0, 5).map((artist, i) => <span key={artist.name} style={{
+        background: palette[i], borderRadius: experiment === "bubbles" ? "50%" : 4,
+        width: 48 + Math.sqrt(artist.plays / ranked[0].plays) * 48,
+    }}>{artist.name.split(/\s+/).slice(0, 2).map(w => w[0]).join("")}</span>)}</div>;
 }
 function Quilt({ rows, range, art, onAlbumSelection }: Props) {
     const [title, setTitle] = useState("On repeat"), [layout, setLayout] = useState("3x2"), [labels, setLabels] = useState(true), [order, setOrder] = useState("plays"), [gap, setGap] = useState(12), [background, setBackground] = useState("#ffffff"), [status, setStatus] = useState(""), [busy, setBusy] = useState(false);
