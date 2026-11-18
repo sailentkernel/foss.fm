@@ -1,15 +1,19 @@
 import { useEffect, useState } from "react";
 import { avatarImage, send } from "../api/client";
 import type { Profile } from "../api/client";
+import type { Season } from "../themes";
+import { SeasonalAvatar } from "./SeasonalDecor";
 
 export function AccountSettings({
   profile,
   onProfile,
   onSignOut,
+  season,
 }: {
   profile: Profile;
   onProfile: (profile: Profile) => void;
   onSignOut: () => void;
+  season?: Season;
 }) {
   const [picture, setPicture] = useState("");
   const [working, setWorking] = useState(false);
@@ -70,8 +74,10 @@ export function AccountSettings({
     <section className="settings-panel account-settings">
       <h2>Account</h2>
       <div className="account-details">
-        {picture ? <img className="profile-picture" src={picture} alt="Your profile picture" /> :
-          <span className="profile-picture" aria-hidden="true">{profile.username.charAt(0).toUpperCase()}</span>}
+        <SeasonalAvatar season={season}>
+          {picture ? <img className="profile-picture" src={picture} alt="Your profile picture" /> :
+            <span className="profile-picture" aria-hidden="true">{profile.username.charAt(0).toUpperCase()}</span>}
+        </SeasonalAvatar>
         <div><strong>{profile.username}</strong><p>Private profile</p></div>
       </div>
       <form className="source-form" onSubmit={(event) => {

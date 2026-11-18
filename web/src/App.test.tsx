@@ -74,23 +74,16 @@ it("renders contract counts, null durations/metadata and cached data despite an 
   ).toBeTruthy();
   expect(await screen.findByText("Magnet Kites")).toBeTruthy();
   expect(screen.getByText("Duration unavailable")).toBeTruthy();
-  expect(within(screen.getByRole("region", { name: "Listening summary" })).getAllByRole("link")).toHaveLength(2);
+  const summary = within(screen.getByRole("region", { name: "Listening summary" }));
+  expect(summary.getAllByRole("link")).toHaveLength(2);
   expect(document.querySelectorAll("img")).toHaveLength(0);
-  const toggle = screen.getByRole("button", {
-    name: "Show listening time in minutes",
-  });
-  fireEvent.click(toggle);
-  expect(
-    screen.getByRole("button", { name: "Show listening time in hours" }),
-  ).toBeTruthy();
-  await waitFor(() =>
-    expect(document.querySelector(".stat-grid")?.textContent).toContain(
-      "6 min",
-    ),
-  );
-  expect(document.querySelector(".stat-grid")?.textContent).toContain(
-    "2 listens without duration",
-  );
+  expect(summary.getByText("6 min")).toBeTruthy();
+  const disclosure = summary.getByLabelText("Listening time details");
+  const details = disclosure.closest("details");
+  expect(details?.open).toBe(false);
+  fireEvent.click(disclosure);
+  expect(details?.open).toBe(true);
+  expect(summary.getByText("2 listens without duration")).toBeTruthy();
 });
 
 it("tests and saves a blank installation, then opens history during backfill", async () => {
@@ -187,7 +180,7 @@ it("renders a failed live API as an error, never fixture counts or albums", asyn
   );
   render(<App />);
   expect((await screen.findAllByRole("alert")).length).toBeGreaterThan(0);
-  expect(document.querySelector(".stat-grid")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Listening summary" })).toBeNull();
   expect(document.body.textContent).not.toContain("In Rainbows");
 });
 
@@ -206,10 +199,11 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
     if (path === "stats/comparison") comparisons();
     if (path === "stats/overview") {
       overviewRanges.push(params);
+      const isRecent = params.get("start_date") !== "2022-01-01";
       return json({
         range,
         totals: { plays: 2, unique_artists: 1, unique_tracks: 2, known_duration_seconds: 0,
-          plays_with_duration: 0, plays_without_duration: 2, estimated_duration_seconds: 180, plays_with_estimated_duration: 1 },
+          plays_with_duration: 0, plays_without_duration: 2, estimated_duration_seconds: isRecent ? 3900 : 180, plays_with_estimated_duration: 1 },
       });
     }
     return json(defaults[path]);
@@ -217,9 +211,10 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
   render(<App />);
   const timeframe = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Timeframe" });
   expect(timeframe.value).toBe("lifetime");
-  await screen.findByText("Listening time");
-  expect(document.querySelector(".time-stat")?.textContent).toContain("≈ 0 h 3 min");
-  expect(screen.getByText(/1 estimated from track length · 1 listen without duration/)).toBeTruthy();
+  expect(await screen.findByText("≈ 3 min")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Listening time details"));
+  expect(screen.getByText("1 estimated from track length")).toBeTruthy();
+  expect(screen.getByText("1 listen without duration")).toBeTruthy();
   expect(overviewRanges[0].get("start_date")).toBe("2022-01-01");
   expect(overviewRanges[0].get("end_date")).toBe("2026-02-15");
   expect(chartRanges[0].get("start_date")).toBe("2026-02-08");
@@ -228,6 +223,9 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
   await waitFor(() => expect(comparisons).toHaveBeenCalledOnce());
   const last = overviewRanges.at(-1)!;
   expect(Date.parse(last.get("end_date")!) - Date.parse(last.get("start_date")!)).toBe(7 * 86400000);
+  const time = await screen.findByRole("button", { name: "≈ 1 h 5 min. Show listening time in minutes" });
+  fireEvent.click(time);
+  expect(screen.getByRole("button", { name: "≈ 65 min. Show listening time in hours" })).toBeTruthy();
   fireEvent.change(timeframe, { target: { value: "custom" } });
   expect(screen.getByLabelText("From (inclusive)")).toBeTruthy();
 });
@@ -277,6 +275,36 @@ it("shows a not-found page at an unknown URL without loading account data", () =
   expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Back to Viewer" }).getAttribute("href")).toBe("/");
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("applies seasonal decorations only for a selected theme and restores the choice after reload", async () => {
+  history.replaceState(null, "", "/#settings");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  const app = render(<App />);
+  const theme = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Theme" });
+  expect(theme.value).toBe("maloja");
+  expect(document.querySelector(".seasonal-corners, .seasonal-avatar")).toBeNull();
+
+  fireEvent.change(theme, { target: { value: "christmas" } });
+  expect(document.querySelectorAll(".seasonal-corners[data-season='christmas'] .seasonal-bulb")).toHaveLength(12);
+  expect(document.querySelector(".account-details .seasonal-avatar[data-season='christmas'] .seasonal-avatar-hat")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Dark" }));
+  expect(theme.value).toBe("christmas");
+  expect(document.documentElement.style.getPropertyValue("--bg")).toBe("#111e1b");
+
+  app.unmount();
+  history.replaceState(null, "", "/#overview");
+  render(<App />);
+  const avatar = await screen.findByRole("link", { name: "Edit your profile picture" });
+  expect(avatar.closest(".seasonal-avatar")?.getAttribute("data-season")).toBe("christmas");
+
+  fireEvent.click(avatar);
+  fireEvent.change(await screen.findByRole("combobox", { name: "Theme" }), { target: { value: "halloween" } });
+  expect(document.querySelectorAll(".seasonal-corners[data-season='halloween'] .seasonal-lantern")).toHaveLength(2);
+  expect(document.querySelector(".account-details .seasonal-avatar[data-season='halloween'] .seasonal-avatar-hat")).toBeTruthy();
+  expect(document.querySelector(".seasonal-bulb")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Reset appearance" }));
+  expect(document.querySelector(".seasonal-corners, .seasonal-avatar")).toBeNull();
 });
 
 it("shows the listener's profile header and puts all seven tools inside Labs", async () => {

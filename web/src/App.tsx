@@ -8,6 +8,7 @@ import { useAppearance } from "./components/Preferences";
 import type { AppearanceSettings } from "./components/Preferences";
 import { SourceForm } from "./components/SourceSettings";
 import { Brand } from "./components/Shell";
+import { SeasonalCorners } from "./components/SeasonalDecor";
 import Dashboard from "./pages/Dashboard";
 
 const Admin = lazy(() => import("./pages/Admin"));
@@ -165,6 +166,7 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
   if (!settings || !settings.configured) {
     return (
       <main className="setup-page">
+        <SeasonalCorners season={appearance.season} />
         <section className="setup-card">
           <Brand />
           {settings ? (
@@ -172,7 +174,7 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
               <h1>Connect to Maloja</h1>
               <SourceForm settings={settings} onSaved={saved} />
               {profile.is_admin && <a className="settings-link" href="/admin">Administration</a>}
-              <div className="setup-account"><AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} /></div>
+              <div className="setup-account"><AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} season={appearance.season} /></div>
             </>
           ) : <p role="status">Loading Viewer settings…</p>}
         </section>

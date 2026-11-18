@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { legacyThemes } from "../themes";
+import { legacyThemes, seasonalThemes } from "../themes";
+import type { Season } from "../themes";
 
 const palettes = {
   maloja: { label: "Maloja", light: ["#ffffff", "#272727", "#444444"], dark: ["#242424", "#eeeeee", "#d8d8d8"] },
@@ -8,6 +9,7 @@ const palettes = {
   catppuccin: { label: "Catppuccin", light: ["#eff1f5", "#4c4f69", "#8839ef"], dark: ["#1e1e2e", "#cdd6f4", "#cba6f7"] },
   everforest: { label: "Everforest", light: ["#f3f3df", "#414a3e", "#48683a"], dark: ["#2d353b", "#d3c6aa", "#a7c080"] },
 };
+const allPalettes = { ...palettes, ...seasonalThemes };
 const fonts = {
   system: ["System sans", "Arial, Helvetica, sans-serif"],
   sans: ["DM Sans", "'DM Sans', sans-serif"],
@@ -15,7 +17,7 @@ const fonts = {
   mono: ["Monospace", "'IBM Plex Mono', monospace"],
 };
 type Mode = "system" | "light" | "dark";
-type Palette = keyof typeof palettes;
+type Palette = keyof typeof allPalettes;
 type Font = keyof typeof fonts;
 type Appearance = {
   mode: Mode;
@@ -116,10 +118,11 @@ export function useAppearance(username?: string) {
   }, []);
 
   const legacy = legacyThemes.find((theme) => theme.id === value.palette);
+  const season = Object.hasOwn(seasonalThemes, value.palette) ? value.palette as Season : undefined;
   const mode = legacy?.mode ?? (value.mode === "system" ? (systemDark ? "dark" : "light") : value.mode);
   const [bg, ink, accent] = legacy
     ? [legacy.colors.bg, legacy.colors.ink, legacy.colors.accent]
-    : (palettes[value.palette as Palette] ?? palettes.maloja)[mode];
+    : (Object.hasOwn(allPalettes, value.palette) ? allPalettes[value.palette as Palette] : palettes.maloja)[mode];
   const colors = {
     background: value.background || bg,
     foreground: value.foreground || ink,
@@ -144,7 +147,7 @@ export function useAppearance(username?: string) {
     // The signed-out screens have their own device appearance.
     keep("viewer:appearance", JSON.stringify(updated));
   }
-  return { value, change, colors, navigationColors: navigationColors(value.nav) };
+  return { value, change, colors, season, navigationColors: navigationColors(value.nav) };
 }
 
 export type AppearanceSettings = ReturnType<typeof useAppearance>;
@@ -188,7 +191,7 @@ export function Preferences({ appearance }: { appearance: AppearanceSettings }) 
         <span id="theme-mode">Mode</span>
         <div className="theme-choices" role="group" aria-labelledby="theme-mode">
           {modes.map((mode) => <button className="theme-choice" aria-pressed={value.mode === mode} key={mode}
-            onClick={() => change({ mode, palette: Object.hasOwn(palettes, value.palette) ? value.palette : "maloja" })}>
+            onClick={() => change({ mode, palette: Object.hasOwn(allPalettes, value.palette) ? value.palette : "maloja" })}>
             <span className={"theme-swatch " + mode} aria-hidden="true"><i/><b/><em/></span>{mode[0].toUpperCase() + mode.slice(1)}
           </button>)}
         </div>
@@ -196,6 +199,9 @@ export function Preferences({ appearance }: { appearance: AppearanceSettings }) 
       <label className="preference-row">Theme
         <select value={value.palette} onChange={(event) => change({ palette: event.target.value })}>
           {Object.entries(palettes).map(([id, palette]) => <option key={id} value={id}>{palette.label}</option>)}
+          <optgroup label="Seasonal themes">
+            {Object.entries(seasonalThemes).map(([id, palette]) => <option key={id} value={id}>{palette.label}</option>)}
+          </optgroup>
           <optgroup label="Viewer themes">
             {legacyThemes.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}
           </optgroup>

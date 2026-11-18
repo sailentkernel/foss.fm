@@ -1,4 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
+import type { Season } from "../themes";
+import { SeasonalCorners } from "./SeasonalDecor";
 
 const glyphs = {
   overview: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
@@ -30,19 +32,21 @@ export function Brand({ href }: { href?: string }) {
 
 type NavLink = { label: string; href: string; icon: IconName; active?: boolean };
 
-export function Shell({ links, footer, children, layout = "sidebar", navigationColors, home = "#overview",
+export function Shell({ links, footer, children, layout = "sidebar", navigationColors, season, home = "#overview",
   navLabel = "Main navigation", pageClass = "", skipLabel = "Skip to listening" }: {
   links: NavLink[];
   footer?: ReactNode;
   children: ReactNode;
   layout?: string;
   navigationColors: Record<`--nav-${string}`, string>;
+  season?: Season;
   home?: string;
   navLabel?: string;
   pageClass?: string;
   skipLabel?: string;
 }) {
   return <div className="app-shell" data-layout={layout} style={navigationColors as CSSProperties}>
+    <SeasonalCorners season={season} />
     <a className="skip" href="#main" onClick={(event) => {
       event.preventDefault();
       const main = document.getElementById("main");

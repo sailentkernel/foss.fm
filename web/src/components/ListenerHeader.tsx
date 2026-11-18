@@ -3,12 +3,14 @@ import type { ReactNode } from "react";
 import { avatarImage } from "../api/client";
 import type { ArtworkBatch, Profile } from "../api/client";
 import type { Album } from "../model";
+import type { Season } from "../themes";
 import { albumLink } from "./Listening";
 import { PhotoCredit } from "./Artwork";
 import { StreakFlame, flameStageFor, streakDays } from "../labs/StreakFlame";
+import { SeasonalAvatar } from "./SeasonalDecor";
 
-export function ListenerHeader({ profile, period, children, albums = [], artwork, streak }: {
-  profile: Profile; period: string; children: ReactNode; albums?: Album[]; artwork?: ArtworkBatch; streak?: number;
+export function ListenerHeader({ profile, period, children, albums = [], artwork, streak, season }: {
+  profile: Profile; period: string; children: ReactNode; albums?: Album[]; artwork?: ArtworkBatch; streak?: number; season?: Season;
 }) {
   const [picture, setPicture] = useState("");
   const [failedCovers, setFailedCovers] = useState<string[]>([]);
@@ -35,15 +37,17 @@ export function ListenerHeader({ profile, period, children, albums = [], artwork
     };
   }, [profile.username, profile.has_avatar, profile.avatar_version]);
 
-  return <header className="listener-header" data-has-artwork={Boolean(bannerURL)}>
+  return <header className="listener-header" data-has-artwork={Boolean(bannerURL)} data-season={season}>
     <div className="listener-banner" aria-hidden="true">
       {bannerURL && <img key={bannerURL} src={bannerURL} alt="" decoding="async"
         onError={() => setFailedCovers(previous => [...previous, bannerURL])} />}
     </div>
-    <a href="#settings" className="listener-picture" aria-label="Edit your profile picture">
-      {picture ? <img src={picture} alt={`${profile.username}'s profile picture`} onError={() => setPicture("")} /> :
-        <span aria-hidden="true">{Array.from(profile.username)[0]?.toUpperCase()}</span>}
-    </a>
+    <SeasonalAvatar season={season}>
+      <a href="#settings" className="listener-picture" aria-label="Edit your profile picture">
+        {picture ? <img src={picture} alt={`${profile.username}'s profile picture`} onError={() => setPicture("")} /> :
+          <span aria-hidden="true">{Array.from(profile.username)[0]?.toUpperCase()}</span>}
+      </a>
+    </SeasonalAvatar>
     <div className="listener-identity">
       <div className="listener-name-row">
         <h1>{profile.username}</h1>
