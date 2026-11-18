@@ -86,10 +86,16 @@
   isolation: isolate;
 }
 .seasonal-avatar-trim, .seasonal-avatar-hat { position: absolute; pointer-events: none; }
-.seasonal-avatar-trim {
+:where([data-interface-style="classic"]) .seasonal-avatar-trim {
   inset: -2px;
   border: 2px solid #e9ca95;
   border-radius: 10px;
+  box-shadow: 0 0 0 1px #295a46, inset 0 0 0 1px #661d30a6;
+}
+:where([data-interface-style="material"]) .seasonal-avatar-trim {
+  inset: -2px;
+  border: 2px solid #e9ca95;
+  border-radius: 50%;
   box-shadow: 0 0 0 1px #295a46, inset 0 0 0 1px #661d30a6;
 }
 .seasonal-avatar-hat {
@@ -144,12 +150,14 @@
   background: linear-gradient(90deg, #d87832 43%, #ffdf9b 43% 60%, #d87832 60%);
   transform: rotate(-5deg);
 }
-.listener-header[data-season="christmas"][data-has-artwork="false"] .listener-banner {
+:where([data-interface-style="classic"]) .listener-header[data-season="christmas"][data-has-artwork="false"] .listener-banner {
   background: linear-gradient(110deg, #3e907a, #519584 42%, #bd5165 100%);
 }
-.listener-header[data-season="halloween"][data-has-artwork="false"] .listener-banner {
+:where([data-interface-style="classic"]) .listener-header[data-season="halloween"][data-has-artwork="false"] .listener-banner {
   background: linear-gradient(110deg, #634795, #9761ab 52%, #d78254 100%);
 }
+:where([data-interface-style="material"]) .listener-header[data-season="christmas"] { --groove-color:#3e907a; }
+:where([data-interface-style="material"]) .listener-header[data-season="halloween"] { --groove-color:#9761ab; }
 @media (max-width: 650px) {
   .seasonal-corners { height: 19px; }
   .seasonal-corner { width: clamp(85px, 24vw, 136px); }

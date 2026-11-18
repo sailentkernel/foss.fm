@@ -509,24 +509,28 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     {page === "settings" ? <>
       <PageHeading title="Preferences" subtitle="Navigation, appearance and importing" />
       <div className="preferences">
-        <Preferences appearance={appearance} />
-        <section className="settings-panel">
-          <h2>Time display</h2>
-          {timeZoneForm()}
-        </section>
-        <section className="settings-panel">
-          <h2>Maloja source</h2>
-          <p>A different server URL or source timezone uses a separate history database.</p>
-          <SourceForm settings={settings} onSaved={onSaved} />
-        </section>
-        <section className="settings-panel">
-          <h2>Sync</h2>
-          <p>Automatic sync runs every {settings.sync_interval_seconds >= 60
-            ? `${fmt(settings.sync_interval_seconds / 60)} minutes` : `${fmt(settings.sync_interval_seconds)} seconds`} while Viewer is running.</p>
-          {syncDetails()}
-        </section>
-        <AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} season={appearance.season} />
-        {profile.is_admin && <a className="settings-button" href="/admin">Open administration</a>}
+        <div className="preferences-stack">
+          <Preferences appearance={appearance} />
+          <section className="settings-panel">
+            <h2>Time display</h2>
+            {timeZoneForm()}
+          </section>
+        </div>
+        <div className="preferences-stack">
+          <section className="settings-panel">
+            <h2>Maloja source</h2>
+            <p>A different server URL or source timezone uses a separate history database.</p>
+            <SourceForm settings={settings} onSaved={onSaved} />
+          </section>
+          <section className="settings-panel">
+            <h2>Sync</h2>
+            <p>Automatic sync runs every {settings.sync_interval_seconds >= 60
+              ? `${fmt(settings.sync_interval_seconds / 60)} minutes` : `${fmt(settings.sync_interval_seconds)} seconds`} while Viewer is running.</p>
+            {syncDetails()}
+          </section>
+          <AccountSettings profile={profile} onProfile={onProfile} onSignOut={onSignOut} season={appearance.season} />
+          {profile.is_admin && <a className="settings-button" href="/admin">Open administration</a>}
+        </div>
       </div>
     </> : page === "missing" ? <>
       <PageHeading title="Page not found" />

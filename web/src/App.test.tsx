@@ -307,6 +307,46 @@ it("applies seasonal decorations only for a selected theme and restores the choi
   expect(document.querySelector(".seasonal-corners, .seasonal-avatar")).toBeNull();
 });
 
+it("restores a saved navigation color and can switch back to the theme color", async () => {
+  history.replaceState(null, "", "/#settings");
+  localStorage.setItem(`viewer:${profile.username}:appearance`, JSON.stringify({ nav: "#285354", layout: "top" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  render(<App />);
+  const navigation = await screen.findByRole("navigation", { name: "Main navigation" });
+  const shell = navigation.closest<HTMLElement>(".app-shell")!;
+  expect(shell.dataset.layout).toBe("top");
+  expect(shell.style.getPropertyValue("--nav-bg")).toBe("#285354");
+
+  fireEvent.click(screen.getByRole("button", { name: "Use theme color" }));
+  expect(shell.style.getPropertyValue("--nav-bg")).toBe("");
+  expect((screen.getByRole("textbox", { name: "Navigation color hex color" }) as HTMLInputElement).value).not.toBe("#285354");
+});
+
+it("switches interface styles independently of the theme and remembers the choice", async () => {
+  history.replaceState(null, "", "/#settings");
+  localStorage.setItem(`viewer:${profile.username}:appearance`, JSON.stringify({ mode: "light" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  const app = render(<App />);
+  const root = document.documentElement;
+  const style = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Interface style" });
+  expect(style.value).toBe("material");
+  expect(root.style.getPropertyValue("--bg")).toBe("#f8f7ff");
+
+  fireEvent.change(style, { target: { value: "classic" } });
+  expect(root.dataset.interfaceStyle).toBe("classic");
+  expect(root.style.getPropertyValue("--bg")).toBe("#ffffff");
+  fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), { target: { value: "christmas" } });
+
+  app.unmount();
+  render(<App />);
+  const restored = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Interface style" });
+  expect(restored.value).toBe("classic");
+  fireEvent.change(restored, { target: { value: "material" } });
+  expect(root.dataset.interfaceStyle).toBe("material");
+  expect((screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement).value).toBe("christmas");
+  expect(root.style.getPropertyValue("--bg")).toBe("#f3f8f6");
+});
+
 it("shows the listener's profile header and puts all seven tools inside Labs", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
   render(<App />);
@@ -320,6 +360,15 @@ it("shows the listener's profile header and puts all seven tools inside Labs", a
   for (const name of ["Album quilt", "Activity history", "Artist velocity", "Listening grid", "Artist bubbles", "Artist wall", "Artist map"]) {
     expect(screen.getByRole("heading", { name })).toBeTruthy();
   }
+  const gallery = within(screen.getByRole("region", { name: "More listening experiments" }));
+  const map = gallery.getByRole("link", { name: /Artist map/ });
+  await waitFor(() => expect(map.querySelectorAll(".experiment-map line")).toHaveLength(1));
+  const activity = gallery.getByRole("link", { name: /Activity history/ });
+  expect(activity.querySelectorAll(".activity-preview [data-level='4']")).toHaveLength(1);
+  const calendar = gallery.getByRole("link", { name: /Listening grid/ });
+  expect(calendar.querySelector(".experiment-month [data-played]")?.textContent).toBe("13");
+  const wall = gallery.getByRole("link", { name: /Artist wall/ });
+  expect(within(wall).getByText("North Circuit")).toBeTruthy();
   fireEvent.click(screen.getByRole("link", { name: "Open quilt editor" }));
   await screen.findByRole("heading", { name: "Quilt settings" });
   expect(screen.getByRole("button", { name: "Download PNG" })).toBeTruthy();
