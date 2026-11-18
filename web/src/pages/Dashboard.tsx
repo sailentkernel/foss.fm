@@ -16,7 +16,7 @@ import { SourceForm, SyncDetails } from "../components/SourceSettings";
 import { albumKey, albums, artists, connections, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, validZone } from "../model";
 import { useHistory } from "./useHistory";
 import { Labs, labDefinitions } from "../labs/Labs";
-import { albums as labAlbums, monthsBefore } from "../labs/model";
+import { albums as labAlbums, monthsBefore, observedStreak } from "../labs/model";
 import { ListenerHeader } from "../components/ListenerHeader";
 
 const pages = {
@@ -251,6 +251,20 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   }, [activityKey, revision, reload]);
   const activity = activityState?.key === activityKey ? activityState?.result : undefined;
   const activityError = activityState?.key === activityKey ? activityState?.error : undefined;
+
+  const overviewStreakStart = monthsBefore(labEnd, 12);
+  const showOverviewStreak = ready && page === "overview";
+  const [overviewStreak, setOverviewStreak] = useState<{ end: string; zone: string; days: number }>();
+  useEffect(() => {
+    if (!showOverviewStreak) return;
+    const abort = new AbortController();
+    get<Activity>("stats/activity", { start_date: overviewStreakStart, end_date: labEnd, timezone: zone }, abort.signal)
+      .then(result => {
+        if (!abort.signal.aborted) setOverviewStreak({ end: labEnd, zone, days: observedStreak(result.days).current });
+      }).catch(() => { /* A streak lookup failure should not block Overview. */ });
+    return () => abort.abort();
+  }, [showOverviewStreak, overviewStreakStart, labEnd, zone, revision, reload]);
+  const overviewStreakDays = overviewStreak?.end === labEnd && overviewStreak.zone === zone ? overviewStreak.days : undefined;
 
   const candidate = Array.from(scopedArtist || albumSearchTitle(scopedAlbum)).slice(0, 100).join("");
   const collectionFilter = !ready ? null : activityFilter ?? outsideWindow ?? (isLabs && hasWindow ? { ...labRange, timezone: zone } : isProfile
@@ -526,7 +540,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         <a className="text-link" href="#settings">Edit Maloja settings</a>
       </section>
     </> : <>
-      {page === "overview" ? <ListenerHeader profile={profile} period={periodLabel} albums={bannerAlbums} artwork={artwork.batch}>{periodControls}</ListenerHeader> : isProfile ? <header className="page-heading">
+      {page === "overview" ? <ListenerHeader profile={profile} period={periodLabel} albums={bannerAlbums} artwork={artwork.batch} streak={overviewStreakDays}>{periodControls}</ListenerHeader> : isProfile ? <header className="page-heading">
         <nav className="breadcrumb" aria-label="Breadcrumb">
           <a href="#overview">Overview</a><span>/</span><a href={page === "artist" ? "#artists" : "#albums"}>{page === "artist" ? "Artists" : "Albums"}</a>
           <span>/</span><span aria-current="page">{title}</span>

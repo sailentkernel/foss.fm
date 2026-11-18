@@ -6,6 +6,7 @@ import { albums, albumURL, artistURL, datesBetween, observedStreak, palette, col
 import type { Album, LabColors } from "./model";
 import { fmt } from "../components/Listening";
 import { Icon } from "../components/Shell";
+import { FlameGallery, StreakFlame, flameStageFor, streakDays } from "./StreakFlame";
 import "./labs.css";
 export const labDefinitions: Record<string, {
     name: string;
@@ -160,8 +161,10 @@ function Velocity({ rows, range, zone }: Props) {
 }
 function ActivityHistory({ activity, activityMonths, onActivityMonths, onDay }: Props) {
     const scroller = useRef<HTMLDivElement>(null), [selected, setSelected] = useState(""), [hovered, setHovered] = useState(""), [focusIndex, setFocusIndex] = useState(-1);
+    const [flamePaused, setFlamePaused] = useState(false);
     const days = activity?.days ?? [], offset = days.length ? (new Date(days[0].date + "T12:00:00Z").getUTCDay() + 6) % 7 : 0;
     const max = Math.max(1, ...days.map(d => d.plays ?? 0)), weekdayCounts = Array<number>(7).fill(0), total = days.reduce((n, d) => n + (d.plays ?? 0), 0), streak = observedStreak(days);
+    const flame = flameStageFor(streak.current);
     days.forEach(d => { weekdayCounts[(new Date(d.date + "T12:00:00Z").getUTCDay() + 6) % 7] += d.plays ?? 0; });
     const best = Math.max(...weekdayCounts), weekday = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][weekdayCounts.indexOf(best)];
     const active = days.find(d => d.date === selected) ?? days.at(-1), inspected = days.find(d => d.date === hovered) ?? active, months = new Map<number, string>();
@@ -170,7 +173,39 @@ function ActivityHistory({ activity, activityMonths, onActivityMonths, onDay }: 
     useEffect(() => { if (scroller.current)
         scroller.current.scrollLeft = scroller.current.scrollWidth; setSelected(""); setHovered(""); setFocusIndex(-1); }, [activity]);
     const description = (d: typeof days[number]) => `${label(d.date, true)}: ${d.plays === null ? "history not scanned" : d.plays + " observed plays"}${d.scan_status === "partial" ? ", partially scanned" : ""}`;
-    return <section className="activity-studio" aria-label="Listening activity history"><div className="activity-controls"><label>Show<select aria-label="Activity range" value={activityMonths} onChange={e => onActivityMonths(Number(e.target.value))}>{[12, 6, 3].map(n => <option key={n} value={n}>Last {n} months</option>)}</select></label>{activity && <span>{label(activity.range.start_date, true)} – {label(days.at(-1)?.date ?? activity.range.end_date, true)}</span>}</div>{!activity ? <p role="status">Loading activity history…</p> : <><div className="activity-summary">{[["history", "Tracked plays", fmt(total), "", "violet"], ["calendar", "Most active day", total ? weekday : "No plays yet", `${total ? Math.round(best / total * 100) : 0}% of plays`, "green"], ["fire", "Current streak", streak.current + " days", "Longest: " + streak.longest + " days", "red"]].map(([icon, title, value, note, color]) => <div className="activity-stat" key={title}><span className={"activity-stat-icon activity-" + color}><Icon name={icon as "history" | "calendar" | "fire"}/></span><dl><dt>{title}</dt><dd>{value}{note && <small>{note}</small>}</dd></dl></div>)}</div><section className="activity-panel"><h2>Activity history</h2><div ref={scroller} className="activity-chart-scroll" tabIndex={0} role="group" aria-label="Scrollable listening calendar"><div className="activity-calendar" style={{ "--activity-weeks": Math.ceil((days.length + offset) / 7) } as CSSProperties}><div className="activity-months" aria-hidden="true">{[...months].map(([col, month]) => <span key={col} style={{ gridColumn: col }}>{month}</span>)}</div><div className="activity-weekdays" aria-hidden="true">{["Mon", "", "Wed", "", "Fri", "", "Sun"].map((d, i) => <span key={i}>{d}</span>)}</div><div className="activity-days" role="group" aria-label="Daily plays" onPointerLeave={() => setHovered("")}>{Array.from({ length: offset }, (_, i) => <span key={"blank" + i}/>)}{days.map((d, i) => <button type="button" key={d.date} className={"activity-day " + (d.plays === null ? "activity-unknown" : "")} data-level={d.plays ? Math.ceil(d.plays / max * 4) : 0} title={description(d)} aria-label={description(d)} tabIndex={i === (focusIndex < 0 ? days.length - 1 : focusIndex) ? 0 : -1} onFocus={() => { setSelected(d.date); setFocusIndex(i); }} onPointerEnter={() => setHovered(d.date)} onClick={() => onDay(d.date)} onKeyDown={e => { const steps: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }; const index = e.key === "Home" ? 0 : e.key === "End" ? days.length - 1 : Object.hasOwn(steps, e.key) ? Math.min(days.length - 1, Math.max(0, i + steps[e.key])) : undefined; if (index !== undefined) {
+    return <section className="activity-studio" aria-label="Listening activity history">
+      <div className="activity-controls">
+        <label>Show<select aria-label="Activity range" value={activityMonths} onChange={e => onActivityMonths(Number(e.target.value))}>
+          {[12, 6, 3].map(n => <option key={n} value={n}>Last {n} months</option>)}
+        </select></label>
+        {activity && <span>{label(activity.range.start_date, true)} – {label(days.at(-1)?.date ?? activity.range.end_date, true)}</span>}
+      </div>
+      {!activity ? <p role="status">Loading activity history…</p> : <>
+        <div className="activity-summary">
+          <div className="activity-stat">
+            <span className="activity-stat-icon activity-violet"><Icon name="history" /></span>
+            <dl><dt>Tracked plays</dt><dd>{fmt(total)}</dd></dl>
+          </div>
+          <div className="activity-stat">
+            <span className="activity-stat-icon activity-green"><Icon name="calendar" /></span>
+            <dl><dt>Most active day</dt><dd>{total ? weekday : "No plays yet"}
+              <small>{total ? Math.round(best / total * 100) : 0}% of plays</small>
+            </dd></dl>
+          </div>
+          <div className="activity-stat activity-streak-stat" role="group" aria-label="Current streak">
+            <StreakFlame stage={flame} motion="loop" paused={flamePaused} />
+            <dl><dt>Current streak</dt><dd>{streakDays(streak.current)}
+              <small>{flame.name} · Longest: {streakDays(streak.longest)}</small>
+            </dd></dl>
+          </div>
+        </div>
+        <div className="streak-flame-options">
+          <FlameGallery current={flame} />
+          {streak.current > 0 && <button className="streak-flame-motion" type="button" onClick={() => setFlamePaused(value => !value)}>
+            {flamePaused ? "Resume flame animation" : "Pause flame animation"}
+          </button>}
+        </div>
+        <section className="activity-panel"><h2>Activity history</h2><div ref={scroller} className="activity-chart-scroll" tabIndex={0} role="group" aria-label="Scrollable listening calendar"><div className="activity-calendar" style={{ "--activity-weeks": Math.ceil((days.length + offset) / 7) } as CSSProperties}><div className="activity-months" aria-hidden="true">{[...months].map(([col, month]) => <span key={col} style={{ gridColumn: col }}>{month}</span>)}</div><div className="activity-weekdays" aria-hidden="true">{["Mon", "", "Wed", "", "Fri", "", "Sun"].map((d, i) => <span key={i}>{d}</span>)}</div><div className="activity-days" role="group" aria-label="Daily plays" onPointerLeave={() => setHovered("")}>{Array.from({ length: offset }, (_, i) => <span key={"blank" + i}/>)}{days.map((d, i) => <button type="button" key={d.date} className={"activity-day " + (d.plays === null ? "activity-unknown" : "")} data-level={d.plays ? Math.ceil(d.plays / max * 4) : 0} title={description(d)} aria-label={description(d)} tabIndex={i === (focusIndex < 0 ? days.length - 1 : focusIndex) ? 0 : -1} onFocus={() => { setSelected(d.date); setFocusIndex(i); }} onPointerEnter={() => setHovered(d.date)} onClick={() => onDay(d.date)} onKeyDown={e => { const steps: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }; const index = e.key === "Home" ? 0 : e.key === "End" ? days.length - 1 : Object.hasOwn(steps, e.key) ? Math.min(days.length - 1, Math.max(0, i + steps[e.key])) : undefined; if (index !== undefined) {
         e.preventDefault();
         scroller.current?.querySelectorAll<HTMLButtonElement>(".activity-day")[index]?.focus();
     } }}/>)}</div></div></div><div className="activity-legend"><span>Less</span>{[0, 1, 2, 3, 4].map(n => <i key={n} data-level={n}/>)}<span>More</span><i className="activity-unknown"/><span>Unscanned</span></div><p className="activity-inspection" aria-live="polite">{inspected && description(inspected)}</p><form className="activity-day-picker" onSubmit={e => {
