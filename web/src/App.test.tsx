@@ -398,6 +398,36 @@ it("bounds activity history to 366 days and opens day details without leaving La
   expect(location.hash).toBe("#labs/activity");
 });
 
+it("uses the current streak for the live flame and lets the listener browse other milestones", async () => {
+  history.replaceState(null, "", "/#labs/activity");
+  const days = Array.from({ length: 23 }, (_, index) => ({
+    date: `2026-02-${String(index + 1).padStart(2, "0")}`,
+    plays: index === 15 || index === 22 ? 0 : 2,
+    scan_status: index === 22 ? "partial" : "scanned",
+  }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    return json(path === "stats/activity" ? { ...example(path, "threeDates"), days } : defaults[path]);
+  }));
+  render(<App />);
+  const streak = await screen.findByRole("group", { name: "Current streak" });
+  const count = within(streak).getByText("6 days");
+  expect(count.textContent).toContain("Candlelight");
+  expect(count.textContent).toContain("Longest: 15 days");
+
+  fireEvent.click(screen.getByRole("button", { name: "Pause flame animation" }));
+  expect(streak.querySelector("[data-paused='true']")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Resume flame animation" })).toBeTruthy();
+
+  const toggle = screen.getByText("Browse streak flames");
+  fireEvent.click(toggle);
+  const gallery = toggle.closest("details")!;
+  expect(gallery.open).toBe(true);
+  expect(within(gallery).getAllByRole("listitem")).toHaveLength(21);
+  expect(gallery.querySelector('[aria-current="true"]')?.textContent).toContain("Candlelight");
+  expect(within(gallery).getByText("Supernova").textContent).toContain("365 days");
+});
+
 it("loads a whole selected month for the listening grid and rejects unknown lab routes", async () => {
   history.replaceState(null, "", "/#labs/pixels");
   const requested: URLSearchParams[] = [];
