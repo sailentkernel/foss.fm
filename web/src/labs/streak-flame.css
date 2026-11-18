@@ -5,6 +5,8 @@
   flex: none;
   width: 58px;
   height: 58px;
+  --flame-repeat: infinite;
+  --flame-play-state: running;
   --flame-outline: polygon(50% 1%, 63% 29%, 64% 43%, 77% 29%, 91% 55%, 92% 72%, 82% 90%, 67% 100%, 33% 100%, 16% 91%, 7% 75%, 10% 56%, 26% 39%, 24% 61%, 39% 48%, 46% 26%);
 }
 .streak-flame[data-shape="spark"] {
@@ -51,9 +53,9 @@
 }
 .streak-flame[data-shape="ash"] .streak-flame-glow { opacity: .08; }
 .streak-flame[data-shape="ash"] .streak-flame-core { display: none; }
-.streak-flame[data-animated="true"] .streak-flame-body { animation: streak-flicker var(--flame-tempo) infinite ease-in-out; }
-.streak-flame[data-animated="true"] .streak-flame-core { animation: streak-core calc(var(--flame-tempo) * .73) infinite ease-in-out; }
-.streak-flame[data-animated="true"] .streak-flame-glow { animation: streak-glow calc(var(--flame-tempo) * 1.4) infinite ease-in-out; }
+.streak-flame:not([data-motion="still"]) .streak-flame-body { animation: streak-flicker var(--flame-tempo) ease-in-out var(--flame-repeat) var(--flame-play-state); }
+.streak-flame:not([data-motion="still"]) .streak-flame-core { animation: streak-core calc(var(--flame-tempo) * .73) ease-in-out var(--flame-repeat) var(--flame-play-state); }
+.streak-flame:not([data-motion="still"]) .streak-flame-glow { animation: streak-glow calc(var(--flame-tempo) * 1.4) ease-in-out var(--flame-repeat) var(--flame-play-state); }
 .streak-flame-spark {
   position: absolute;
   width: 3px;
@@ -61,9 +63,10 @@
   border-radius: 1px;
   background: var(--flame-body);
   opacity: 0;
-  animation: streak-spark calc(var(--flame-tempo) + 1.2s) infinite ease-out;
+  animation: streak-spark calc(var(--flame-tempo) + 1.2s) ease-out var(--flame-repeat) var(--flame-play-state);
 }
-.streak-flame[data-paused="true"] > span { animation-play-state: paused; }
+.streak-flame[data-paused="true"] { --flame-play-state: paused; }
+.streak-flame[data-motion="once"] { --flame-repeat: 1; }
 @keyframes streak-flicker {
   0%, 100% { transform: scale(var(--flame-size)) skewX(-3deg); }
   34% { transform: scale(calc(var(--flame-size) * .94), calc(var(--flame-size) * 1.04)) skewX(5deg); }

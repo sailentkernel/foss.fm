@@ -210,6 +210,13 @@ h3 { font-size: 16px; line-height: 1.4; }
 .listener-picture:hover { text-decoration:none; outline:2px solid var(--accent); outline-offset:3px; }
 .listener-picture img { width:100%; height:100%; object-fit:cover; }
 .listener-identity { min-width:0; }
+.listener-name-row { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; }
+.listener-streak {
+  display:inline-flex; align-items:center; min-height:36px; padding:0 8px 0 2px; gap:2px;
+  border:1px solid var(--line); border-radius:5px; background:#111111bf; color:var(--ink);
+  font-size:12px; white-space:nowrap;
+}
+.listener-streak .streak-flame { width:32px; height:32px; }
 .listener-identity h1 { font-size:34px; line-height:1.2; letter-spacing:-.8px; font-weight:600; overflow-wrap:anywhere; }
 .listener-identity p { color:var(--muted); font-size:13px; margin-top:8px; }
 .listener-identity > a { display:inline-block; color:var(--muted); font-size:12px; margin-top:13px; text-decoration:underline; text-underline-offset:3px; }

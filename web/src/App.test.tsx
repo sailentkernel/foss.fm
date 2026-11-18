@@ -398,19 +398,35 @@ it("bounds activity history to 366 days and opens day details without leaving La
   expect(location.hash).toBe("#labs/activity");
 });
 
-it("uses the current streak for the live flame and lets the listener browse other milestones", async () => {
-  history.replaceState(null, "", "/#labs/activity");
+it("shows the current streak on Overview and links to the flame gallery in Activity history", async () => {
   const days = Array.from({ length: 23 }, (_, index) => ({
     date: `2026-02-${String(index + 1).padStart(2, "0")}`,
     plays: index === 15 || index === 22 ? 0 : 2,
     scan_status: index === 22 ? "partial" : "scanned",
   }));
+  const streakRanges: URLSearchParams[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const path = apiPath(url);
-    return json(path === "stats/activity" ? { ...example(path, "threeDates"), days } : defaults[path]);
+    if (path !== "stats/activity") return json(defaults[path]);
+    const range = new URL(url, "http://localhost").searchParams;
+    const span = (Date.parse(range.get("end_date")!) - Date.parse(range.get("start_date")!)) / 86400000;
+    if (span > 31) {
+      streakRanges.push(range);
+      return json({ ...example(path, "threeDates"), days });
+    }
+    return json(defaults[path]);
   }));
   render(<App />);
+  const badge = await screen.findByRole("link", { name: /Current streak: 6 days/ });
+  expect(badge.textContent).toContain("6-day streak");
+  expect(streakRanges).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("Timeframe"), { target: { value: "week" } });
+  expect(badge.isConnected).toBe(true);
+  expect(streakRanges).toHaveLength(1);
+  fireEvent.click(badge);
   const streak = await screen.findByRole("group", { name: "Current streak" });
+  expect(streakRanges).toHaveLength(2);
+  expect(streakRanges[0].toString()).toBe(streakRanges[1].toString());
   const count = within(streak).getByText("6 days");
   expect(count.textContent).toContain("Candlelight");
   expect(count.textContent).toContain("Longest: 15 days");

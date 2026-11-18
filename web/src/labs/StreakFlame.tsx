@@ -54,8 +54,8 @@ const sparks = [
   { left: "57%", bottom: "59%", drift: "9px", delay: "-3.1s" },
 ];
 
-export function StreakFlame({ stage, animated = false, paused = false }: {
-  stage: FlameStage; animated?: boolean; paused?: boolean;
+export function StreakFlame({ stage, motion = "still", paused = false }: {
+  stage: FlameStage; motion?: "still" | "once" | "loop"; paused?: boolean;
 }) {
   const [edge, body, core] = stage.colors;
   const style = {
@@ -66,12 +66,12 @@ export function StreakFlame({ stage, animated = false, paused = false }: {
     "--flame-tempo": `${stage.tempo}s`,
   } as CSSProperties;
 
-  return <span className="streak-flame" data-shape={stage.shape} data-animated={animated && stage.days > 0}
+  return <span className="streak-flame" data-shape={stage.shape} data-motion={stage.days > 0 ? motion : "still"}
     data-paused={paused} style={style} aria-hidden="true">
     <span className="streak-flame-glow" />
     <span className="streak-flame-body" />
     <span className="streak-flame-core" />
-    {animated && sparks.slice(0, stage.sparks).map(({ left, bottom, drift, delay }) =>
+    {motion !== "still" && sparks.slice(0, stage.sparks).map(({ left, bottom, drift, delay }) =>
       <span key={left} className="streak-flame-spark" style={{ left, bottom, "--spark-drift": drift, animationDelay: delay } as CSSProperties} />)}
   </span>;
 }

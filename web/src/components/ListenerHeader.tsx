@@ -5,9 +5,10 @@ import type { ArtworkBatch, Profile } from "../api/client";
 import type { Album } from "../model";
 import { albumLink } from "./Listening";
 import { PhotoCredit } from "./Artwork";
+import { StreakFlame, flameStageFor, streakDays } from "../labs/StreakFlame";
 
-export function ListenerHeader({ profile, period, children, albums = [], artwork }: {
-  profile: Profile; period: string; children: ReactNode; albums?: Album[]; artwork?: ArtworkBatch;
+export function ListenerHeader({ profile, period, children, albums = [], artwork, streak }: {
+  profile: Profile; period: string; children: ReactNode; albums?: Album[]; artwork?: ArtworkBatch; streak?: number;
 }) {
   const [picture, setPicture] = useState("");
   const [failedCovers, setFailedCovers] = useState<string[]>([]);
@@ -43,7 +44,15 @@ export function ListenerHeader({ profile, period, children, albums = [], artwork
       {picture ? <img src={picture} alt={`${profile.username}'s profile picture`} onError={() => setPicture("")} /> :
         <span aria-hidden="true">{Array.from(profile.username)[0]?.toUpperCase()}</span>}
     </a>
-    <div className="listener-identity"><h1>{profile.username}</h1><p>Listening overview</p>
+    <div className="listener-identity">
+      <div className="listener-name-row">
+        <h1>{profile.username}</h1>
+        {streak !== undefined && <a className="listener-streak" href="#labs/activity" aria-label={`Current streak: ${streakDays(streak)}. Open Activity history`}>
+          <StreakFlame key={streak} stage={flameStageFor(streak)} motion="once" />
+          <span>{streak.toLocaleString()}-day streak</span>
+        </a>}
+      </div>
+      <p>Listening overview</p>
       <a href="#settings">Edit profile</a>
     </div>
     <div className="listener-period"><span>{period}</span>{children}</div>

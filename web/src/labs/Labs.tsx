@@ -193,7 +193,7 @@ function ActivityHistory({ activity, activityMonths, onActivityMonths, onDay }: 
             </dd></dl>
           </div>
           <div className="activity-stat activity-streak-stat" role="group" aria-label="Current streak">
-            <StreakFlame stage={flame} animated paused={flamePaused} />
+            <StreakFlame stage={flame} motion="loop" paused={flamePaused} />
             <dl><dt>Current streak</dt><dd>{streakDays(streak.current)}
               <small>{flame.name} · Longest: {streakDays(streak.longest)}</small>
             </dd></dl>
