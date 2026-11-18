@@ -74,6 +74,15 @@ type rankings struct {
 	statsRange
 	Artists []rankedArtist `json:"artists"`
 	Tracks  []rankedTrack  `json:"tracks"`
+	Albums  []rankedAlbum  `json:"albums"`
+}
+
+type rankedAlbum struct {
+	ListenID    string   `json:"listen_id"`
+	Title       string   `json:"title"`
+	Artists     []string `json:"artists"`
+	ReleaseMBID string   `json:"release_mbid,omitempty"`
+	Plays       int64    `json:"plays"`
 }
 
 func (a api) rankings(w http.ResponseWriter, r *http.Request, query url.Values, selected selection) {
@@ -90,12 +99,16 @@ func (a api) rankings(w http.ResponseWriter, r *http.Request, query url.Values, 
 	result := rankings{
 		statsRange: statsRange{selected.wire(), wireCoverage(data.Coverage)},
 		Artists:    make([]rankedArtist, 0, len(data.Artists)), Tracks: make([]rankedTrack, 0, len(data.Tracks)),
+		Albums: make([]rankedAlbum, 0, len(data.Albums)),
 	}
 	for _, artist := range data.Artists {
 		result.Artists = append(result.Artists, rankedArtist(artist))
 	}
 	for _, track := range data.Tracks {
 		result.Tracks = append(result.Tracks, rankedTrack(track))
+	}
+	for _, album := range data.Albums {
+		result.Albums = append(result.Albums, rankedAlbum(album))
 	}
 	writeJSON(w, http.StatusOK, result)
 }

@@ -5,6 +5,9 @@ imports Maloja history into SQLite and serves the dashboard API. The React and
 TypeScript frontend reads the same-origin dashboard API; it includes no bundled
 listening history, artist catalogue, album-cover images, or production mock mode.
 
+**UI status:** The updated interface is now the default. The UI changes are
+unfinished and still being refined.
+
 ## Set up Viewer
 
 Run `docker compose up --build` and open Viewer at
@@ -191,3 +194,16 @@ The artist map links artists credited together on an imported listen.
 
 Use Preferences to change the navigation layout, appearance, and display
 timezone, or to manage your Maloja source and Viewer account.
+
+**Labs** collects Activity history, Album quilt (with PNG export), Artist
+velocity, Listening grid, Artist bubbles, Artist wall, and Artist map. Each tool
+uses the current account's imported listening history and cached artwork. The
+activity calendar has its own 3, 6, or 12 month range; Listening grid has a month
+picker. Artist velocity shows at most the latest 366 days of the selected period.
+Existing `#atlas` bookmarks still open Artist map inside Labs.
+
+The overview shows your username and profile picture. Select the picture or
+**Edit profile** to open Preferences, then upload a picture under **Account**.
+Its banner uses cached artwork from your most-played albums in the selected
+period, fading to black at the top. Without available artwork, a simple colored
+gradient previews the banner with the same fade.

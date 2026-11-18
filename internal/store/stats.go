@@ -66,6 +66,15 @@ type Rankings struct {
 	Coverage Coverage
 	Artists  []RankedArtist
 	Tracks   []RankedTrack
+	Albums   []RankedAlbum
+}
+
+type RankedAlbum struct {
+	ListenID    string
+	Title       string
+	Artists     []string
+	ReleaseMBID string
+	Plays       int64
 }
 
 func (s *Store) ReadRankings(ctx context.Context, bounds Bounds, limit int) (result Rankings, err error) {
@@ -77,10 +86,48 @@ func (s *Store) ReadRankings(ctx context.Context, bounds Bounds, limit int) (res
 		if result.Artists, err = rankedArtists(ctx, tx, bounds, limit); err != nil {
 			return err
 		}
-		result.Tracks, err = rankedTracks(ctx, tx, bounds, limit)
+		if result.Tracks, err = rankedTracks(ctx, tx, bounds, limit); err != nil {
+			return err
+		}
+		result.Albums, err = rankedAlbums(ctx, tx, bounds, limit)
 		return err
 	})
 	return
+}
+
+func rankedAlbums(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]RankedAlbum, error) {
+	rows, err := tx.QueryContext(ctx, `
+		WITH base AS (
+			SELECT id, album, release_mbid,
+				CASE WHEN json_array_length(album_artists_json) > 0 THEN album_artists_json ELSE artists_json END AS credits
+			FROM covered_listens
+			WHERE album IS NOT NULL AND played_at_epoch >= ? AND played_at_epoch < ?
+		), selected AS (
+			SELECT *, CASE WHEN release_mbid != '' THEN json_array(release_mbid)
+				ELSE json_array(album, json(credits)) END AS album_key FROM base
+		), ranked AS (
+			SELECT album_key, min(id) AS listen_id, count(*) AS plays FROM selected GROUP BY album_key
+		)
+		SELECT selected.id, selected.album, selected.credits, selected.release_mbid, ranked.plays
+		FROM ranked JOIN selected ON selected.id = ranked.listen_id
+		ORDER BY ranked.plays DESC, ranked.album_key COLLATE BINARY LIMIT ?`, bounds.Start, bounds.End, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]RankedAlbum, 0, limit)
+	for rows.Next() {
+		var entry RankedAlbum
+		var credits string
+		if err := rows.Scan(&entry.ListenID, &entry.Title, &credits, &entry.ReleaseMBID, &entry.Plays); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(credits), &entry.Artists); err != nil {
+			return nil, err
+		}
+		result = append(result, entry)
+	}
+	return result, rows.Err()
 }
 
 func rankedArtists(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]RankedArtist, error) {

@@ -1295,6 +1295,21 @@ components:
               artists:
                 $ref: '#/components/schemas/ArtistCredits'
               plays: {type: integer, format: int64, minimum: 1}
+        albums:
+          type: array
+          maxItems: 50
+          description: Most-played albums in the selected range. Release IDs identify editions; otherwise album title and album credits identify each group. The listen ID can be used for cached artwork lookup.
+          items:
+            type: object
+            additionalProperties: false
+            required: [listen_id, title, artists, plays]
+            properties:
+              listen_id: {type: string, minLength: 1}
+              title: {type: string, minLength: 1}
+              artists:
+                $ref: '#/components/schemas/ArtistCredits'
+              release_mbid: {type: string, format: uuid}
+              plays: {type: integer, format: int64, minimum: 1}
     Activity:
       type: object
       additionalProperties: false

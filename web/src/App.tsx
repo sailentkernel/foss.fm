@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { get, APIError, setSessionAccount } from "./api/client";
 import type { Profile, Settings, SyncStatus } from "./api/client";
-import { AccountSettings, SignIn } from "./components/Account";
+import { AccountSettings } from "./components/Account";
+import { SignIn } from "./components/Auth";
 import { ErrorPage, isPageError, LoadFailure } from "./components/ErrorPage";
 import { useAppearance } from "./components/Preferences";
 import type { AppearanceSettings } from "./components/Preferences";

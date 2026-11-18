@@ -261,7 +261,7 @@ it("keeps Viewer behind sign-in and opens setup after registration", async () =>
   location.hash = "#register";
   await screen.findByRole("heading", { name: "Create your account" });
   fireEvent.change(screen.getByLabelText(/Username/), { target: { value: profile.username } });
-  fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "Synthetic passphrase for registration" } });
+  fireEvent.change(screen.getByLabelText("Password", { exact: true }), { target: { value: "Synthetic passphrase for registration" } });
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
   await screen.findByRole("heading", { name: "Connect to Maloja" });
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -277,6 +277,141 @@ it("shows a not-found page at an unknown URL without loading account data", () =
   expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Back to Viewer" }).getAttribute("href")).toBe("/");
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("shows the listener's profile header and puts all seven tools inside Labs", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  render(<App />);
+  await screen.findByRole("heading", { name: profile.username });
+  expect(screen.getByRole("link", { name: "Edit your profile picture" }).getAttribute("href")).toBe("#settings");
+  const navigation = screen.getByRole("navigation", { name: "Main navigation" });
+  expect(within(navigation).queryByRole("link", { name: "Artist map" })).toBeNull();
+  fireEvent.click(within(navigation).getByRole("link", { name: "Labs" }));
+  await screen.findByRole("heading", { name: "Labs" });
+  expect(within(navigation).getByRole("link", { name: "Labs" }).getAttribute("aria-current")).toBe("page");
+  for (const name of ["Album quilt", "Activity history", "Artist velocity", "Listening grid", "Artist bubbles", "Artist wall", "Artist map"]) {
+    expect(screen.getByRole("heading", { name })).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole("link", { name: "Open quilt editor" }));
+  await screen.findByRole("heading", { name: "Quilt settings" });
+  expect(screen.getByRole("button", { name: "Download PNG" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Choose an experiment"), { target: { value: "velocity" } });
+  await screen.findByRole("heading", { name: "Artist velocity" });
+  expect(await screen.findByRole("slider", { name: "Inspect day" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Choose an experiment"), { target: { value: "bubbles" } });
+  await screen.findByRole("heading", { name: "Artist shares" });
+  fireEvent.click(screen.getByRole("button", { name: "Listening time" }));
+  fireEvent.change(screen.getByLabelText("Choose an experiment"), { target: { value: "wall" } });
+  await screen.findByRole("region", { name: "Artists ranked by plays" });
+  fireEvent.click(screen.getByRole("button", { name: "List" }));
+  expect(document.querySelector(".wall-list-mode")).toBeTruthy();
+});
+
+it("uses a most-played album across the selected period for the banner and recovers from broken covers", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86400000).toISOString();
+  const importedFrom = new Date(Date.now() - 366 * 86400000).toISOString();
+  const oldPlay = new Date(Date.now() - 180 * 86400000).toISOString();
+  const seed = historyPage.items[0];
+  const recent = Array.from({ length: 6 }, (_, index) => ({ ...seed, id: `recent-${index}`, album: `Recent album ${index}`,
+    release_mbid: null, played_at: `${today}T00:00:00Z` }));
+  const favourite = Array.from({ length: 8 }, (_, index) => ({ ...seed, id: `favourite-${index}`, album: "Long-time favourite",
+    release_mbid: null, played_at: oldPlay }));
+  const queries: URLSearchParams[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = apiPath(url);
+    if (path === "sync/status") return json({ ...example(path, "idle"), coverage: { covered_from: importedFrom, covered_to: tomorrow } });
+    if (path === "stats/rankings") {
+      const query = new URL(url, "http://localhost").searchParams;
+      const ranked = [...(query.get("start_date")! <= oldPlay.slice(0, 10) ? [{ listen_id: "favourite-0", title: "Long-time favourite",
+        artists: seed.album_artists ?? seed.artists, plays: 8 }] : []),
+        ...recent.map(row => ({ listen_id: row.id, title: row.album, artists: row.album_artists ?? row.artists, plays: 1 }))];
+      return json({ ...example(path, "collaborations"), albums: ranked.slice(0, 5) });
+    }
+    if (path === "listens") {
+      const query = new URL(url, "http://localhost").searchParams;
+      queries.push(query);
+      const rows = [...recent, ...favourite].filter(row => (!query.get("start_date") || row.played_at.slice(0, 10) >= query.get("start_date")!) &&
+        (!query.get("end_date") || row.played_at.slice(0, 10) < query.get("end_date")!));
+      return json({ ...historyPage, items: rows.slice(0, Number(query.get("limit") || 1000)), next_cursor: null });
+    }
+    if (path === "artwork/lookup") {
+      const ids: string[] = JSON.parse(String(init?.body)).album_listen_ids;
+      return json({ artists: {}, albums: Object.fromEntries(ids.map(id => [id, {
+        key: id, state: "ready", mode: "auto", image_url: `/api/v1/artwork/image?key=${id}`,
+      }])) });
+    }
+    return json(defaults[path]);
+  }));
+  render(<App />);
+  await waitFor(() => expect(document.querySelector(".listener-banner img")?.getAttribute("src")).toBe("/api/v1/artwork/image?key=favourite-0"));
+  expect(queries.every(query => Date.parse(query.get("end_date")!) - Date.parse(query.get("start_date")!) <= 31 * 86400000)).toBe(true);
+  expect(screen.getByRole("link", { name: "Banner album: Long-time favourite" }).getAttribute("href")).toContain("#album?");
+
+  fireEvent.error(document.querySelector(".listener-banner img")!);
+  expect(document.querySelector(".listener-banner img")?.getAttribute("src")).toBe("/api/v1/artwork/image?key=recent-0");
+  fireEvent.change(screen.getByLabelText("Timeframe"), { target: { value: "week" } });
+  await waitFor(() => expect(document.querySelector(".listener-banner img")?.getAttribute("src")).toBe("/api/v1/artwork/image?key=recent-0"));
+  expect(screen.queryByRole("link", { name: "Banner album: Long-time favourite" })).toBeNull();
+  for (let index = 0; index < 5; index++) fireEvent.error(document.querySelector(".listener-banner img")!);
+  expect(document.querySelector(".listener-banner img")).toBeNull();
+  expect(document.querySelector(".listener-header")?.getAttribute("data-has-artwork")).toBe("false");
+  expect(screen.getByRole("heading", { name: profile.username })).toBeTruthy();
+});
+
+it.each(["#atlas", "#labs/atlas"])("keeps Artist map bookmarks working inside Labs at %s", async (hash) => {
+  history.replaceState(null, "", "/" + hash);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  render(<App />);
+  await screen.findByRole("heading", { name: "Artist map" });
+  await screen.findByRole("region", { name: "Artist collaboration map" });
+  expect(screen.getByRole("link", { name: "Labs" }).getAttribute("aria-current")).toBe("page");
+  expect((screen.getByLabelText("Choose an experiment") as HTMLSelectElement).value).toBe("atlas");
+  expect(screen.getByRole("link", { name: "All Labs" }).getAttribute("href")).toBe("#labs");
+});
+
+it("bounds activity history to 366 days and opens day details without leaving Labs", async () => {
+  history.replaceState(null, "", "/#labs/activity");
+  const requested: URLSearchParams[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (apiPath(url) === "stats/activity") requested.push(new URL(url, "http://localhost").searchParams);
+    return json(defaults[apiPath(url)]);
+  }));
+  render(<App />);
+  const calendar = await screen.findByRole("group", { name: "Daily plays" });
+  const range = requested.at(-1)!;
+  expect(Date.parse(range.get("end_date")!) - Date.parse(range.get("start_date")!)).toBeLessThanOrEqual(366 * 86400000);
+  expect(range.get("timezone")).toBe("UTC");
+  fireEvent.change(screen.getByLabelText("Activity range"), { target: { value: "3" } });
+  await waitFor(() => expect(requested.length).toBe(2));
+  const buttons = within(await screen.findByRole("group", { name: "Daily plays" })).getAllByRole("button");
+  fireEvent.keyDown(buttons.at(-1)!, { key: "Home" });
+  expect(document.activeElement).toBe(buttons[0]);
+  fireEvent.change(screen.getByLabelText("Choose a day"), { target: { value: "2026-02-12" } });
+  fireEvent.pointerEnter(buttons.at(-1)!);
+  expect((screen.getByLabelText("Choose a day") as HTMLInputElement).value).toBe("2026-02-12");
+  // Native date entry can update the control before React receives a change event.
+  (screen.getByLabelText("Choose a day") as HTMLInputElement).value = "2026-02-11";
+  fireEvent.click(screen.getByRole("button", { name: "View day" }));
+  const details = await screen.findByRole("dialog");
+  expect(within(details).getByRole("heading").textContent).toContain("11 Feb");
+  expect(location.hash).toBe("#labs/activity");
+});
+
+it("loads a whole selected month for the listening grid and rejects unknown lab routes", async () => {
+  history.replaceState(null, "", "/#labs/pixels");
+  const requested: URLSearchParams[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (apiPath(url) === "stats/activity") requested.push(new URL(url, "http://localhost").searchParams);
+    return json(defaults[apiPath(url)]);
+  }));
+  render(<App />);
+  await screen.findByLabelText("Listening grid month");
+  fireEvent.change(screen.getByLabelText("Listening grid month"), { target: { value: "2024-02" } });
+  await waitFor(() => expect(requested.at(-1)?.get("start_date")).toBe("2024-02-01"));
+  expect(requested.at(-1)?.get("end_date")).toBe("2024-03-01");
+  location.hash = "labs/missing-tool";
+  await screen.findByRole("heading", { name: "Page not found" });
 });
 
 it("does not load admin data for a signed-in member at the admin URL", async () => {

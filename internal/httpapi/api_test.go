@@ -267,6 +267,49 @@ func TestRankingTieOrderAndUnicodeSearch(t *testing.T) {
 	}
 }
 
+func TestAlbumRankingsUseReleaseIdentityCreditsAndSelectedDates(t *testing.T) {
+	day := parseDate(t, "2026-02-11")
+	db := testStore(t, day.Unix())
+	w := store.Window{Kind: "initial", From: day, Until: day.AddDate(0, 0, 1), Start: day.Unix(), End: day.AddDate(0, 0, 2).Unix()}
+	title, renamed, outside := "Shared title", "Source spelling changed", "Outside selected dates"
+	release := "11111111-1111-4111-8111-111111111111"
+	rows := []store.ListenInput{
+		{PlayedAtUnix: w.Start, Title: "One", Artists: []string{"Guest A"}, Album: &title, AlbumArtists: []string{"Album artist"}, ReleaseMBID: release},
+		{PlayedAtUnix: w.Start + 1, Title: "Two", Artists: []string{"Guest B"}, Album: &renamed, AlbumArtists: []string{"Album artist"}, ReleaseMBID: release},
+		{PlayedAtUnix: w.Start + 2, Title: "Three", Artists: []string{"Guest C"}, Album: &title, AlbumArtists: []string{"Album artist"}, ReleaseMBID: release},
+		{PlayedAtUnix: w.Start + 3, Title: "Legacy album credits", Artists: []string{"Solo"}, Album: &title},
+		{PlayedAtUnix: w.Start + 4, Title: "Explicit album credits", Artists: []string{"Guest"}, Album: &title, AlbumArtists: []string{"Solo"}},
+		{PlayedAtUnix: w.Start + 5, Title: "Same title, different artist", Artists: []string{"Other"}, Album: &title, AlbumArtists: []string{"Other"}},
+		{PlayedAtUnix: w.Start + 6, Title: "No album metadata", Artists: []string{"Solo"}},
+	}
+	for i := range 8 {
+		rows = append(rows, store.ListenInput{PlayedAtUnix: day.AddDate(0, 0, 1).Unix() + int64(i), Title: "Later play", Artists: []string{"Later"}, Album: &outside})
+	}
+	commit(t, db, w, rows)
+	h := readHandler(db)
+	const selected = "?start_date=2026-02-11&end_date=2026-02-12&timezone=UTC"
+	ranked := get[rankings](t, h, "/stats/rankings"+selected).Albums
+	if len(ranked) != 3 || ranked[0].Plays != 3 || ranked[0].ReleaseMBID != release ||
+		ranked[1].Plays != 2 || !reflect.DeepEqual(ranked[1].Artists, []string{"Solo"}) || ranked[2].Plays != 1 {
+		t.Fatalf("unexpected album rankings: %#v", ranked)
+	}
+	ids := make(map[string]bool)
+	for _, listen := range get[historyPage](t, h, "/listens"+selected).Items {
+		ids[listen.ID] = true
+	}
+	for _, album := range ranked {
+		if !ids[album.ListenID] || album.Title == outside {
+			t.Fatalf("album representative is outside selected history: %#v", album)
+		}
+	}
+	if limited := get[rankings](t, h, "/stats/rankings"+selected+"&limit=1").Albums; len(limited) != 1 || limited[0].Plays != 3 {
+		t.Fatalf("album ranking limit not applied: %#v", limited)
+	}
+	if all := get[rankings](t, h, "/stats/rankings?start_date=2026-02-11&end_date=2026-02-13&timezone=UTC").Albums; all[0].Title != outside || all[0].Plays != 8 {
+		t.Fatalf("full range should include later album plays: %#v", all)
+	}
+}
+
 func TestComparisonRoundingAndDefaultRange(t *testing.T) {
 	start := parseDate(t, "2026-02-10")
 	end := start.AddDate(0, 0, 2)

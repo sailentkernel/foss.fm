@@ -658,6 +658,16 @@ export interface components {
                 /** Format: int64 */
                 plays: number;
             }[];
+            /** @description Most-played albums in the selected range. Release IDs identify editions; otherwise album title and album credits identify each group. The listen ID can be used for cached artwork lookup. */
+            albums?: {
+                listen_id: string;
+                title: string;
+                artists: components["schemas"]["ArtistCredits"];
+                /** Format: uuid */
+                release_mbid?: string;
+                /** Format: int64 */
+                plays: number;
+            }[];
         };
         Activity: {
             range: components["schemas"]["DateRange"];

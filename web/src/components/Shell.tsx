@@ -6,6 +6,8 @@ const glyphs = {
   artists: <><circle cx="9" cy="7" r="3"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 4 5v2"/></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4m-8 7h1m6 0h1m-8 3h1"/></>,
   atlas: <><circle cx="5" cy="6" r="3"/><circle cx="19" cy="9" r="3"/><circle cx="10" cy="19" r="3"/><path d="m8 7 8 1m-10 1 3 7m3 1 5-6"/></>,
+  labs: <path d="M9 3h6M10 3v6L4 19a1.5 1.5 0 0 0 1.3 2h13.4a1.5 1.5 0 0 0 1.3-2L14 9V3M8 14h8"/>,
+  fire: <path d="M13 3c1 5-4 5-2 10-3-1-4-3-4-5-2 3-4 5-4 8a8 8 0 0 0 16 0c0-5-4-7-6-13Z"/>,
   settings: <><path d="m9 3-1 3-3 1-2 3 2 2-1 3 2 3h3l2 3 4-1 1-3 3-1 2-3-2-2 1-3-2-3h-3l-2-3z"/><circle cx="12" cy="12" r="3"/></>,
   edit: <path d="m13 6 5 5M4 20l1-5L16 4a2 2 0 1 1 4 4L9 19z"/>,
   search: <><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></>,
