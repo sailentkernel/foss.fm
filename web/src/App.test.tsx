@@ -388,6 +388,49 @@ it("shows the listener's profile header and puts all seven tools inside Labs", a
   expect(document.querySelector(".wall-list-mode")).toBeTruthy();
 });
 
+it("uses each artist's most-played album cover in the selected timeframe", async () => {
+  history.replaceState(null, "", "/#artists");
+  const now = Date.now();
+  const day = (offset: number) => new Date(now + offset * 86400000).toISOString();
+  const seed = historyPage.items[0];
+  const entries = [
+    { ...seed, id: "recent", played_at: day(-1), album: "Night Index", artists: ["Glass Harbor"] },
+    { ...seed, id: "collaboration-1", played_at: day(-80), album: "Folded Maps", artists: ["Glass Harbor", "North Circuit"] },
+    { ...seed, id: "collaboration-2", played_at: day(-81), album: "Folded Maps", artists: ["Glass Harbor", "North Circuit"] },
+    { ...seed, id: "no-album", played_at: day(-1), album: null, artists: ["Amber Current"] },
+  ].map(row => ({ ...row, release_mbid: null, album_artists: undefined }));
+  const artistLookups: string[][] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = apiPath(url);
+    if (path === "sync/status") return json({ ...example(path, "idle"), coverage: { covered_from: day(-90), covered_to: day(1) } });
+    if (path === "listens") {
+      const query = new URL(url, "http://localhost").searchParams;
+      const start = query.get("start_date") ?? "";
+      const end = query.get("end_date") ?? "9999-12-31";
+      return json({ ...historyPage, items: entries.filter(row => start <= row.played_at.slice(0, 10) && row.played_at.slice(0, 10) < end) });
+    }
+    if (path === "artwork/lookup") {
+      const { album_listen_ids: ids, artists }: { album_listen_ids: string[]; artists: string[] } = JSON.parse(String(init?.body));
+      artistLookups.push(artists);
+      return json({ artists: {}, albums: Object.fromEntries(ids.map(id => [id, {
+        key: id, state: "ready", mode: "local", image_url: `/api/v1/artwork/image?key=${id}`,
+      }])) });
+    }
+    return json(defaults[path]);
+  }));
+  render(<App />);
+
+  const card = (name: RegExp) => within(screen.getByRole("link", { name }));
+  await waitFor(() => expect(card(/Glass Harbor/).getByRole("img", { name: "Cover of Folded Maps" })).toBeTruthy());
+  expect(card(/North Circuit/).getByRole("img", { name: "Cover of Folded Maps" })).toBeTruthy();
+  expect(card(/Amber Current/).getByRole("img", { name: "Artwork unavailable for Amber Current" })).toBeTruthy();
+  expect(artistLookups.length).toBeGreaterThan(0);
+  expect(artistLookups.flat()).toEqual([]);
+
+  fireEvent.change(screen.getByLabelText("Timeframe"), { target: { value: "week" } });
+  await waitFor(() => expect(card(/Glass Harbor/).getByRole("img", { name: "Cover of Night Index" })).toBeTruthy());
+});
+
 it("uses a most-played album across the selected period for the banner and recovers from broken covers", async () => {
   const today = new Date().toISOString().slice(0, 10);
   const tomorrow = new Date(Date.now() + 86400000).toISOString();
