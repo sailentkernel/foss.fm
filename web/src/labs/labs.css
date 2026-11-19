@@ -278,6 +278,33 @@
 .wall-list-mode .artist-poster { display:flex; align-items:center; gap:16px; border-bottom:1px solid var(--line); padding:12px 0; }
 .wall-list-mode .artist-poster > .artwork-image,.wall-list-mode .artist-poster > .sleeve-fallback { width:58px; flex-shrink:0; }
 .wall-list-mode .sleeve-fallback b { font-size:18px; }
+
+@media (prefers-reduced-motion:no-preference) {
+  .labs-page { --lab-motion:cubic-bezier(.2,.7,.3,1); }
+  .lab-segmented button,.bubble-share-row,.genre-artist {
+    transition:background-color 160ms ease-out, color 160ms ease-out;
+  }
+  .live-bubble {
+    transition:left 240ms var(--lab-motion), top 240ms var(--lab-motion), width 240ms var(--lab-motion),
+      scale 160ms var(--lab-motion), box-shadow 160ms ease-out;
+  }
+  .live-bubble[aria-pressed="true"] { scale:1.025; }
+  .bubble-share-track i { transition:width 240ms var(--lab-motion); }
+  .genre-bridge,.genre-credit { animation:lab-links-in 180ms ease-out; transition:opacity 160ms ease-out; }
+  .genre-spoke { transition:opacity 160ms ease-out, stroke-width 160ms ease-out; }
+  .genre-hub { transition:box-shadow 160ms ease-out; }
+  .wall-display[open] .wall-display-fields { animation:lab-controls-in 180ms var(--lab-motion); }
+  .artist-poster > :is(.artwork-image,.sleeve-fallback) { transition:translate 180ms var(--lab-motion); }
+  .artist-poster:focus-visible > :is(.artwork-image,.sleeve-fallback) { translate:0 -3px; }
+}
+
+@media (prefers-reduced-motion:no-preference) and (hover:hover) {
+  .artist-poster:hover > :is(.artwork-image,.sleeve-fallback) { translate:0 -3px; }
+}
+
+@keyframes lab-links-in { from { opacity:0; } }
+@keyframes lab-controls-in { from { opacity:.55; translate:0 -3px; } }
+
 :where([data-interface-style="classic"]) .activity-studio, :where([data-interface-style="classic"]) .activity-preview { --activity-empty:var(--surface-2); --activity-1:#5135f0; --activity-2:#6758f5; --activity-3:#8c85ff; --activity-4:#b0baff; }
 :where([data-interface-style="material"]) .activity-studio, :where([data-interface-style="material"]) .activity-preview {
   --activity-empty:var(--surface-high);
