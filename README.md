@@ -221,6 +221,11 @@ uses the current account's imported listening history and cached artwork. The
 activity calendar has its own 3, 6, or 12 month range; Listening grid has a month
 picker. Artist Velocity supports quick date ranges and custom periods up to 366 days.
 Existing `#atlas` bookmarks still open Artist map inside Labs.
+Artist map groups artists by their first genre and links groups with shared
+genre tags. Choose Look up genres to request genres from MusicBrainz by artist
+name, or edit genres yourself. Genre choices are saved in this browser for
+your account and listening source. Artist bubbles ranks artists separately by
+plays or listening time and shows their share of the selected timeframe.
 
 The overview shows your username and profile picture. Select the picture or
 Edit profile to open Preferences, then upload a picture under Account.

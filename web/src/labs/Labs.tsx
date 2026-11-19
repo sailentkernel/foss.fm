@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Activity, Listen } from "../api/client";
-import { artists, duration, label, localDay, shift } from "../model";
+import { artists, label, localDay, shift } from "../model";
 import { albums, albumURL, artistURL, datesBetween, observedStreak, palette, colors, contrast, mix } from "./model";
 import type { Album, LabColors } from "./model";
 import { fmt } from "../components/Listening";
@@ -10,6 +10,7 @@ import type { IconName } from "../components/Shell";
 import { ExperimentPreview, previewData } from "./ExperimentPreview";
 import { FlameGallery, StreakFlame, flameStageFor, streakDays } from "./StreakFlame";
 import { Velocity } from "./Velocity";
+import { ArtistBubbles } from "./ArtistBubbles";
 import "./labs.css";
 export const labDefinitions: Record<string, {
     name: string;
@@ -19,9 +20,9 @@ export const labDefinitions: Record<string, {
     quilt: { name: "Album quilt", description: "Arrange album covers and export a PNG." },
     velocity: { name: "Artist velocity", description: "Compare cumulative artist plays." },
     pixels: { name: "Listening grid", description: "Daily plays and artist breakdowns." },
-    bubbles: { name: "Artist bubbles", description: "Artist shares by plays or listening time." },
+    bubbles: { name: "Artist bubbles", description: "Compare artists by share of plays or listening time." },
     wall: { name: "Artist wall", description: "Artists ranked by plays." },
-    atlas: { name: "Artist map", description: "Explore artists connected by shared credits." },
+    atlas: { name: "Artist map", description: "Explore genre clusters and shared artist credits." },
 };
 type Props = {
     experiment: string;
@@ -53,7 +54,7 @@ export function Labs(props: Props) {
     const { experiment, loaded } = props;
     if (!experiment) return <LabGallery {...props} />;
     return <><div className="lab-toolbar"><a className="lab-back" href="#labs"><Icon name="left"/>All Labs</a><label className="lab-jump"><span className="screen-reader">Choose an experiment</span><select aria-label="Choose an experiment" value={experiment} onChange={e => { location.hash = "labs/" + e.target.value; }}>{Object.entries(labDefinitions).map(([key, lab]) => <option key={key} value={key}>{lab.name}</option>)}</select></label></div>
-    {props.error ? props.error : experiment === "atlas" ? props.artistMap : experiment === "velocity" ? <Velocity {...props}/> : !loaded ? <p role="status" className="scope-note">Loading imported history for this experiment…</p> : experiment === "quilt" ? <Quilt {...props}/> : experiment === "activity" ? <ActivityHistory {...props}/> : experiment === "pixels" ? <PixelGrid {...props}/> : experiment === "bubbles" ? <Bubbles {...props}/> : <Wall {...props}/>}
+    {props.error ? props.error : experiment === "atlas" ? props.artistMap : experiment === "velocity" ? <Velocity {...props}/> : !loaded ? <p role="status" className="scope-note">Loading imported history for this experiment…</p> : experiment === "quilt" ? <Quilt {...props}/> : experiment === "activity" ? <ActivityHistory {...props}/> : experiment === "pixels" ? <PixelGrid {...props}/> : experiment === "bubbles" ? <ArtistBubbles {...props}/> : <Wall {...props}/>}
   </>;
 }
 const previewIcons: Record<string, IconName> = {
@@ -244,11 +245,6 @@ function PixelGrid({ rows, activity, zone, onDay, range, prefs, month, onMonthCh
     const counts = dates.map(date => rows.filter(r => localDay(r.played_at, zone) === date)), max = Math.max(1, ...counts.map(r => r.length));
     return <><div className="month-tools"><label className="lab-field">Month<input type="month" aria-label="Listening grid month" value={month} min="0001-01" max="9999-11" onChange={event => { if (/^\d{4}-\d{2}$/.test(event.target.value) && event.target.validity.valid)
         onMonthChange(event.target.value); }}/></label><div className="lab-segmented" role="group" aria-label="Grid colors">{["volume", "artists"].map(value => <button key={value} aria-pressed={mode === value} onClick={() => setMode(value)}>{value === "volume" ? "Play count" : "Top artist"}</button>)}</div></div><div className="listening-month"><div className="listening-weekdays" aria-hidden="true">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(name => <span key={name}>{name}</span>)}</div><div className="listening-pixels">{Array.from({ length: offset }, (_, i) => <span key={"blank" + i}/>)}{dates.map((date, i) => { const items = counts[i], person = artists(items)[0], status = activity?.days.find(d => d.date === date), fill = mode === "artists" && person ? palette[Math.max(0, ranked.findIndex(a => a.name === person.name)) % palette.length] : items.length ? mix(colors(prefs).accent, colors(prefs).bg, .25 + items.length / max * .65) : mix(colors(prefs).bg, colors(prefs).ink, .97); return <button className="listening-day" key={date} style={{ "--day-fill": fill, "--day-ink": contrast(fill, "#000000") >= contrast(fill, "#ffffff") ? "#000000" : "#ffffff" } as CSSProperties} onClick={() => onDay(date)} aria-label={`${label(date, true)}, ${status?.plays === null ? "unscanned" : items.length + " plays"}${person ? ", " + person.name : ""}`}><span>{Number(date.slice(-2))}</span><small>{status?.plays === null ? "?" : items.length}</small></button>; })}</div><p className="lab-footnote">Select a day for its artists, tracks and listening history. A question mark means history has not been scanned.</p></div></>;
-}
-function Bubbles({ rows, artistArt, artistCredit, time }: Props) {
-    const [measure, setMeasure] = useState("plays"), [selected, setSelected] = useState("");
-    const list = artists(rows).slice(0, 12).map(a => { const items = rows.filter(r => r.artists.includes(a.name)); return { ...a, items, value: measure === "plays" ? a.plays : duration(items).seconds }; }).sort((a, b) => b.value - a.value), total = list.reduce((n, a) => n + a.value, 0), active = list.find(a => a.name === selected) ?? list[0];
-    return <><div className="lab-segmented" role="group" aria-label="Bubble size">{["plays", "time"].map(value => <button key={value} aria-pressed={measure === value} onClick={() => setMeasure(value)}>{value === "plays" ? "Plays" : "Listening time"}</button>)}</div><div className="bubble-studio"><div className="live-bubbles">{list.map((a, i) => <button key={a.name} className="live-bubble" style={{ width: 75 + Math.sqrt(a.value / Math.max(1, list[0].value)) * 130, height: 75 + Math.sqrt(a.value / Math.max(1, list[0].value)) * 130, background: palette[i % palette.length], color: contrast(palette[i % palette.length], "#000000") >= contrast(palette[i % palette.length], "#ffffff") ? "#000000" : "#ffffff" }} onClick={() => setSelected(a.name)} aria-pressed={active?.name === a.name}><strong>{a.name}</strong><span>{total ? Math.round(a.value / total * 100) : 0}%</span></button>)}</div><section className="bubble-breakdown"><h2>Artist shares</h2>{list.map(a => <div className="bubble-share-row" key={a.name}><a href={artistURL(a.name)} aria-label={a.name + " profile"}>{artistArt(a.name)}</a><span><button onClick={() => setSelected(a.name)}>{a.name}</button><small>{measure === "plays" ? `${a.plays} plays` : time(a.items)}</small></span><span>{total ? Math.round(a.value / total * 100) : 0}%</span></div>)}{active && <div className="bubble-detail-note"><a href={artistURL(active.name)}>{active.name} — open profile</a></div>}</section></div><p className="lab-footnote">Shares compare the displayed artists’ credited plays or available listening time. Collaborations count for every credited artist; missing durations are excluded.</p><div className="lab-photo-credits">{list.map(a => <div key={a.name}>{artistCredit(a.name)}</div>)}</div></>;
 }
 function Wall({ rows, artistArt, artistCredit }: Props) {
     const [layout, setLayout] = useState("gallery"), [limit, setLimit] = useState(10), ranked = artists(rows).slice(0, limit);

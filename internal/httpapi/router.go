@@ -77,6 +77,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 		"/api/v1/artwork/image":    {"GET": {"source_id key revision", api.artworkImage, true}},
 	}
 	if a.accounts != nil {
+		routes["/api/v1/library/artist-genres"] = map[string]endpoint{"POST": {"", api.artistGenres, true}}
 		routes["/api/v1/auth/login"] = map[string]endpoint{"POST": {"", api.login, false}}
 		routes["/api/v1/auth/register"] = map[string]endpoint{"POST": {"", api.register, false}}
 		routes["/api/v1/auth/session"] = map[string]endpoint{"GET": {"", api.me, false}}

@@ -5,6 +5,7 @@ import (
 	"html"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -53,6 +54,43 @@ func (p *Providers) findArtist(ctx context.Context, name string) (string, error)
 	p.artists[key] = artistMatch{id: id, until: time.Now().Add(time.Hour)}
 	p.cacheMu.Unlock()
 	return id, nil
+}
+
+// ArtistGenres returns positively voted MusicBrainz genres for an unambiguous artist.
+func (p *Providers) ArtistGenres(ctx context.Context, name string) ([]string, error) {
+	genres := make([]string, 0, 5)
+	id, err := p.findArtist(ctx, name)
+	if err != nil || id == "" {
+		return genres, err
+	}
+	var artist struct {
+		ID, Name string
+		Genres   []struct {
+			Name  string
+			Count int
+		}
+	}
+	ok, err := p.getJSON(ctx, musicBrainz+"artist/"+id, url.Values{"fmt": {"json"}, "inc": {"genres"}}, &artist)
+	if err != nil || !ok || artist.ID != id || !sameName(artist.Name, name) {
+		return genres, err
+	}
+	sort.Slice(artist.Genres, func(i, j int) bool {
+		a, b := artist.Genres[i], artist.Genres[j]
+		return a.Count > b.Count || a.Count == b.Count && a.Name < b.Name
+	})
+	seen := map[string]bool{}
+	for _, tag := range artist.Genres {
+		genre := strings.ToLower(strings.TrimSpace(tag.Name))
+		if tag.Count <= 0 || genre == "" || len(genre) > 100 || seen[genre] {
+			continue
+		}
+		seen[genre] = true
+		genres = append(genres, genre)
+		if len(genres) == cap(genres) {
+			break
+		}
+	}
+	return genres, nil
 }
 
 func (p *Providers) artist(ctx context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {

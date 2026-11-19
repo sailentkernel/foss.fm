@@ -15,9 +15,10 @@ import { AppearancePreferences, ArtworkPreferences, keep, NavigationPreferences,
 import type { AppearanceSettings } from "../components/Preferences";
 import { Icon, PageHeading, Shell } from "../components/Shell";
 import { SourceForm, SyncDetails } from "../components/SourceSettings";
-import { albums, artists, connections, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, topAlbumsByArtist, validZone } from "../model";
+import { albums, artists, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, topAlbumsByArtist, validZone } from "../model";
 import { useHistory } from "./useHistory";
 import { Labs, labDefinitions } from "../labs/Labs";
+import { ArtistMap } from "../labs/ArtistMap";
 import { albums as labAlbums, monthsBefore, observedStreak } from "../labs/model";
 import { ListenerHeader } from "../components/ListenerHeader";
 
@@ -697,10 +698,14 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
           time={items => <span>{timeForRows(items, unit)}</span>}
           artistMap={<>
             {collectionStatus}
-            {rows && (activeArtist ? <ArtistMap rows={rows} nodes={atlasNodes} active={activeArtist.name} onSelect={setSelectedArtist}>
-              <h2><a href={artistLink(activeArtist.name)}>{activeArtist.name}</a></h2>
-              {editableArtwork("artist", activeArtist.name, activeArtist.name, true)}
-              <ArtistList rows={rows} names={[activeArtist.name]} selected={activeArtist.name} />
+            {rows && (activeArtist ? <ArtistMap rows={rows} nodes={atlasNodes} active={activeArtist.name} onSelect={setSelectedArtist}
+              sourceID={settings.source_id} storageKey={preferenceKey + "artist-genres:" + settings.source_id}
+              tracks={<ArtistList rows={rows} names={[activeArtist.name]} selected={activeArtist.name} />}>
+              <div className="genre-profile">
+                {editableArtwork("artist", activeArtist.name, activeArtist.name)}
+                <div><h2><a href={artistLink(activeArtist.name)}>{activeArtist.name}</a></h2>
+                  <p>{fmt(activeArtist.plays)} credited plays</p></div>
+              </div>
             </ArtistMap> : <EmptyState title="No imported artists in this timeframe" />)}
           </>} />
       </>}
@@ -796,33 +801,4 @@ function timeForRows(rows: Listen[], unit: string) {
   return !rows.length || time.known || time.estimated
     ? (time.estimated ? "≈ " : "") + listeningTime(time.seconds, unit)
     : "Unavailable";
-}
-
-function ArtistMap({ rows, nodes, active, onSelect, children }: {
-  rows: Listen[]; nodes: ReturnType<typeof artists>; active: string; onSelect: (name: string) => void; children: React.ReactNode;
-}) {
-  const points = new Map(nodes.map((artist, i) => {
-    const angle = i / nodes.length * Math.PI * 2 - Math.PI / 2;
-    return [artist.name, { x: 50 + Math.cos(angle) * 36, y: 50 + Math.sin(angle) * 36 }];
-  }));
-  const edges = connections(rows).filter(({ a, b }) => points.has(a) && points.has(b));
-  return <>
-    <p className="notice">Up to 24 most-played artists. Lines connect artists credited on the same listen.</p>
-    <div className="atlas-layout">
-      <section className="atlas-canvas" aria-label="Artist collaboration map">
-        <div className="real-map">
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            {edges.map(({ a, b }) => <line key={JSON.stringify([a, b])}
-              x1={points.get(a)!.x} y1={points.get(a)!.y} x2={points.get(b)!.x} y2={points.get(b)!.y} />)}
-          </svg>
-          {nodes.map(({ name, plays }) => <button className="real-node" key={name} aria-pressed={name === active}
-            style={{ left: points.get(name)!.x + "%", top: points.get(name)!.y + "%" }} onClick={() => onSelect(name)}>
-            <span>{name}</span><small>{fmt(plays)} credited plays</small>
-          </button>)}
-        </div>
-        {!edges.length && <p className="notice">No shared artist credits in this timeframe.</p>}
-      </section>
-      <aside className="atlas-detail">{children}</aside>
-    </div>
-  </>;
 }

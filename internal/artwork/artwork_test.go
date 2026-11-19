@@ -114,6 +114,34 @@ func TestProviderThrottleSuppressesMoreRequests(t *testing.T) {
 	}
 }
 
+func TestArtistGenresOnlyUsesAnUnambiguousMatch(t *testing.T) {
+	const search = "musicbrainz.org/ws/2/artist"
+	lookup := search + "/" + artistID
+	name := "Glass Harbor"
+	var calls []string
+	replies := map[string]mockReply{
+		search: jsonReply(map[string]any{"count": 1, "artists": []map[string]string{{"id": artistID, "name": name}}}),
+		lookup: jsonReply(map[string]any{"id": artistID, "name": name, "genres": []map[string]any{
+			{"name": "dream pop", "count": 1}, {"name": "indie rock", "count": 4},
+			{"name": "Dream Pop", "count": 2}, {"name": "metal", "count": 0},
+		}}),
+	}
+	p := mockProviders(t, replies, &calls)
+	got, err := p.ArtistGenres(t.Context(), name)
+	if err != nil || !reflect.DeepEqual(got, []string{"indie rock", "dream pop"}) || !reflect.DeepEqual(calls, []string{search, lookup}) {
+		t.Fatalf("got genres %v, calls %v, error %v", got, calls, err)
+	}
+	calls = nil
+	replies[search] = jsonReply(map[string]any{"count": 2, "artists": []map[string]string{
+		{"id": artistID, "name": name}, {"id": otherID, "name": name},
+	}})
+	p = mockProviders(t, replies, &calls)
+	got, err = p.ArtistGenres(t.Context(), name)
+	if err != nil || len(got) != 0 || !reflect.DeepEqual(calls, []string{search}) {
+		t.Fatalf("ambiguous artist yielded genres %v, calls %v, error %v", got, calls, err)
+	}
+}
+
 func TestAlbumSearchAndAmbiguity(t *testing.T) {
 	credits := []map[string]any{{"name": "Glass Harbor", "artist": map[string]string{"id": artistID, "name": "Glass Harbor"}}}
 	candidate := func(id string, types []string) map[string]any {
