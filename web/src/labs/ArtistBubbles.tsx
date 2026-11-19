@@ -1,22 +1,11 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Listen } from "../api/client";
 import { fmt } from "../components/Listening";
-import { binary, duration } from "../model";
 import { packBubbles } from "./artist-graph";
-import { artistURL, contrast, palette } from "./model";
-
-function artistTotals(rows: Listen[]) {
-  const byArtist = new Map<string, Listen[]>();
-  for (const row of rows) {
-    for (const artist of row.artists) {
-      const items = byArtist.get(artist);
-      if (items) items.push(row);
-      else byArtist.set(artist, [row]);
-    }
-  }
-  return [...byArtist].map(([name, items]) => ({ name, items, plays: items.length, seconds: duration(items).seconds }));
-}
+import { artistURL, contrast } from "./model";
+import type { bubbleRanking } from "./model";
+import type { BubbleMeasure } from "./preferences";
 
 function percentage(value: number, total: number) {
   const percent = value / total * 100;
@@ -25,16 +14,12 @@ function percentage(value: number, total: number) {
 
 const measures = { plays: "Plays", seconds: "Listening time" } as const;
 
-export function ArtistBubbles({ rows, artistArt, artistCredit, time }: {
+export function ArtistBubbles({ rows, artistArt, artistCredit, time, bubbleData, measure, onMeasure }: {
   rows: Listen[]; artistArt: (name: string) => ReactNode; artistCredit: (name: string) => ReactNode; time: (rows: Listen[]) => ReactNode;
+  bubbleData: ReturnType<typeof bubbleRanking>; measure: BubbleMeasure; onMeasure: (measure: BubbleMeasure) => void;
 }) {
-  const [measure, setMeasure] = useState<keyof typeof measures>("plays");
   const [selected, setSelected] = useState("");
-  const totals = useMemo(() => artistTotals(rows), [rows]);
-  const colorOrder = useMemo(() => new Map(totals.map(({ name }, i) => [name, palette[i % palette.length]])), [totals]);
-  const total = totals.reduce((sum, entry) => sum + entry[measure], 0);
-  const ranked = totals.filter(entry => entry[measure] > 0).sort((a, b) => b[measure] - a[measure] || binary(a.name, b.name));
-  const list = ranked.slice(0, 12);
+  const { list, count, total, colors: colorOrder } = bubbleData;
   const active = list.find(artist => artist.name === selected) ?? list[0];
   const graph = packBubbles(list.map(entry => entry[measure]));
 
@@ -42,9 +27,9 @@ export function ArtistBubbles({ rows, artistArt, artistCredit, time }: {
     <div className="bubble-tools">
       <div className="lab-segmented" role="group" aria-label="Bubble size">
         {Object.entries(measures).map(([value, label]) => <button key={value} aria-pressed={measure === value}
-          onClick={() => setMeasure(value as keyof typeof measures)}>{label}</button>)}
+          onClick={() => onMeasure(value as BubbleMeasure)}>{label}</button>)}
       </div>
-      {list.length > 0 && <p>Showing {fmt(list.length)} of {fmt(ranked.length)} artists</p>}
+      {list.length > 0 && <p>Showing {fmt(list.length)} of {fmt(count)} artists</p>}
     </div>
     {!active ? <p className="notice" role="status">
       {rows.length ? "No listening durations in this timeframe. Choose Plays to compare artists." : "No artists played in this timeframe."}

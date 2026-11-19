@@ -9,8 +9,6 @@ import { Icon } from "../components/Shell";
 import type { IconName } from "../components/Shell";
 import { ExperimentPreview, previewData } from "./ExperimentPreview";
 import { FlameGallery, StreakFlame, flameStageFor, streakDays } from "./StreakFlame";
-import { Velocity } from "./Velocity";
-import { ArtistBubbles } from "./ArtistBubbles";
 import "./labs.css";
 export const labDefinitions: Record<string, {
     name: string;
@@ -21,7 +19,7 @@ export const labDefinitions: Record<string, {
     velocity: { name: "Artist velocity", description: "Compare cumulative artist plays." },
     pixels: { name: "Listening grid", description: "Daily plays and artist breakdowns." },
     bubbles: { name: "Artist bubbles", description: "Compare artists by share of plays or listening time." },
-    wall: { name: "Artist wall", description: "Artists ranked by plays." },
+    wall: { name: "Artist wall", description: "Rank artists and choose how their artwork is displayed." },
     atlas: { name: "Artist map", description: "Explore genre clusters and shared artist credits." },
 };
 type Props = {
@@ -40,21 +38,21 @@ type Props = {
     art: (album: Album, large?: boolean) => ReactNode;
     artistArt: (name: string, large?: boolean) => ReactNode;
     artistCredit: (name: string) => ReactNode;
-    time: (rows: Listen[]) => ReactNode;
     prefs: LabColors;
     artistMap: ReactNode;
+    bubbles: ReactNode;
+    wall: ReactNode;
+    velocity: ReactNode;
     month: string;
     onMonthChange: (month: string) => void;
     onAlbumSelection: (ids: string[]) => void;
     error?: ReactNode;
-    today: string;
-    revision?: number;
 };
 export function Labs(props: Props) {
     const { experiment, loaded } = props;
     if (!experiment) return <LabGallery {...props} />;
     return <><div className="lab-toolbar"><a className="lab-back" href="#labs"><Icon name="left"/>All Labs</a><label className="lab-jump"><span className="screen-reader">Choose an experiment</span><select aria-label="Choose an experiment" value={experiment} onChange={e => { location.hash = "labs/" + e.target.value; }}>{Object.entries(labDefinitions).map(([key, lab]) => <option key={key} value={key}>{lab.name}</option>)}</select></label></div>
-    {props.error ? props.error : experiment === "atlas" ? props.artistMap : experiment === "velocity" ? <Velocity {...props}/> : !loaded ? <p role="status" className="scope-note">Loading imported history for this experiment…</p> : experiment === "quilt" ? <Quilt {...props}/> : experiment === "activity" ? <ActivityHistory {...props}/> : experiment === "pixels" ? <PixelGrid {...props}/> : experiment === "bubbles" ? <ArtistBubbles {...props}/> : <Wall {...props}/>}
+    {props.error ? props.error : experiment === "atlas" ? props.artistMap : experiment === "velocity" ? props.velocity : !loaded ? <p role="status" className="scope-note">Loading imported history for this experiment…</p> : experiment === "quilt" ? <Quilt {...props}/> : experiment === "activity" ? <ActivityHistory {...props}/> : experiment === "pixels" ? <PixelGrid {...props}/> : experiment === "bubbles" ? props.bubbles : props.wall}
   </>;
 }
 const previewIcons: Record<string, IconName> = {
@@ -245,8 +243,4 @@ function PixelGrid({ rows, activity, zone, onDay, range, prefs, month, onMonthCh
     const counts = dates.map(date => rows.filter(r => localDay(r.played_at, zone) === date)), max = Math.max(1, ...counts.map(r => r.length));
     return <><div className="month-tools"><label className="lab-field">Month<input type="month" aria-label="Listening grid month" value={month} min="0001-01" max="9999-11" onChange={event => { if (/^\d{4}-\d{2}$/.test(event.target.value) && event.target.validity.valid)
         onMonthChange(event.target.value); }}/></label><div className="lab-segmented" role="group" aria-label="Grid colors">{["volume", "artists"].map(value => <button key={value} aria-pressed={mode === value} onClick={() => setMode(value)}>{value === "volume" ? "Play count" : "Top artist"}</button>)}</div></div><div className="listening-month"><div className="listening-weekdays" aria-hidden="true">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(name => <span key={name}>{name}</span>)}</div><div className="listening-pixels">{Array.from({ length: offset }, (_, i) => <span key={"blank" + i}/>)}{dates.map((date, i) => { const items = counts[i], person = artists(items)[0], status = activity?.days.find(d => d.date === date), fill = mode === "artists" && person ? palette[Math.max(0, ranked.findIndex(a => a.name === person.name)) % palette.length] : items.length ? mix(colors(prefs).accent, colors(prefs).bg, .25 + items.length / max * .65) : mix(colors(prefs).bg, colors(prefs).ink, .97); return <button className="listening-day" key={date} style={{ "--day-fill": fill, "--day-ink": contrast(fill, "#000000") >= contrast(fill, "#ffffff") ? "#000000" : "#ffffff" } as CSSProperties} onClick={() => onDay(date)} aria-label={`${label(date, true)}, ${status?.plays === null ? "unscanned" : items.length + " plays"}${person ? ", " + person.name : ""}`}><span>{Number(date.slice(-2))}</span><small>{status?.plays === null ? "?" : items.length}</small></button>; })}</div><p className="lab-footnote">Select a day for its artists, tracks and listening history. A question mark means history has not been scanned.</p></div></>;
-}
-function Wall({ rows, artistArt, artistCredit }: Props) {
-    const [layout, setLayout] = useState("gallery"), [limit, setLimit] = useState(10), ranked = artists(rows).slice(0, limit);
-    return <><div className="wall-options"><span>{ranked.length} artists in this period</span><div><div className="lab-segmented" role="group" aria-label="Artist wall layout">{["gallery", "list"].map(value => <button key={value} aria-pressed={layout === value} onClick={() => setLayout(value)}>{value === "gallery" ? "Gallery" : "List"}</button>)}</div><label className="wall-limit-label">Show<select value={limit} onChange={e => setLimit(Number(e.target.value))}>{[5, 10, 25, 50].map(n => <option key={n} value={n}>{n} artists</option>)}</select></label></div></div><section className={"artist-poster-wall " + (layout === "list" ? "wall-list-mode" : "")} aria-label="Artists ranked by plays">{ranked.map((a, i) => <a className="artist-poster" key={a.name} href={artistURL(a.name)}>{artistArt(a.name, true)}<div><span className="wall-rank">{i + 1}</span><span><strong>{a.name}</strong><small>{fmt(a.plays)} plays</small></span></div></a>)}</section><div className="lab-photo-credits">{ranked.map(a => <div key={a.name}>{artistCredit(a.name)}</div>)}</div></>;
 }

@@ -49,11 +49,13 @@ export function ArtworkImage({
   item,
   large = false,
   kind = "album",
+  onImageError,
 }: {
   title: string;
   item?: ArtworkItem;
   large?: boolean;
   kind?: "album" | "artist";
+  onImageError?: (url: string) => void;
 }) {
   const [failedURL, setFailedURL] = useState<string | null>(null);
   const src = item?.image_url;
@@ -61,7 +63,7 @@ export function ArtworkImage({
   if (src && src !== failedURL) {
     return <img className={"artwork-image" + className} src={src} loading="lazy"
       alt={kind === "album" ? `Cover of ${title}` : `Photo of ${title}`}
-      onError={() => setFailedURL(src)} />;
+      onError={() => { setFailedURL(src); onImageError?.(src); }} />;
   }
   return (
     <span className={"sleeve-fallback" + className} role="img" aria-label={"Artwork unavailable for " + title}

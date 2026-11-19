@@ -19,7 +19,12 @@ import { albums, artists, duration, label, listeningTime, localDay, rankedTracks
 import { useHistory } from "./useHistory";
 import { Labs, labDefinitions } from "../labs/Labs";
 import { ArtistMap } from "../labs/ArtistMap";
-import { albums as labAlbums, monthsBefore, observedStreak } from "../labs/model";
+import { ArtistBubbles } from "../labs/ArtistBubbles";
+import { ArtistWall } from "../labs/ArtistWall";
+import { Velocity } from "../labs/Velocity";
+import { albums as labAlbums, bubbleRanking, labArtistTotals, monthsBefore, observedStreak, rankLabArtists } from "../labs/model";
+import { defaultPeriod, useLabsPreferences } from "../labs/preferences";
+import type { Period } from "../labs/preferences";
 import { ListenerHeader } from "../components/ListenerHeader";
 
 const pages = {
@@ -90,16 +95,16 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
 }) {
   const [{ page, params, experiment }, setRoute] = useState(readRoute);
   const preferenceKey = "viewer:" + profile.username + ":";
+  const [labPreferences, changeLabs] = useLabsPreferences(preferenceKey + "labs");
+  const isLabs = page === "labs";
+  const [libraryPeriod, setLibraryPeriod] = useState(defaultPeriod);
+  const period = isLabs ? labPreferences.period : libraryPeriod;
+  const { preset, offset: periodOffset, from: customStart, until: customEnd } = period;
   const [unit, setUnit] = useState(() => stored(preferenceKey + "time-unit", "hours"));
   const [zone, setZone] = useState(settings.source_timezone);
   const today = localDay(new Date().toISOString(), zone);
-  const [preset, setPreset] = useState("lifetime");
-  const [periodOffset, setPeriodOffset] = useState(0);
   const [weekOffset, setWeekOffset] = useState(0);
-  const [customStart, setCustomStart] = useState("");
-  const [customEnd, setCustomEnd] = useState("");
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [activityMonths, setActivityMonths] = useState(12);
   const [labAlbumSelection, setLabAlbumSelection] = useState<string[]>([]);
   const [day, setDay] = useState<string | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
@@ -130,14 +135,17 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const filters = { start_date: start, end_date: end, timezone: zone };
   const monthStart = month + "-01";
   const monthEnd = shiftMonth(month, 1) + "-01";
-  const isLabs = page === "labs";
   const isAtlas = isLabs && experiment === "atlas";
   const isLabActivity = isLabs && experiment === "activity";
   const isVelocity = isLabs && experiment === "velocity";
   const isLabGrid = isLabs && experiment === "pixels";
+  const isWall = isLabs && experiment === "wall";
+  const isBubbles = isLabs && experiment === "bubbles";
+  const labMonth = labPreferences.gridMonth || today.slice(0, 7);
+  const { activityMonths, wall, map: mapPreferences } = labPreferences;
   const labEnd = shift(today, 1);
   const labRange = isLabActivity ? { start_date: monthsBefore(labEnd, activityMonths), end_date: labEnd }
-    : isLabGrid ? { start_date: monthStart, end_date: monthEnd }
+    : isLabGrid ? { start_date: labMonth + "-01", end_date: shiftMonth(labMonth, 1) + "-01" }
     : { start_date: start, end_date: end };
   const isProfile = page === "artist" || page === "album" || page === "track";
   const showPeriod = !["calendar", "search", "other"].includes(page) && !isLabActivity && !isLabGrid && !isVelocity;
@@ -308,10 +316,15 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     return (scopedRows ?? []).filter((row) => !needle || [row.title, row.album, ...row.artists].some((text) => text?.toLowerCase().includes(needle)));
   }, [scopedRows, query]);
   const feedRows = scopedHistory ? historyRows.slice(0, limit) : feed.page?.items ?? [];
-  const atlasNodes = useMemo(() => isAtlas && rows ? artists(rows).slice(0, 24) : [], [isAtlas, rows]);
+  const atlasNodes = useMemo(() => isAtlas && rows ? artists(rows).slice(0, mapPreferences.count) : [], [isAtlas, rows, mapPreferences.count]);
   const activeArtist = atlasNodes.find((artist) => artist.name === selectedArtist) ?? atlasNodes[0];
-  const labRecords = useMemo(() => isLabs ? labAlbums(rows ?? []) : [], [isLabs, rows]);
-  const labArtists = useMemo(() => isLabs ? artists(rows ?? []).slice(0, 50) : [], [isLabs, rows]);
+  const labRecords = useMemo(() => isLabs && (!experiment || experiment === "quilt") ? labAlbums(rows ?? []) : [], [isLabs, experiment, rows]);
+  const previewArtists = useMemo(() => isLabs && !experiment ? artists(rows ?? []).slice(0, 3) : [], [isLabs, experiment, rows]);
+  const labTotals = useMemo(() => isWall || isBubbles ? labArtistTotals(rows ?? []) : [], [isWall, isBubbles, rows]);
+  const wallCovers = useMemo(() => isWall && wall.artwork !== "photo" ? topAlbumsByArtist(rows ?? []) : undefined, [isWall, wall.artwork, rows]);
+  const wallArtists = useMemo(() => isWall ? rankLabArtists(labTotals, wall.sort).slice(0, wall.count)
+    .map(artist => ({ ...artist, cover: wallCovers?.get(artist.name) ?? null })) : [], [isWall, labTotals, wall.sort, wall.count, wallCovers]);
+  const bubbleData = useMemo(() => bubbleRanking(isBubbles ? labTotals : [], labPreferences.bubbles), [isBubbles, labTotals, labPreferences.bubbles]);
 
   const shelf = useMemo(() => page === "overview" ? albums(rows ?? []).slice(0, 5) : [], [page, rows]);
   const bannerAlbums = page === "overview" && stats?.key === statsKey ? (stats.rankings?.albums ?? []).map(album => ({
@@ -339,6 +352,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const albumIDs = [...new Set([
     ...shelf.map((album) => album.listenID), ...displayedAlbums.map((album) => album.listenID),
     ...displayedArtists.flatMap(({ cover }) => cover ? [cover.listenID] : []),
+    ...wallArtists.flatMap(({ cover }) => cover ? [cover.listenID] : []),
     ...feedRows.filter((row) => row.album).map((row) => row.id),
     ...trackList.slice(0, limit).filter(({ row }) => row.album).map(({ row }) => row.id),
     ...(detail ? (byDay.get(detail) ?? []).slice(0, 8) : profileRows.slice(0, 5)).filter((row) => row.album).map((row) => row.id),
@@ -352,7 +366,9 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     ...rankings.map((artist) => artist.artist),
     ...otherArtists.slice(0, limit).map((artist) => artist.name),
     ...(activeArtist ? [activeArtist.name] : []), ...(page === "artist" && scopedArtist ? [scopedArtist] : []),
-    ...labArtists.map(artist => artist.name),
+    ...previewArtists.map(artist => artist.name),
+    ...bubbleData.list.map(artist => artist.name),
+    ...(wall.artwork !== "album" ? wallArtists.map(artist => artist.name) : []),
   ])];
   const artwork = useArtwork(settings.source_id, settings.online_artwork, albumIDs, artistNames, revision);
   const currentArtwork = editingArtwork
@@ -372,19 +388,19 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     setDay(null);
     setDetail(null);
   }
-  function choosePreset(value: string) {
-    if (value === "custom") {
-      setCustomStart(lifetime ? shift(importedEnd, -7) : start);
-      setCustomEnd(lifetime ? importedEnd : end);
-    }
-    setPeriodOffset(0);
-    setWeekOffset(0);
-    setPreset(value);
+  function changeDatePeriod(patch: Partial<Period>) {
+    if (isLabs) changeLabs({ period: { ...period, ...patch } });
+    else setLibraryPeriod(previous => ({ ...previous, ...patch }));
+  }
+  function choosePreset(value: Period["preset"]) {
+    changeDatePeriod({ preset: value, offset: 0, ...(value === "custom"
+      ? { from: lifetime ? shift(importedEnd, -7) : start, until: lifetime ? importedEnd : end } : {}) });
+    if (!isLabs) setWeekOffset(0);
     clearDay();
   }
   function changePeriod(delta: number) {
     clearDay();
-    setPeriodOffset((value) => Math.max(0, value + delta));
+    changeDatePeriod({ offset: Math.max(0, periodOffset + delta) });
   }
   function applyZone(event: React.FormEvent) {
     event.preventDefault();
@@ -399,10 +415,10 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     return <form className="custom-dates" onSubmit={applyZone}>
       {custom && <>
         <label>From (inclusive)<input type="date" required value={start} onChange={(event) => {
-          setCustomStart(event.target.value); setWeekOffset(0); clearDay();
+          changeDatePeriod({ from: event.target.value }); if (!isLabs) setWeekOffset(0); clearDay();
         }} /></label>
         <label>To (exclusive)<input type="date" required value={end} onChange={(event) => {
-          setCustomEnd(event.target.value); setWeekOffset(0); clearDay();
+          changeDatePeriod({ until: event.target.value }); if (!isLabs) setWeekOffset(0); clearDay();
         }} /></label>
       </>}
       <label>Display timezone<input value={zoneDraft} onChange={(event) => setZoneDraft(event.target.value)} /></label>
@@ -432,7 +448,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const title = page === "artist" ? scopedArtist : page === "album" ? heroAlbum?.title ?? scopedTitle : page === "track" ? scopedRows?.[0]?.title ?? "Song" : page === "missing" ? "Page not found"
     : isLabs && experiment ? labDefinitions[experiment].name : pages[page];
   const periodControls = <div className="period-controls">
-    <select aria-label="Timeframe" className="period-select" value={preset} onChange={(event) => choosePreset(event.target.value)}>
+    <select aria-label="Timeframe" className="period-select" value={preset} onChange={(event) => choosePreset(event.target.value as Period["preset"])}>
       <option value="lifetime">Lifetime</option><option value="week">Last 7 days</option>
       <option value="month">This month</option><option value="year">This year</option><option value="custom">Custom dates</option>
     </select>
@@ -464,6 +480,9 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   }
   const hasPartialDays = activity?.days.some((item) => item.scan_status !== "scanned");
   const monthLabel = new Date(monthStart + "T12:00:00Z").toLocaleDateString(undefined, { timeZone: "UTC", month: "long", year: "numeric" });
+  const artistArt = (name: string) => <ArtworkImage kind="artist" title={name} item={artwork.batch.artists[name]} />;
+  const artistCredit = (name: string) => <PhotoCredit item={artwork.batch.artists[name]} />;
+  const labTime = (items: Listen[]) => <span>{timeForRows(items, unit)}</span>;
 
   return <Shell links={[...shellLinks]} layout={appearance.value.layout} navigationColors={appearance.navigationColors} season={appearance.season}
     pageClass={page + "-page"} footer={<>
@@ -484,6 +503,12 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         </section>
         <ArtworkPreferences appearance={appearance} />
         <NavigationPreferences appearance={appearance} />
+        <section className="preference-section" aria-labelledby="labs-preferences">
+          <h2 id="labs-preferences">Labs</h2>
+          <label className="lab-remember"><input type="checkbox" checked={labPreferences.remember}
+            onChange={event => changeLabs({ remember: event.target.checked })} />Remember Labs choices</label>
+          <p>Save timeframes and display choices in this browser.</p>
+        </section>
         <section className="settings-panel">
           <h2>Sync</h2>
           <p>Automatic sync runs every {settings.sync_interval_seconds >= 60
@@ -688,18 +713,24 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
       {isLabs && <>
         {!experiment && collectionStatus}
         <Labs key={experiment || "gallery"} experiment={experiment} rows={rows ?? []} loaded={!!rows && (!(isLabActivity || isLabGrid) || !!activity)}
-          range={labRange} zone={zone} today={today} revision={revision} activity={activity ?? null} activityMonths={activityMonths} onActivityMonths={setActivityMonths}
-          onDay={setDetail} month={month} onMonthChange={setMonth} onAlbumSelection={setLabAlbumSelection}
+          range={labRange} zone={zone} activity={activity ?? null} activityMonths={activityMonths}
+          onActivityMonths={next => changeLabs({ activityMonths: next })}
+          onDay={setDetail} month={labMonth} onMonthChange={gridMonth => changeLabs({ gridMonth })} onAlbumSelection={setLabAlbumSelection}
           error={rowsError || activityError ? listNotice(rowsError || activityError!) : undefined}
           prefs={{ bg: appearance.colors.background, ink: appearance.colors.foreground, accent: appearance.colors.accent }}
           art={album => <ArtworkImage title={album.title} item={artwork.batch.albums[album.reference]} />}
-          artistArt={(name) => <ArtworkImage kind="artist" title={name} item={artwork.batch.artists[name]} />}
-          artistCredit={name => <PhotoCredit item={artwork.batch.artists[name]} />}
-          time={items => <span>{timeForRows(items, unit)}</span>}
+          artistArt={artistArt} artistCredit={artistCredit}
+          bubbles={<ArtistBubbles rows={rows ?? []} artistArt={artistArt} artistCredit={artistCredit} time={labTime} bubbleData={bubbleData}
+            measure={labPreferences.bubbles} onMeasure={bubbles => changeLabs({ bubbles })} />}
+          wall={<ArtistWall wallArtists={wallArtists} count={labTotals.length} wallPreferences={wall} artwork={artwork.batch} zone={zone}
+            onWallChange={patch => changeLabs({ wall: { ...wall, ...patch } })} time={labTime} />}
+          velocity={<Velocity today={today} zone={zone} revision={revision} period={labPreferences.velocity}
+            onPeriodChange={patch => changeLabs({ velocity: { ...labPreferences.velocity, ...patch } })} />}
           artistMap={<>
             {collectionStatus}
             {rows && (activeArtist ? <ArtistMap rows={rows} nodes={atlasNodes} active={activeArtist.name} onSelect={setSelectedArtist}
-              sourceID={settings.source_id} storageKey={preferenceKey + "artist-genres:" + settings.source_id}
+              sourceID={settings.source_id} storageKey={preferenceKey + "artist-genres:" + settings.source_id} preferences={mapPreferences}
+              onMapChange={patch => changeLabs({ map: { ...mapPreferences, ...patch } })}
               tracks={<ArtistList rows={rows} names={[activeArtist.name]} selected={activeArtist.name} />}>
               <div className="genre-profile">
                 {editableArtwork("artist", activeArtist.name, activeArtist.name)}

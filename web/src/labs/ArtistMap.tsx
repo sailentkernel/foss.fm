@@ -7,6 +7,8 @@ import { keep, stored } from "../components/Preferences";
 import { connections } from "../model";
 import { genreGraph, webPath } from "./artist-graph";
 import type { ArtistNode } from "./artist-graph";
+import { mapCounts } from "./preferences";
+import type { MapPreferences } from "./preferences";
 
 function normalizeGenres(tags: unknown[]) {
   return [...new Set(tags.flatMap(tag => {
@@ -29,9 +31,10 @@ function readGenres(key: string): Map<string, string[]> {
 
 const genreName = (genre: string) => genre || "Unclassified";
 
-export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sourceID, storageKey }: {
+export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sourceID, storageKey, preferences, onMapChange }: {
   rows: Listen[]; nodes: ArtistNode[]; active: string; onSelect: (name: string) => void;
   children: ReactNode; tracks: ReactNode; sourceID: string; storageKey: string;
+  preferences: MapPreferences; onMapChange: (patch: Partial<MapPreferences>) => void;
 }) {
   const [genres, setGenres] = useState(() => readGenres(storageKey));
   const [progress, setProgress] = useState<{ lookedUp: number; total: number }>();
@@ -105,10 +108,20 @@ export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sou
   }
 
   return <>
+    <div className="map-display">
+      <label className="wall-limit-label">Artists on map<select value={preferences.count} disabled={!!progress}
+        onChange={event => onMapChange({ count: Number(event.target.value) as MapPreferences["count"] })}>
+        {mapCounts.map(count => <option key={count} value={count}>{count} artists</option>)}
+      </select></label>
+      <div className="lab-segmented" role="group" aria-label="Map layers">
+        <button aria-pressed={preferences.genreLinks} onClick={() => onMapChange({ genreLinks: !preferences.genreLinks })}>Genre links</button>
+        <button aria-pressed={preferences.collaborations} onClick={() => onMapChange({ collaborations: !preferences.collaborations })}>Collaboration links</button>
+      </div>
+    </div>
     <div className="genre-map-tools">
       <div className="genre-map-key" aria-label="Map connections">
-        <span><i className="genre-key-link" />Shared genre tags</span>
-        <span><i className="genre-key-credit" />Shared artist credits</span>
+        {preferences.genreLinks && <span><i className="genre-key-link" />Shared genre tags</span>}
+        {preferences.collaborations && <span><i className="genre-key-credit" />Shared artist credits</span>}
         {canvasWidth > 0 && graph.width * scale - canvasWidth > 1 && <span>Scroll to see the full map.</span>}
       </div>
       {progress
@@ -123,12 +136,12 @@ export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sou
         <div className="genre-web-frame" style={{ width: Math.floor(graph.width * scale), height: Math.ceil(graph.height * scale) }}>
           <div className="genre-web" style={{ width: graph.width, height: graph.height, transform: `scale(${scale})` }}>
           <svg viewBox={`0 0 ${graph.width} ${graph.height}`} aria-hidden="true">
-            {graph.links.map(({ a, b, shared }) => <path key={JSON.stringify([a, b])} className="genre-bridge"
+            {preferences.genreLinks && graph.links.map(({ a, b, shared }) => <path key={JSON.stringify([a, b])} className="genre-bridge"
               data-active={a === activeGenre || b === activeGenre} strokeWidth={Math.min(5, shared.length + 1)}
               d={webPath(hubs.get(a)!, hubs.get(b)!)} />)}
             {graph.hubs.flatMap(hub => hub.nodes.map(node => <path key={node.name} className="genre-spoke"
               data-active={node.name === active} stroke={hub.color} d={webPath(hub, node)} />))}
-            {sharedCredits.map(({ a, b }) => <path key={JSON.stringify([a, b])} className="genre-credit"
+            {preferences.collaborations && sharedCredits.map(({ a, b }) => <path key={JSON.stringify([a, b])} className="genre-credit"
               data-active={a === active || b === active} d={webPath(points.get(a)!, points.get(b)!)} />)}
           </svg>
           {graph.hubs.map(hub => <div key={hub.genre} className="genre-hub" data-active={hub.genre === activeGenre}
@@ -147,7 +160,7 @@ export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sou
         <div className="genre-inspector">
           <h3>Genres</h3>
           <p>{assigned.length ? assigned.join(", ") : "Unclassified"}</p>
-          {related.length > 0 && <p>Connected genres: {related.map(genreName).join(", ")}</p>}
+          {preferences.genreLinks && related.length > 0 && <p>Connected genres: {related.map(genreName).join(", ")}</p>}
           <details key={active}>
             <summary>Edit genres</summary>
             <form onSubmit={saveArtistGenres}>

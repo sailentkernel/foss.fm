@@ -388,8 +388,8 @@ it("shows the listener's profile header and puts all seven tools inside Labs", a
   expect(document.querySelector(".wall-list-mode")).toBeTruthy();
 });
 
-it("uses each artist's most-played album cover in the selected timeframe", async () => {
-  history.replaceState(null, "", "/#artists");
+it.each(["#artists", "#labs/wall"])("uses each artist's most-played album cover in the selected timeframe at %s", async (hash) => {
+  history.replaceState(null, "", "/" + hash);
   const now = Date.now();
   const day = (offset: number) => new Date(now + offset * 86400000).toISOString();
   const seed = historyPage.items[0];
@@ -429,6 +429,57 @@ it("uses each artist's most-played album cover in the selected timeframe", async
 
   fireEvent.change(screen.getByLabelText("Timeframe"), { target: { value: "week" } });
   await waitFor(() => expect(card(/Glass Harbor/).getByRole("img", { name: "Cover of Night Index" })).toBeTruthy());
+});
+
+it("sorts the Wall by the requested metric and remembers artwork and layout choices", async () => {
+  history.replaceState(null, "", "/#labs/wall");
+  const seed = historyPage.items[0];
+  const day = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString();
+  const plays = [
+    { id: "latest", artists: ["Amber Current"], album: "Fresh Window", played_at: day(-1), duration_seconds: 35 },
+    { id: "long", artists: ["North Circuit"], album: "Night Index", played_at: day(-2), duration_seconds: 600 },
+    { id: "short-1", artists: ["Glass Harbor"], album: "Folded Maps", played_at: day(-3), duration_seconds: 45 },
+    { id: "short-2", artists: ["Glass Harbor"], album: "Folded Maps", played_at: day(-4), duration_seconds: 30 },
+  ].map(row => ({ ...seed, ...row, release_mbid: null, album_artists: row.artists }));
+  const image = (id: string) => ({ key: id, state: "ready", mode: "local", image_url: `/api/v1/artwork/image?key=${id}` });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = apiPath(url);
+    if (path === "sync/status") return json({ ...example(path, "idle"), coverage: { covered_from: day(-5), covered_to: day(1) } });
+    if (path === "listens") return json({ ...historyPage, items: plays });
+    if (path === "artwork/lookup") {
+      const request = JSON.parse(String(init?.body)) as { album_listen_ids: string[]; artists: string[] };
+      return json({ artists: request.artists.includes("Glass Harbor") ? { "Glass Harbor": image("photo") } : {},
+        albums: Object.fromEntries(request.album_listen_ids.map(id => [id, image(id)])) });
+    }
+    return json(defaults[path]);
+  }));
+  const app = render(<App />);
+  const ranked = (name: string) => within(screen.getByRole("region", { name })).getAllByRole("link");
+  await screen.findByRole("region", { name: "Artists ranked by plays" });
+  expect(ranked("Artists ranked by plays")[0].textContent).toContain("Glass Harbor");
+  fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "seconds" } });
+  expect(ranked("Artists ranked by listening time")[0].textContent).toContain("North Circuit");
+  fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "recent" } });
+  expect(ranked("Artists ranked by recency")[0].textContent).toContain("Amber Current");
+
+  fireEvent.click(screen.getByText("Artwork and layout"));
+  fireEvent.change(screen.getByLabelText("Gallery density"), { target: { value: "compact" } });
+  fireEvent.change(screen.getByLabelText("Image fit"), { target: { value: "whole" } });
+  fireEvent.change(screen.getByLabelText("Artwork source"), { target: { value: "fallback" } });
+  fireEvent.change(screen.getByLabelText("Show"), { target: { value: "5" } });
+  const photo = await screen.findByRole("img", { name: "Photo of Glass Harbor" });
+  fireEvent.error(photo);
+  expect(await screen.findByRole("img", { name: "Cover of Folded Maps" })).toBeTruthy();
+  expect(await screen.findByRole("img", { name: "Cover of Night Index" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "List" }));
+  app.unmount();
+  render(<App />);
+  const restored = await screen.findByRole("region", { name: "Artists ranked by recency" });
+  expect(restored.classList.contains("wall-list-mode")).toBe(true);
+  expect(restored.getAttribute("data-density")).toBe("compact");
+  expect(restored.getAttribute("data-fit")).toBe("whole");
+  expect((screen.getByLabelText("Show") as HTMLSelectElement).value).toBe("5");
+  expect(await screen.findByRole("img", { name: "Photo of Glass Harbor" })).toBeTruthy();
 });
 
 it("uses a most-played album across the selected period for the banner and recovers from broken covers", async () => {
@@ -517,9 +568,17 @@ it("only looks up map genres on request and keeps the resulting genre bridges in
   expect(map.querySelectorAll(".genre-bridge")).toHaveLength(1);
   fireEvent.click(within(map).getByRole("button", { name: /Glass Harbor.*indie rock/ }));
   expect(screen.getByText("Connected genres: shoegaze")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Genre links" }));
+  expect(map.querySelectorAll(".genre-bridge")).toHaveLength(0);
+  expect(map.querySelectorAll(".genre-credit").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: "Collaboration links" }));
+  expect(map.querySelectorAll(".genre-credit")).toHaveLength(0);
+  fireEvent.change(screen.getByLabelText("Artists on map"), { target: { value: "8" } });
   app.unmount();
   render(<App />);
   expect(await screen.findByRole("button", { name: /North Circuit.*shoegaze/ })).toBeTruthy();
+  expect((screen.getByLabelText("Artists on map") as HTMLSelectElement).value).toBe("8");
+  expect(screen.getByRole("button", { name: "Genre links" }).getAttribute("aria-pressed")).toBe("false");
   expect(lookedUp).toHaveLength(2);
 });
 
@@ -533,12 +592,30 @@ it("ranks all artists by time before choosing which bubbles to display", async (
     const path = apiPath(url);
     return json(path === "listens" ? { ...historyPage, items: rows } : defaults[path]);
   }));
-  render(<App />);
+  const app = render(<App />);
   const chart = await screen.findByRole("region", { name: "Artist bubble chart" });
   expect(within(chart).queryByRole("button", { name: /Studio Guest/ })).toBeNull();
   expect(within(chart).getAllByRole("button")).toHaveLength(12);
   fireEvent.click(screen.getByRole("button", { name: "Listening time" }));
   expect(await within(chart).findByRole("button", { name: "Studio Guest, 69.8%" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Timeframe"), { target: { value: "week" } });
+  app.unmount();
+  const restored = render(<App />);
+  expect(await screen.findByRole("button", { name: "Studio Guest, 69.8%" })).toBeTruthy();
+  expect((screen.getByLabelText("Timeframe") as HTMLSelectElement).value).toBe("week");
+  fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+  await screen.findByRole("heading", { name: profile.username });
+  expect((screen.getByLabelText("Timeframe") as HTMLSelectElement).value).toBe("lifetime");
+  fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
+  const remember = await screen.findByRole("checkbox", { name: "Remember Labs choices" });
+  expect((remember as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(remember);
+  restored.unmount();
+  history.replaceState(null, "", "/#labs/bubbles");
+  render(<App />);
+  await screen.findByRole("region", { name: "Artist bubble chart" });
+  expect(screen.getByRole("button", { name: "Plays" }).getAttribute("aria-pressed")).toBe("true");
+  expect((screen.getByLabelText("Timeframe") as HTMLSelectElement).value).toBe("lifetime");
 });
 
 it("bounds activity history to 366 days and opens day details without leaving Labs", async () => {

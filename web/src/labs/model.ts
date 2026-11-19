@@ -1,6 +1,7 @@
 import type { Activity, Listen } from "../api/client";
-import { albumKey, binary, shift } from "../model";
+import { albumKey, binary, duration, shift } from "../model";
 import { albumLink, artistLink } from "../components/Listening";
+import type { BubbleMeasure, WallPreferences } from "./preferences";
 
 export type Album = { key: string; title: string; credits: string[]; rows: Listen[]; reference: string };
 export function albums(rows: Listen[]): Album[] {
@@ -17,6 +18,33 @@ export function albums(rows: Listen[]): Album[] {
 export const artistURL = artistLink;
 export const albumURL = (album: Album) => albumLink(album.key, album.title);
 export const palette = ["#6f8777", "#8c7e9b", "#ae8856", "#72929d", "#a07e74", "#7f8581"];
+
+export type LabArtist = { name: string; items: Listen[]; plays: number; seconds: number; recent: number };
+
+export function labArtistTotals(rows: Listen[]): LabArtist[] {
+  const byArtist = new Map<string, { items: Listen[]; recent: number }>();
+  for (const row of rows) {
+    const playedAt = Date.parse(row.played_at);
+    for (const name of row.artists) {
+      const artist = byArtist.get(name) ?? { items: [], recent: playedAt };
+      artist.items.push(row);
+      artist.recent = Math.max(artist.recent, playedAt);
+      byArtist.set(name, artist);
+    }
+  }
+  return [...byArtist].map(([name, { items, recent }]) => ({ name, items, plays: items.length, seconds: duration(items).seconds, recent }));
+}
+
+export function rankLabArtists(totals: LabArtist[], sort: WallPreferences["sort"]) {
+  return [...totals].sort((a, b) => b[sort] - a[sort] || binary(a.name, b.name));
+}
+
+export function bubbleRanking(totals: LabArtist[], measure: BubbleMeasure) {
+  const ranked = rankLabArtists(totals.filter(entry => entry[measure] > 0), measure);
+  return { list: ranked.slice(0, 12), count: ranked.length, total: totals.reduce((sum, entry) => sum + entry[measure], 0),
+    colors: new Map(totals.map(({ name }, i) => [name, palette[i % palette.length]])) };
+}
+
 export function datesBetween(start: string, end: string) {
   const days: string[] = [];
   for (let date = start; date < end && days.length < 366; date = shift(date, 1)) days.push(date);

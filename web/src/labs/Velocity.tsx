@@ -4,11 +4,12 @@ import type { Velocity as VelocityResponse } from "../api/client";
 import { fmt } from "../components/Listening";
 import { label, shift } from "../model";
 import { artistURL, datesBetween, palette } from "./model";
+import type { VelocityPeriod } from "./preferences";
 
-export function Velocity({ today, zone, revision }: { today: string; zone: string; revision?: number }) {
-  const [preset, setPreset] = useState("365");
-  const [from, setFrom] = useState(() => shift(today, -29));
-  const [through, setThrough] = useState(today);
+export function Velocity({ today, zone, revision, period, onPeriodChange }: {
+  today: string; zone: string; revision?: number; period: VelocityPeriod; onPeriodChange: (patch: Partial<VelocityPeriod>) => void;
+}) {
+  const { preset, from, through } = period;
   const end = preset === "custom" ? (/^\d{4}-\d{2}-\d{2}$/.test(through) && through <= today ? shift(through, 1) : "") : shift(today, 1);
   const start = preset === "custom" ? from : shift(end, -Number(preset));
   const valid = !!start && !!end && start < end && (Date.parse(end) - Date.parse(start)) <= 366 * 86400000;
@@ -56,15 +57,18 @@ export function Velocity({ today, zone, revision }: { today: string; zone: strin
   return <section className="velocity-studio">
     <div className="velocity-period">
       <label className="lab-field">Timeframe
-        <select value={preset} onChange={(event) => setPreset(event.target.value)}>
+        <select value={preset} onChange={(event) => {
+          const next = event.target.value as VelocityPeriod["preset"];
+          onPeriodChange(next === "custom" ? { preset: next, from: from || shift(today, -29), through: through || today } : { preset: next });
+        }}>
           <option value="7">Last 7 days</option><option value="30">Last 30 days</option>
           <option value="90">Last 90 days</option><option value="365">Last 365 days</option>
           <option value="custom">Custom dates</option>
         </select>
       </label>
       {preset === "custom" && <>
-        <label className="lab-field">From<input type="date" max={today} value={from} onChange={(event) => setFrom(event.target.value)} /></label>
-        <label className="lab-field">Through<input type="date" max={today} value={through} onChange={(event) => setThrough(event.target.value)} /></label>
+        <label className="lab-field">From<input type="date" max={today} value={from} onChange={(event) => onPeriodChange({ from: event.target.value })} /></label>
+        <label className="lab-field">Through<input type="date" max={today} value={through} onChange={(event) => onPeriodChange({ through: event.target.value })} /></label>
       </>}
     </div>
     {!valid ? <p className="lab-empty">Choose a period of 1–366 calendar days.</p> : error ?
