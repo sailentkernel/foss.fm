@@ -227,6 +227,14 @@ name, or edit genres yourself. Genre choices are saved in this browser for
 your account and listening source. Artist bubbles ranks artists separately by
 plays or listening time and shows their share of the selected timeframe.
 
+Artist wall shows each artist's most-played album cover in the selected
+timeframe. The Wall can instead use artist photos or fall back to album covers
+when photos are missing. Choose how the Wall sorts artists, how tightly it
+packs the gallery, and whether artwork fills each tile or fits inside it. On
+the map, choose an artist limit and toggle genre and collaboration links.
+Preferences → Labs controls whether Viewer remembers these choices and your
+Lab timeframes in this browser.
+
 The overview shows your username and profile picture. Select the picture or
 Edit profile to open Preferences, then upload a picture under Account.
 Its banner uses cached artwork from your most-played albums in the selected

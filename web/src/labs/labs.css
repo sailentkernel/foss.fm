@@ -252,9 +252,22 @@
 .genre-track-list { margin-top:14px; }
 .lab-photo-credits { margin-top:14px; }
 .wall-options,.wall-options > div { display:flex; flex-wrap:wrap; align-items:center; gap:14px; justify-content:space-between; }
-.wall-options { font-size:12px; color:var(--muted); margin-bottom:24px; }
+.wall-options { font-size:12px; color:var(--muted); margin-bottom:12px; }
 .wall-limit-label { display:flex; gap:8px; align-items:center; }
+.wall-display { border-block:1px solid var(--line); margin-bottom:20px; padding:8px 0; }
+.wall-display summary { width:fit-content; cursor:pointer; font-size:13px; padding:5px 0; }
+.wall-display-fields,.map-display { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; }
+.wall-display-fields { margin:10px 0; align-items:end; }
+.wall-display-fields select { max-width:100%; }
+.wall-artwork-note { margin:0 0 5px; color:var(--muted); font-size:12px; }
+.wall-artwork-note a { text-decoration:underline; }
+.map-display { margin-bottom:12px; color:var(--muted); font-size:12px; }
+.lab-remember { display:flex; align-items:center; gap:8px; margin:12px 0 6px; }
 .artist-poster-wall { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:22px; }
+.artist-poster-wall:not(.wall-list-mode)[data-density="compact"] { grid-template-columns:repeat(4,minmax(0,1fr)); gap:13px; }
+.artist-poster-wall[data-fit="whole"] .artwork-image { object-fit:contain; clip-path:none; background:var(--surface-2); }
+.wall-entry { min-width:0; }
+.wall-entry .photo-credit { margin:0 0 5px; }
 .artist-poster { display:block; min-width:0; }
 .artist-poster .sleeve-fallback small { display:none; }
 .artist-poster > div { display:flex; align-items:baseline; gap:10px; padding:12px 0; }
@@ -328,6 +341,7 @@
   .quilt-control-panel > h2,.quilt-download { grid-column:1 / -1; }
   .bubble-breakdown { padding:16px 0 0; border-top:1px solid var(--line); }
   .atlas-canvas { max-height:min(63vh,520px); }
+  .artist-poster-wall:not(.wall-list-mode)[data-density="compact"] { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .activity-summary { grid-template-columns:minmax(0,1fr); }
   .activity-stat { padding:20px; gap:18px; }
   .activity-stat dd { font-size:22px; }
@@ -356,6 +370,7 @@
   .listening-day > span { font-size:11px; }
   .listening-day small { font-size:10px; }
   .artist-poster-wall { grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+  .artist-poster-wall:not(.wall-list-mode)[data-density="compact"] { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
   .activity-panel { padding:23px 12px; }
   .activity-controls { align-items:start; flex-direction:column; }
   .activity-inspection { font-size:11px; }
