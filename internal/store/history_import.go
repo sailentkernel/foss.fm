@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math"
 	"time"
 )
 
@@ -16,44 +15,45 @@ type ImportResult struct {
 // ImportHistory stores each file as a multiset. A retry adds only occurrences
 // missing from the library, while repeated plays inside a file remain distinct.
 func (s *Store) ImportHistory(ctx context.Context, id SourceIdentity, service string, files [][]ListenInput, now time.Time) (ImportResult, error) {
+	return s.importHistory(ctx, &id, service, files, now)
+}
+
+func (s *Store) ImportLocalHistory(ctx context.Context, service string, files [][]ListenInput, now time.Time) (ImportResult, error) {
+	return s.importHistory(ctx, nil, service, files, now)
+}
+
+func (s *Store) importHistory(ctx context.Context, id *SourceIdentity, service string, files [][]ListenInput, now time.Time) (ImportResult, error) {
+	if service == "" {
+		return ImportResult{}, errors.New("no import service was specified")
+	}
 	var result ImportResult
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		current, err := sourceIdentity(ctx, tx, "SELECT source_url, source_timezone FROM sync_checkpoint WHERE id = 1")
-		if err != nil {
-			return err
-		}
-		if current != nil && *current != id {
-			return errors.New("cannot import into a different history source")
-		}
-		if service == "" {
-			return errors.New("no import service was specified")
-		}
-		first, last := int64(math.MaxInt64), int64(math.MinInt64)
-		for _, rows := range files {
-			n, err := insertListenRows(ctx, tx, rows, service)
+		if id != nil {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO sync_checkpoint (id, source_url, source_timezone, import_start_at)
+				VALUES (1, ?, ?, 0) ON CONFLICT (id) DO NOTHING`, id.URL, id.Timezone); err != nil {
+				return err
+			}
+			current, err := sourceIdentity(ctx, tx, "SELECT source_url, source_timezone FROM sync_checkpoint WHERE id = 1")
 			if err != nil {
 				return err
 			}
-			result.Added += n
-			result.Duplicates += len(rows) - n
-			for _, row := range rows {
-				first = min(first, row.PlayedAtUnix)
-				last = max(last, row.PlayedAtUnix)
+			if *current != *id {
+				return errors.New("cannot import into a different history source")
 			}
+		}
+		for _, rows := range files {
+			added, err := insertListenRows(ctx, tx, rows, service)
+			if err != nil {
+				return err
+			}
+			result.Added += added
+			result.Duplicates += len(rows) - added
 		}
 		if result.Added == 0 {
 			return nil
 		}
-		start := time.Unix(first, 0).UTC().Truncate(24 * time.Hour)
-		end := time.Unix(last, 0).UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO sync_checkpoint (id, source_url, source_timezone, import_start_at, covered_from, covered_to, last_success_at, commit_revision)
-			VALUES (1, ?1, ?2, ?3, ?3, ?4, ?5, 1)
-			ON CONFLICT (id) DO UPDATE SET import_start_at = min(import_start_at, excluded.import_start_at),
-				covered_from = min(covered_from, excluded.covered_from), covered_to = max(covered_to, excluded.covered_to),
-				last_success_at = excluded.last_success_at, commit_revision = commit_revision + 1`,
-			id.URL, id.Timezone, start.Unix(), end.Unix(), now.Unix())
-		return err
+		return updateLocalCoverage(ctx, tx, now)
 	})
 	if err != nil {
 		return ImportResult{}, err

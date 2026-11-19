@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sailentkernel/maloja-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
 )
 
 func (a api) cookieName() string {

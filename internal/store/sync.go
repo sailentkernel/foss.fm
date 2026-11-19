@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/calendar"
+	"github.com/sailentkernel/navidrome-viewer/internal/calendar"
 )
 
 type Coverage struct {
@@ -76,19 +76,11 @@ func (s *Store) LoadSyncCheckpoint(ctx context.Context) (Checkpoint, error) {
 	return readCheckpoint(ctx, s.db)
 }
 
-func (s *Store) BeginSyncAttempt(ctx context.Context, at int64) error {
-	return s.exec(ctx, "UPDATE sync_checkpoint SET last_attempt_at = ? WHERE id = 1", at)
-}
-
 func (s *Store) SavePendingWindow(ctx context.Context, w Window) error {
 	return s.exec(ctx, `
 		UPDATE sync_checkpoint SET pending_kind = ?, pending_from = ?, pending_until = ?,
 			pending_start = ?, pending_end = ? WHERE id = 1`,
 		w.Kind, w.From.Format(calendar.DateLayout), w.Until.Format(calendar.DateLayout), w.Start, w.End)
-}
-
-func (s *Store) RecordSyncFailure(ctx context.Context, code string) error {
-	return s.exec(ctx, "UPDATE sync_checkpoint SET last_error = ? WHERE id = 1", code)
 }
 
 func (s *Store) CommitWindow(ctx context.Context, w Window, rows []ListenInput, successAt int64) error {

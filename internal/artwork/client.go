@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 const (
@@ -24,7 +24,7 @@ const (
 	coverArt    = "https://coverartarchive.org/"
 	wikidataAPI = "https://www.wikidata.org/w/api.php"
 	commonsAPI  = "https://commons.wikimedia.org/w/api.php"
-	userAgent   = "MalojaViewer/0.1 (+https://github.com/sailentkernel/maloja-viewer)"
+	userAgent   = "NavidromeViewer/0.1 (+https://github.com/sailentkernel)"
 	MaxImage    = 2 << 20
 )
 

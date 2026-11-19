@@ -37,12 +37,6 @@ func (r ListenInput) Identity() string {
 	return hex.EncodeToString(hash[:])
 }
 
-// Keep the existing listen IDs stable across an upgrade, even when Maloja
-// starts providing artwork identifiers.
-func (r ListenInput) ScanIdentity() string {
-	return string(jsonTuple([]any{r.Identity(), r.AlbumArtists, r.ReleaseMBID, r.TrackLengthSeconds}))
-}
-
 type Position struct {
 	PlayedAtUnix int64
 	ID           string
@@ -128,7 +122,9 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, played_at_epoch, title, artists_json, album, duration_seconds, album_artists_json, release_mbid, track_length_seconds
+			SELECT id, played_at_epoch, title, artists_json, album,
+				coalesce((duration_played_ms + 500) / 1000, duration_seconds), album_artists_json, release_mbid,
+				coalesce(max(1, (track_length_ms + 500) / 1000), track_length_seconds)
 			FROM covered_listens AS listens
 			WHERE `+strings.Join(condition, " AND ")+`
 			ORDER BY played_at_epoch DESC, id DESC LIMIT ?`, args...)

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sailentkernel/maloja-viewer/internal/calendar"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/calendar"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 var (

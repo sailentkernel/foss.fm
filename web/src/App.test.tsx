@@ -26,14 +26,13 @@ const example = (path: string, key: string) =>
   api.paths["/api/v1/" + path].get.responses["200"].content["application/json"]
     .examples[key].value;
 const settings: Settings = {
-  configured: true,
-  source_id: example("sync/status", "idle").source_id,
-  source_url: "http://music.fixture",
-  source_timezone: "UTC",
-  import_start_date: null,
+  source_id: "a".repeat(64),
+  timezone: "UTC",
+  listenbrainz_url: "https://viewer.fixture/1/",
   online_artwork: false,
-  sync_interval_seconds: 600,
-  has_basic_auth: false,
+};
+const emptyHistory = {
+  data_revision: 0, coverage: { covered_from: null, covered_to: null }, last_write_at: null,
 };
 const range = example("stats/overview", "threeDates").range;
 const historyPage = { ...example("listens/recent", "recent"), next_cursor: null, range };
@@ -46,8 +45,9 @@ const defaults: Record<string, unknown> = {
   "stats/rankings": example("stats/rankings", "collaborations"),
   "stats/activity": example("stats/activity", "threeDates"),
   "stats/comparison": example("stats/comparison", "zeroBaseline"),
-  "sync/status": example("sync/status", "idle"),
+  "history/status": example("history/status", "saved"),
   "listens": historyPage,
+  "listenbrainz/token": { active: false },
   "artwork/lookup": { albums: {}, artists: {} },
 };
 const apiPath = (url: string) => new URL(url, "http://localhost").pathname.replace("/api/v1/", "");
@@ -61,18 +61,18 @@ afterEach(() => {
   history.replaceState(null, "", "/");
   localStorage.clear();
 });
-it("renders contract counts, null durations/metadata and cached data despite an upstream outage", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string) => {
-      const path = apiPath(input);
-      return json(path === "sync/status" ? example(path, "retryPending") : defaults[path]);
-    }),
-  );
+it("renders contract counts and keeps history visible if a status update fails", async () => {
+  let unavailable = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const path = apiPath(input);
+    if (unavailable && path === "history/status") return json({ error: { message: "History status unavailable." } }, 503);
+    return json(defaults[path]);
+  }));
   render(<App />);
-  expect(
-    await screen.findByText("Refresh failed. Showing imported history."),
-  ).toBeTruthy();
+  await screen.findByText("Magnet Kites");
+  unavailable = true;
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByText("History status unavailable.");
   expect(await screen.findByText("Magnet Kites")).toBeTruthy();
   expect(screen.getByText("Duration unavailable")).toBeTruthy();
   const summary = within(screen.getByRole("region", { name: "Listening summary" }));
@@ -87,66 +87,70 @@ it("renders contract counts, null durations/metadata and cached data despite an 
   expect(summary.getByText("2 listens without duration")).toBeTruthy();
 });
 
-it("tests and saves a blank installation, then opens history during backfill", async () => {
-  let firstWindowDone = false;
-  const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+it("opens Preferences from an empty library and manages a key for the signed-in account", async () => {
+  let active = false;
+  let generation = 0;
+  const copied = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", Object.assign(Object.create(window.navigator), { clipboard: { writeText: copied } }));
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const path = apiPath(input);
-    if (path === "settings/test") {
-      expect(JSON.parse(String(init?.body))).toEqual({ source_url: settings.source_url });
-      return json({ has_scrobbles: false });
+    if (path === "history/status") return json(emptyHistory);
+    if (path === "listenbrainz/token") {
+      expect(new Headers(init?.headers).get("X-Viewer-Account")).toBe(profile.username);
+      expect(init?.body).toBeUndefined();
+      if (init?.method === "POST") {
+        active = true;
+        generation++;
+        return json({ token: "synthetic-key-" + generation }, 201);
+      }
+      if (init?.method === "DELETE") {
+        active = false;
+        return new Response(null, { status: 204 });
+      }
+      return json({ active });
     }
-    if (path === "settings") {
-      if (init?.method !== "PUT") return json({ ...settings, configured: false, source_url: "", source_id: "" });
-      const data = JSON.parse(String(init.body));
-      expect(data).toMatchObject({ source_url: settings.source_url });
-      expect(data).not.toHaveProperty("import_start_date");
-      return json(settings);
-    }
-    if (path === "sync/status") return json(firstWindowDone
-      ? { ...example(path, "idle"), backfill_pending: true }
-      : example(path, "syncing"));
     return json(defaults[path]);
-  });
-  vi.stubGlobal("fetch", fetcher);
+  }));
   render(<App />);
-  await screen.findByRole("heading", { name: "Connect your listening source" });
-  fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: settings.source_url } });
-  expect(screen.queryByLabelText("Import history from")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-  await screen.findByText("The server is ready. No plays were found.");
-  fireEvent.click(screen.getByRole("button", { name: "Save and import" }));
-  expect((await screen.findByRole("progressbar")).hasAttribute("value")).toBe(false);
-  await screen.findByText("Import window 2026-02-08 through 2026-02-13");
-  expect(screen.queryByText("Magnet Kites")).toBeNull();
-  firstWindowDone = true;
-  await screen.findByText("Older history is still being imported.", {}, { timeout: 2500 });
-  await screen.findByText("Magnet Kites");
-  expect(screen.queryByRole("progressbar")).toBeNull();
+  await screen.findByRole("heading", { name: "No listens yet" });
+  fireEvent.click(screen.getByRole("link", { name: "Open Preferences" }));
+  const panel = within(await screen.findByRole("region", { name: "Navidrome" }));
+  expect(panel.getByLabelText("ListenBrainz base URL")).toHaveProperty("value", settings.listenbrainz_url);
+  fireEvent.click(await panel.findByRole("button", { name: "Generate API key" }));
+  expect(await panel.findByLabelText("New API key", { exact: false })).toHaveProperty("value", "synthetic-key-1");
+  fireEvent.click(panel.getByRole("button", { name: "Copy API key" }));
+  await waitFor(() => expect(copied).toHaveBeenCalledWith("synthetic-key-1"));
+  fireEvent.click(panel.getByRole("button", { name: "Generate new API key" }));
+  await waitFor(() => expect(panel.getByLabelText("New API key", { exact: false })).toHaveProperty("value", "synthetic-key-2"));
+
+  location.hash = "#overview";
+  await screen.findByRole("heading", { name: "No listens yet" });
+  location.hash = "#settings";
+  const reopened = within(await screen.findByRole("region", { name: "Navidrome" }));
+  fireEvent.click(await reopened.findByRole("button", { name: "Revoke API key" }));
+  expect(await reopened.findByText("API key revoked.")).toBeTruthy();
+  expect(reopened.queryByLabelText("New API key", { exact: false })).toBeNull();
+  expect(reopened.getByRole("button", { name: "Generate API key" })).toBeTruthy();
+  expect(Object.values(localStorage).join(" ")).not.toContain("synthetic-key");
 });
 
-it("requests a server-side sync and refreshes when the committed revision changes", async () => {
-  let requested = false;
-  const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+it("refreshes listening history when the saved revision changes", async () => {
+  let received = false;
+  const fetcher = vi.fn(async (input: string) => {
     const path = apiPath(input);
-    if (path === "sync/run") {
-      expect(init?.method).toBe("POST");
-      requested = true;
-      return json({ status: "accepted" }, 202);
-    }
-    if (requested && path === "sync/status") return json({ ...example(path, "idle"), data_revision: 3 });
-    if (requested && path === "listens") return json({
+    if (received && path === "history/status") return json({ ...example(path, "saved"), data_revision: 3 });
+    if (received && path === "listens") return json({
       ...historyPage,
-      items: [{ ...historyPage.items[0], title: "Paper Satellites (Edit)" }],
+      items: [{ ...historyPage.items[0], title: "Paper Satellites (New listen)" }],
     });
     return json(defaults[path]);
   });
   vi.stubGlobal("fetch", fetcher);
   render(<App />);
   await screen.findByText("Magnet Kites");
-  fireEvent.click(screen.getByRole("button", { name: /Maloja source/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
-  await screen.findByText("Paper Satellites (Edit)");
-  expect(requested).toBe(true);
+  received = true;
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByText("Paper Satellites (New listen)");
 });
 
 it("shows photo attribution next to the cached artist image", async () => {
@@ -194,7 +198,7 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const path = apiPath(url);
     const params = new URL(url, "http://localhost").searchParams;
-    if (path === "sync/status") return json({
+    if (path === "history/status") return json({
       ...defaults[path] as object,
       coverage: { covered_from: "2022-01-01T00:00:00Z", covered_to: "2026-02-14T12:00:00Z" },
     });
@@ -233,7 +237,7 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
   expect(screen.getByLabelText("From (inclusive)")).toBeTruthy();
 });
 
-it("keeps Viewer behind sign-in and opens setup after registration", async () => {
+it("keeps Viewer behind sign-in and opens Preferences after registration", async () => {
   let authenticated = false;
   const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
     switch (apiPath(input)) {
@@ -247,7 +251,11 @@ it("keeps Viewer behind sign-in and opens setup after registration", async () =>
         return json(profile, 201);
       case "settings":
         expect(new Headers(init?.headers).get("X-Viewer-Account")).toBe(profile.username);
-        return json({ ...settings, configured: false, source_url: "", source_id: "" });
+        return json(settings);
+      case "history/status":
+        return json(emptyHistory);
+      case "listenbrainz/token":
+        return json({ active: false });
       case "auth/logout":
         authenticated = false;
         return new Response(null, { status: 204 });
@@ -264,10 +272,11 @@ it("keeps Viewer behind sign-in and opens setup after registration", async () =>
   fireEvent.change(screen.getByLabelText(/Username/), { target: { value: profile.username } });
   fireEvent.change(screen.getByLabelText("Password", { exact: true }), { target: { value: "Synthetic passphrase for registration" } });
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
-  await screen.findByRole("heading", { name: "Connect your listening source" });
-  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await screen.findByRole("heading", { name: "No listens yet" });
+  fireEvent.click(screen.getByRole("link", { name: "Open Preferences" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
   await screen.findByRole("heading", { name: "Sign in to Viewer" });
-  expect(screen.queryByRole("heading", { name: "Connect your listening source" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Preferences" })).toBeNull();
 });
 
 it("shows a not-found page at an unknown URL without loading account data", () => {
@@ -285,7 +294,7 @@ it("applies seasonal decorations only for a selected theme and restores the choi
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
   const app = render(<App />);
   const theme = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Theme" });
-  expect(theme.value).toBe("maloja");
+  expect(theme.value).toBe("default");
   expect(document.querySelector(".seasonal-corners, .seasonal-avatar")).toBeNull();
 
   fireEvent.change(theme, { target: { value: "christmas" } });
@@ -445,7 +454,7 @@ it.each(["#artists", "#labs/wall"])("uses each artist's most-played album cover 
   const artistLookups: string[][] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = apiPath(url);
-    if (path === "sync/status") return json({ ...example(path, "idle"), coverage: { covered_from: day(-90), covered_to: day(1) } });
+    if (path === "history/status") return json({ ...example(path, "saved"), coverage: { covered_from: day(-90), covered_to: day(1) } });
     if (path === "listens") {
       const query = new URL(url, "http://localhost").searchParams;
       const start = query.get("start_date") ?? "";
@@ -487,7 +496,7 @@ it("sorts the Wall by the requested metric and remembers artwork and layout choi
   const image = (id: string) => ({ key: id, state: "ready", mode: "local", image_url: `/api/v1/artwork/image?key=${id}` });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = apiPath(url);
-    if (path === "sync/status") return json({ ...example(path, "idle"), coverage: { covered_from: day(-5), covered_to: day(1) } });
+    if (path === "history/status") return json({ ...example(path, "saved"), coverage: { covered_from: day(-5), covered_to: day(1) } });
     if (path === "listens") return json({ ...historyPage, items: plays });
     if (path === "artwork/lookup") {
       const request = JSON.parse(String(init?.body)) as { album_listen_ids: string[]; artists: string[] };
@@ -538,7 +547,7 @@ it("uses a most-played album across the selected period for the banner and recov
   const queries: URLSearchParams[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = apiPath(url);
-    if (path === "sync/status") return json({ ...example(path, "idle"), coverage: { covered_from: importedFrom, covered_to: tomorrow } });
+    if (path === "history/status") return json({ ...example(path, "saved"), coverage: { covered_from: importedFrom, covered_to: tomorrow } });
     if (path === "stats/rankings") {
       const query = new URL(url, "http://localhost").searchParams;
       const ranked = [...(query.get("start_date")! <= oldPlay.slice(0, 10) ? [{ listen_id: "favourite-0", title: "Long-time favourite",

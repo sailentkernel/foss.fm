@@ -1,0 +1,195 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"net/url"
+	"time"
+)
+
+type LocalSettings struct {
+	Timezone      string
+	OnlineArtwork bool
+}
+
+func (s *Store) InitializeLocalHistory(ctx context.Context, settings LocalSettings) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `
+			INSERT INTO local_history_settings (id, timezone, online_artwork) VALUES (1, ?, ?)
+			ON CONFLICT (id) DO NOTHING`, settings.Timezone, settings.OnlineArtwork)
+		if err != nil {
+			return err
+		}
+		inserted, err := result.RowsAffected()
+		if err != nil || inserted == 0 {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO sync_checkpoint (id, source_url, source_timezone, import_start_at)
+			VALUES (1, 'viewer:local', 'UTC', 0) ON CONFLICT (id) DO NOTHING`); err != nil {
+			return err
+		}
+		return updateLocalCoverage(ctx, tx, time.Time{})
+	})
+}
+
+func (s *Store) LocalSettings(ctx context.Context) (settings LocalSettings, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT timezone, online_artwork FROM local_history_settings WHERE id = 1").
+		Scan(&settings.Timezone, &settings.OnlineArtwork)
+	return
+}
+
+func (s *Store) SaveLocalSettings(ctx context.Context, settings LocalSettings) error {
+	return s.exec(ctx, "UPDATE local_history_settings SET timezone = ?, online_artwork = ? WHERE id = 1",
+		settings.Timezone, settings.OnlineArtwork)
+}
+
+func (s *Store) LegacyArtworkEnabled(ctx context.Context) (bool, error) {
+	return legacyArtworkEnabled(ctx, s.db)
+}
+
+func LegacyArchiveArtworkEnabled(ctx context.Context, path string) (bool, error) {
+	uri := archiveURI(path)
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version == 1 {
+		return false, err
+	}
+	return legacyArtworkEnabled(ctx, db)
+}
+
+func legacyArtworkEnabled(ctx context.Context, db *sql.DB) (bool, error) {
+	var enabled bool
+	err := db.QueryRowContext(ctx, "SELECT online_artwork FROM source_settings WHERE id = 1").Scan(&enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return enabled, err
+}
+
+func archiveURI(path string) string {
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	return uri.String()
+}
+
+// updateLocalCoverage keeps the existing API's bounds and revision meaningful
+// after polling is retired. Existing recorded coverage and listens are preserved.
+func updateLocalCoverage(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	var first, last *int64
+	err := tx.QueryRowContext(ctx, "SELECT (SELECT min(played_at_epoch) FROM listens), (SELECT max(played_at_epoch) FROM listens)").
+		Scan(&first, &last)
+	if err != nil {
+		return err
+	}
+	var from, to, received *int64
+	if first != nil {
+		start := time.Unix(*first, 0).UTC().Truncate(24 * time.Hour).Unix()
+		end := time.Unix(*last, 0).UTC().Truncate(24*time.Hour).AddDate(0, 0, 1).Unix()
+		from, to = &start, &end
+	}
+	if !now.IsZero() {
+		epoch := now.Unix()
+		received = &epoch
+	}
+	_, err = tx.ExecContext(ctx, `
+		UPDATE sync_checkpoint SET
+			import_start_at = coalesce(min(covered_from, ?1), covered_from, ?1, import_start_at),
+			covered_from = coalesce(min(covered_from, ?1), covered_from, ?1),
+			covered_to = coalesce(max(covered_to, ?2), covered_to, ?2),
+			last_success_at = coalesce(?3, last_success_at), last_attempt_at = NULL, last_error = NULL,
+			pending_kind = NULL, pending_from = NULL, pending_until = NULL, pending_start = NULL, pending_end = NULL,
+			commit_revision = commit_revision + 1
+		WHERE id = 1`, from, to, received)
+	return err
+}
+
+// MergeLegacyHistory copies an account archive exactly once, preserving original
+// listen IDs, credits and artwork. Both the copy and its marker commit together.
+func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) error {
+	var migrated bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM migrated_histories WHERE filename = ?)", filename).Scan(&migrated)
+	if err != nil || migrated {
+		return err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS legacy_history", archiveURI(path)); err != nil {
+		return err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		if _, err := conn.ExecContext(cleanup, "DETACH DATABASE legacy_history"); err != nil {
+			// Prevent a connection with an attached archive from returning to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "INSERT INTO migrated_histories VALUES (?) ON CONFLICT DO NOTHING", filename)
+	if err != nil {
+		return err
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil || inserted == 0 {
+		return err
+	}
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA legacy_history.user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version < 1 || version > 6 {
+		return fmt.Errorf("unsupported archive schema version %d", version)
+	}
+	fields := "id, played_at_epoch, title, artists_json, album, duration_seconds"
+	if version >= 2 {
+		fields += ", album_artists_json, release_mbid"
+	}
+	if version >= 3 {
+		fields += ", track_length_seconds"
+	}
+	if version >= 6 {
+		fields += ", duration_played_ms, track_length_ms, listenbrainz_metadata"
+	}
+	queries := []string{
+		"INSERT INTO main.listens (" + fields + ") SELECT " + fields + " FROM legacy_history.listens WHERE true ON CONFLICT (id) DO NOTHING",
+		"INSERT INTO main.listen_artists (listen_id, artist) SELECT listen_id, artist FROM legacy_history.listen_artists WHERE true ON CONFLICT DO NOTHING",
+	}
+	if version >= 2 {
+		queries = append(queries, "INSERT INTO main.artwork SELECT * FROM legacy_history.artwork WHERE true ON CONFLICT (key) DO NOTHING")
+	}
+	for _, query := range queries {
+		if _, err := tx.ExecContext(ctx, query); err != nil {
+			return err
+		}
+	}
+	if err := updateLocalCoverage(ctx, tx, time.Time{}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type HistoryStatus struct {
+	Coverage    Coverage
+	Revision    int64
+	LastWriteAt *int64
+}
+
+func (s *Store) LoadHistoryStatus(ctx context.Context) (status HistoryStatus, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT covered_from, covered_to, commit_revision, last_success_at FROM sync_checkpoint WHERE id = 1").
+		Scan(&status.Coverage.From, &status.Coverage.To, &status.Revision, &status.LastWriteAt)
+	return
+}

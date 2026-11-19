@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/calendar"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/calendar"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 const (
@@ -275,41 +275,23 @@ func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
 	if err != nil || batch.Albums[ids[0]].Key == "" || batch.Albums[ids[0]].Key != batch.Albums[ids[1]].Key {
 		t.Fatalf("two tracks queued twice for the same album: %+v %v", batch, err)
 	}
-	processed := make(chan store.ArtworkSubject, 2)
+	var processed []store.ArtworkSubject
 	q := &Queue{db: db, providers: resolveFunc(func(_ context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
-		processed <- item
+		processed = append(processed, item)
 		return store.ArtworkResult{}, nil
-	}), wake: make(chan struct{}, 1)}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() { defer close(done); q.Run(ctx) }()
-	defer func() { cancel(); <-done }()
-	select {
-	case item := <-processed:
-		if !reflect.DeepEqual(item.Credits, []string{"Glass Harbor"}) {
-			t.Fatalf("sent track credits to provider: %+v", item)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("artwork was not picked up by the queue")
+	})}
+	if worked, err := q.Step(t.Context()); err != nil || !worked {
+		t.Fatalf("artwork was not picked up by the queue: %t, %v", worked, err)
 	}
-	deadline := time.Now().Add(time.Second)
-	for {
-		batch, err := db.LookupArtwork(t.Context(), ids, nil, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if batch.Albums[ids[0]].State == "missing" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("missing result not committed")
-		}
-		time.Sleep(time.Millisecond)
+	if worked, err := q.Step(t.Context()); err != nil || worked || len(processed) != 1 {
+		t.Fatalf("the same album ran more than once: %t, %v, %+v", worked, err, processed)
 	}
-	cancel()
-	<-done
-	if len(processed) != 0 {
-		t.Fatal("the same album ran more than once")
+	if !reflect.DeepEqual(processed[0].Credits, []string{"Glass Harbor"}) {
+		t.Fatalf("sent track credits to provider: %+v", processed[0])
+	}
+	batch, err = db.LookupArtwork(t.Context(), ids, nil, now)
+	if err != nil || batch.Albums[ids[0]].State != "missing" {
+		t.Fatalf("missing result not committed: %+v, %v", batch, err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)

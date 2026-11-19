@@ -13,11 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/accounts"
-	"github.com/sailentkernel/maloja-viewer/internal/calendar"
-	"github.com/sailentkernel/maloja-viewer/internal/config"
-	"github.com/sailentkernel/maloja-viewer/internal/httpapi"
-	"github.com/sailentkernel/maloja-viewer/internal/viewer"
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/config"
+	"github.com/sailentkernel/navidrome-viewer/internal/httpapi"
+	"github.com/sailentkernel/navidrome-viewer/internal/viewer"
 )
 
 func main() {
@@ -29,52 +28,56 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	var dates *rescanDates
-	if len(args) != 0 {
-		if args[0] != "rescan" {
-			return errors.New("usage: dashboard [rescan --account USER --start-date YYYY-MM-DD --end-date YYYY-MM-DD]")
-		}
-		var err error
-		dates, err = parseRescan(args[1:])
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	app, err := viewer.OpenAccounts(ctx, cfg, dates == nil)
+	if len(args) > 0 {
+		return manageToken(ctx, cfg, args)
+	}
+	app, err := viewer.OpenAccounts(ctx, cfg, true)
 	if err != nil {
 		return fmt.Errorf("open Viewer data: %w", err)
 	}
 	defer app.Close()
 	cfg.AdminPassword = ""
-	if dates != nil {
-		profile, err := app.Store.Profile(ctx, accounts.NormalizeUsername(dates.username))
-		if err != nil {
-			return fmt.Errorf("find rescan account: %w", err)
-		}
-		v, release, err := app.Acquire(ctx, profile.ID)
-		if err != nil {
-			return err
-		}
-		defer release()
-		source, unpin := v.Active()
-		defer unpin()
-		if source == nil || source.Sync == nil {
-			return errors.New("configure a Maloja source before running rescan")
-		}
-		if err := source.Sync.Rescan(ctx, dates.start, dates.end); err != nil {
-			return err
-		}
-		log.Printf("Rescanned %s through %s (exclusive)", dates.start.Format(calendar.DateLayout), dates.end.Format(calendar.DateLayout))
-		return nil
-	}
 	return serve(ctx, cfg, app)
+}
+
+func manageToken(ctx context.Context, cfg config.Config, args []string) error {
+	const usage = "usage: dashboard token <rotate|revoke> --account USER"
+	if len(args) < 2 || args[0] != "token" || (args[1] != "rotate" && args[1] != "revoke") {
+		return errors.New(usage)
+	}
+	flags := flag.NewFlagSet("dashboard token "+args[1], flag.ContinueOnError)
+	username := flags.String("account", "", "Viewer username")
+	if err := flags.Parse(args[2:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if *username == "" || flags.NArg() != 0 {
+		return errors.New(usage)
+	}
+	db, err := accounts.Open(ctx, cfg.DatabasePath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	profile, err := db.Profile(ctx, accounts.NormalizeUsername(*username))
+	if err != nil {
+		return fmt.Errorf("find Viewer account: %w", err)
+	}
+	if args[1] == "revoke" {
+		return db.RevokeListenBrainzToken(ctx, profile.ID)
+	}
+	token, err := db.RotateListenBrainzToken(ctx, profile.ID)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, token)
+	return err
 }
 
 func serve(ctx context.Context, cfg config.Config, app *viewer.Accounts) error {
@@ -114,25 +117,4 @@ func serve(ctx context.Context, cfg config.Config, app *viewer.Accounts) error {
 		return nil
 	}
 	return err
-}
-
-type rescanDates struct {
-	start, end time.Time
-	username   string
-}
-
-func parseRescan(args []string) (*rescanDates, error) {
-	command := flag.NewFlagSet("dashboard rescan", flag.ContinueOnError)
-	username := command.String("account", "", "Viewer username")
-	from := command.String("start-date", "", "Inclusive Maloja-local date in YYYY-MM-DD format")
-	until := command.String("end-date", "", "Exclusive Maloja-local date in YYYY-MM-DD format")
-	if err := command.Parse(args); err != nil {
-		return nil, err
-	}
-	start, startErr := calendar.ParseDate(*from)
-	end, endErr := calendar.ParseDate(*until)
-	if command.NArg() != 0 || *username == "" || startErr != nil || endErr != nil || !start.Before(end) {
-		return nil, errors.New("usage: dashboard rescan --account USER --start-date YYYY-MM-DD --end-date YYYY-MM-DD (exclusive, later than start-date)")
-	}
-	return &rescanDates{start: start, end: end, username: *username}, nil
 }

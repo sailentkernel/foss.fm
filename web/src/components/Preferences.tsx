@@ -3,7 +3,7 @@ import { legacyThemes, seasonalThemes } from "../themes";
 import type { Season } from "../themes";
 
 const palettes = {
-  maloja: { label: "Default", light: ["#f8f7ff", "#1b1b29", "#4e58a5"], dark: ["#14151e", "#e7e5f2", "#bdc3ff"] },
+  default: { label: "Default", light: ["#f8f7ff", "#1b1b29", "#4e58a5"], dark: ["#14151e", "#e7e5f2", "#bdc3ff"] },
   gruvbox: { label: "Gruvbox", light: ["#fbf1c7", "#3c3836", "#076678"], dark: ["#282828", "#ebdbb2", "#83a598"] },
   nord: { label: "Nord", light: ["#eceff4", "#2e3440", "#426780"], dark: ["#2e3440", "#eceff4", "#88c0d0"] },
   catppuccin: { label: "Catppuccin", light: ["#eff1f5", "#4c4f69", "#8839ef"], dark: ["#1e1e2e", "#cdd6f4", "#cba6f7"] },
@@ -42,7 +42,7 @@ type Appearance = {
   accent: string;
 };
 const defaults: Appearance = {
-  interfaceStyle: "material", mode: "system", palette: "maloja", font: "default", layout: "sidebar", nav: "",
+  interfaceStyle: "material", mode: "system", palette: "default", font: "default", layout: "sidebar", nav: "",
   background: "", foreground: "", accent: "", artistShape: "rounded", albumShape: "rounded",
 };
 const modes: Mode[] = ["system", "light", "dark"];
@@ -139,11 +139,11 @@ export function useAppearance(username?: string) {
   const mode = legacy?.mode ?? (value.mode === "system" ? (systemDark ? "dark" : "light") : value.mode);
   const classic = value.interfaceStyle === "classic";
   const studio = value.interfaceStyle === "studio";
-  const palette = Object.hasOwn(allPalettes, value.palette) ? allPalettes[value.palette as Palette] : palettes.maloja;
-  const defaultPalette = classic ? classicDefault : studio ? studioDefault : palettes.maloja;
+  const palette = Object.hasOwn(allPalettes, value.palette) ? allPalettes[value.palette as Palette] : palettes.default;
+  const defaultPalette = classic ? classicDefault : studio ? studioDefault : palettes.default;
   const [bg, ink, accent] = legacy
     ? [legacy.colors.bg, legacy.colors.ink, legacy.colors.accent]
-    : (palette === palettes.maloja ? defaultPalette : palette)[mode];
+    : (palette === palettes.default ? defaultPalette : palette)[mode];
   const colors = {
     background: value.background || bg,
     foreground: value.foreground || ink,
@@ -211,7 +211,7 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
         <span id="theme-mode">Mode</span>
         <div className="theme-choices" role="group" aria-labelledby="theme-mode">
           {modes.map((mode) => <button className="theme-choice" aria-pressed={value.mode === mode} key={mode}
-            onClick={() => change({ mode, palette: Object.hasOwn(allPalettes, value.palette) ? value.palette : "maloja" })}>
+            onClick={() => change({ mode, palette: Object.hasOwn(allPalettes, value.palette) ? value.palette : "default" })}>
             <span className={"theme-swatch " + mode} aria-hidden="true"><i/><b/><em/></span>{mode[0].toUpperCase() + mode.slice(1)}
           </button>)}
         </div>

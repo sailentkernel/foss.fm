@@ -4,6 +4,93 @@
  */
 
 export interface paths {
+    "/1/validate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check the receiver token and return its Viewer username if valid */
+        get: operations["validateListenBrainzToken"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/1/submit-listens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Receive completed listens or a temporary playing status */
+        post: operations["submitListenBrainzListens"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/1/user/{username}/playing-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read your account’s temporary playback status */
+        get: operations["getListenBrainzPlayingNow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/1/playing-now/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear your account’s temporary playback status */
+        post: operations["deleteListenBrainzPlayingNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/listenbrainz/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check whether the signed-in account has an active API key */
+        get: operations["getListenBrainzTokenStatus"];
+        put?: never;
+        /** Replace the signed-in account’s receiver token */
+        post: operations["rotateListenBrainzToken"];
+        /** Remove the signed-in account’s receiver token */
+        delete: operations["revokeListenBrainzToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/register": {
         parameters: {
             query?: never;
@@ -175,7 +262,7 @@ export interface paths {
         };
         /**
          * Check dashboard readiness
-         * @description Takes no query parameters. Check SQLite after migrations. Upstream state is available through sync status.
+         * @description Takes no query parameters. Check the account SQLite store after migrations.
          */
         get: operations["getHealth"];
         put?: never;
@@ -394,23 +481,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/history/source": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Open the imported library or return to the last configured Maloja source */
-        put: operations["selectHistorySource"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -418,9 +488,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the source settings and server-side sync interval */
+        /** Read the local history settings and receiver URL */
         get: operations["getSettings"];
-        /** Save settings and select the corresponding history database */
+        /** Save timezone and online artwork preferences */
         put: operations["saveSettings"];
         post?: never;
         delete?: never;
@@ -429,52 +499,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/settings/test": {
+    "/api/v1/history/status": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
-        /** Check native Maloja server readiness and validate the first page of scrobbles */
-        post: operations["testConnection"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sync/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Request an immediate server-side sync */
-        post: operations["requestSync"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sync/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read import progress and freshness from Viewer
-         * @description Takes no query parameters. Upstream failure is reported in a successful status response when SQLite can be read.
-         */
-        get: operations["getSyncStatus"];
+        /** Read the saved history bounds, revision, and latest write */
+        get: operations["getHistoryStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -538,6 +571,37 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ListenBrainzTrack: {
+            artist_name: string;
+            track_name: string;
+            release_name?: string;
+            additional_info?: {
+                /**
+                 * Format: int64
+                 * @description Full track length in seconds.
+                 */
+                duration?: number;
+                /**
+                 * Format: int64
+                 * @description Full track length in milliseconds.
+                 */
+                duration_ms?: number;
+                /**
+                 * Format: int64
+                 * @description Actual playback time in seconds.
+                 */
+                duration_played?: number;
+                /**
+                 * Format: int64
+                 * @description Actual playback time in milliseconds.
+                 */
+                duration_played_ms?: number;
+            } & {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
         Profile: {
             username: string;
             has_avatar: boolean;
@@ -593,57 +657,30 @@ export interface components {
             registration_open: boolean;
             background_paused: boolean;
         };
-        MalojaBasicAuth: {
-            username: string;
+        ListenBrainzTokenStatus: {
+            active: boolean;
+        };
+        ListenBrainzTokenResponse: {
             /** Format: password */
-            password: string;
+            token: string;
         };
         SettingsInput: {
-            /**
-             * Format: uri
-             * @description HTTP or HTTPS Maloja base URL without credentials, query or fragment.
-             */
-            source_url: string;
-            /** @description The upstream Maloja timezone as UTC, an IANA name, or ±HH:MM. */
-            source_timezone: string;
-            /**
-             * Format: date
-             * @deprecated
-             * @description Viewer accounts automatically discover the first available play. Older clients may still send this field.
-             */
-            import_start_date?: string | null;
-            /** @description Preferred interval between automatic polls. Omit to keep the saved interval or use the server default for a new source. */
-            sync_interval_seconds?: number;
-            /** @description Omit to keep credentials for this source. Send empty username and password to clear them. */
-            basic_auth?: components["schemas"]["MalojaBasicAuth"];
-            /**
-             * @description Allow server-side lookup of artist names, album titles and credits, and public identifiers.
-             * @default false
-             */
-            online_artwork: boolean;
+            /** @description The display timezone as UTC, an IANA name, or ±HH:MM. */
+            timezone: string;
+            /** @description Allow server-side lookup of artist names, album titles and credits, and public identifiers. */
+            online_artwork?: boolean;
         };
         Settings: {
-            configured: boolean;
-            /** @description Stable source identifier, or an empty string before setup. */
-            source_id: string;
-            /** @enum {string} */
-            source_kind?: "files" | "maloja";
-            has_file_history?: boolean;
-            has_maloja_source?: boolean;
-            source_url: string;
-            source_timezone: string;
-            /** Format: date */
-            import_start_date: string | null;
+            source_id: components["schemas"]["SourceID"];
+            timezone: string;
             online_artwork: boolean;
-            /** @default 600 */
-            sync_interval_seconds: number;
-            has_basic_auth: boolean;
+            /** Format: uri */
+            listenbrainz_url: string;
         };
         HistoryImport: {
             added: number;
             duplicates: number;
             skipped: number;
-            settings: components["schemas"]["Settings"];
         };
         SourceID: string;
         ArtworkKey: string;
@@ -701,7 +738,7 @@ export interface components {
         Instant: string;
         /** Format: date-time */
         NullableInstant: string | null;
-        /** @description Contiguous UTC interval scanned by Viewer, inclusive from and exclusive to. Both bounds are null until the first window commits. Scans establish local coverage, subject to live upstream paging. */
+        /** @description UTC bounds of saved local history, inclusive from and exclusive to. Both may be null while history is empty. */
         Coverage: {
             covered_from: components["schemas"]["NullableInstant"];
             covered_to: components["schemas"]["NullableInstant"];
@@ -732,7 +769,7 @@ export interface components {
             duration_seconds: number | null;
             /**
              * Format: int64
-             * @description Full track length reported by Maloja when available.
+             * @description Full track length supplied with the listen when available.
              */
             track_length_seconds?: number;
         };
@@ -842,52 +879,49 @@ export interface components {
              */
             play_delta_pct: number | null;
         };
-        SyncStatus: {
-            /**
-             * @description Between attempts, actively attempting, or waiting after a failed attempt, respectively.
-             * @enum {string}
-             */
-            state: "idle" | "syncing" | "error";
-            source_id: components["schemas"]["SourceID"];
+        HistoryStatus: {
             /**
              * Format: int64
-             * @description Increments on every committed window or coverage change. Scoped to the source.
+             * @description Increments when a write changes saved history.
              */
             data_revision: number;
-            import_start_at: components["schemas"]["Instant"];
             coverage: components["schemas"]["Coverage"];
-            /** @description True until scanned coverage reaches import_start_at. */
-            backfill_pending: boolean;
-            /** @description A manually requested forward poll is waiting to run. */
-            manual_queued: boolean;
-            /** @description Current or retrying window. Source-local dates are inclusive. UTC start is inclusive and UTC end is exclusive. */
-            active_window: {
-                /** @enum {string} */
-                kind: "initial" | "poll" | "backfill" | "rescan";
-                from_date: components["schemas"]["CalendarDate"];
-                until_date: components["schemas"]["CalendarDate"];
-                start_at: components["schemas"]["Instant"];
-                end_at: components["schemas"]["Instant"];
-            } | null;
-            last_attempt_at: components["schemas"]["NullableInstant"];
-            last_success_at: components["schemas"]["NullableInstant"];
-            retry_at: components["schemas"]["NullableInstant"];
-            /** @description Most recent sanitized sync error. Retained during a retry and cleared after a window commit. */
-            last_error: {
-                /** @enum {string} */
-                code: "upstream_unavailable" | "upstream_not_ready" | "upstream_auth" | "upstream_contract" | "unstable_window" | "store_unavailable";
-                message: string;
-            } | null;
+            last_write_at: components["schemas"]["NullableInstant"];
         };
         ErrorResponse: {
             error: {
-                /** @enum {string} */
-                code: "invalid_query" | "not_found" | "method_not_allowed" | "store_unavailable" | "internal_error" | "forbidden" | "setup_required" | "sync_busy" | "source_changed" | "upstream_unavailable" | "upstream_not_ready" | "upstream_auth" | "upstream_contract";
+                code: string;
                 message: string;
             };
         };
     };
     responses: {
+        /** @description The receiver accepted the submission. */
+        ListenBrainzAccepted: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "ok";
+                    /** Format: uuid */
+                    recording_msid?: string;
+                };
+            };
+        };
+        /** @description ListenBrainz protocol error. */
+        ListenBrainzError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    code: number;
+                    error: string;
+                };
+            };
+        };
         /** @description The current account's profile. */
         OwnProfile: {
             headers: {
@@ -997,7 +1031,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Setup is required, the source changed, or a sync is already queued, active or throttled. */
+        /** @description The requested artwork belongs to a different history identifier. */
         SourceConflict: {
             headers: {
                 [name: string]: unknown;
@@ -1054,6 +1088,195 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    validateListenBrainzToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Token validation result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 200;
+                        message: string;
+                        valid: boolean;
+                        user_name?: string;
+                    };
+                };
+            };
+            400: components["responses"]["ListenBrainzError"];
+            503: components["responses"]["ListenBrainzError"];
+        };
+    };
+    submitListenBrainzListens: {
+        parameters: {
+            query?: {
+                return_msid?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    listen_type: "single" | "import" | "playing_now";
+                    payload: {
+                        /**
+                         * Format: int64
+                         * @description Unix seconds for completed listens. Omit for playing_now.
+                         */
+                        listened_at?: number;
+                        track_metadata: components["schemas"]["ListenBrainzTrack"];
+                    }[];
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["ListenBrainzAccepted"];
+            400: components["responses"]["ListenBrainzError"];
+            401: components["responses"]["ListenBrainzError"];
+            413: components["responses"]["ListenBrainzError"];
+            503: components["responses"]["ListenBrainzError"];
+        };
+    };
+    getListenBrainzPlayingNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description At most one unexpired playing status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        payload: {
+                            count: number;
+                            /** @enum {boolean} */
+                            playing_now: true;
+                            user_id: string;
+                            listens: {
+                                track_metadata: components["schemas"]["ListenBrainzTrack"];
+                            }[];
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["ListenBrainzError"];
+            403: components["responses"]["ListenBrainzError"];
+            503: components["responses"]["ListenBrainzError"];
+        };
+    };
+    deleteListenBrainzPlayingNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    client?: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["ListenBrainzAccepted"];
+            400: components["responses"]["ListenBrainzError"];
+            401: components["responses"]["ListenBrainzError"];
+            404: components["responses"]["ListenBrainzError"];
+            503: components["responses"]["ListenBrainzError"];
+        };
+    };
+    getListenBrainzTokenStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Token status for this account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListenBrainzTokenStatus"];
+                };
+            };
+            401: components["responses"]["SignInRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    rotateListenBrainzToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new secret. The response is not cached. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListenBrainzTokenResponse"];
+                };
+            };
+            401: components["responses"]["SignInRequired"];
+            /** @description Too many key generation requests. Try again after the Retry-After delay. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    revokeListenBrainzToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Token revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     register: {
         parameters: {
             query?: never;
@@ -1785,35 +2008,6 @@ export interface operations {
             503: components["responses"]["StoreUnavailable"];
         };
     };
-    selectHistorySource: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @enum {string} */
-                    source: "files" | "maloja";
-                };
-            };
-        };
-        responses: {
-            /** @description Settings for the selected history. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Settings"];
-                };
-            };
-            400: components["responses"]["InvalidQuery"];
-            503: components["responses"]["StoreUnavailable"];
-        };
-    };
     getSettings: {
         parameters: {
             query?: never;
@@ -1823,7 +2017,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Persisted settings, or defaults for a blank installation. Credentials are server-side only. */
+            /** @description Current settings for the account’s local library. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1847,7 +2041,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Saved settings. A new source starts importing immediately. */
+            /** @description Saved settings. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1860,84 +2054,7 @@ export interface operations {
             503: components["responses"]["StoreUnavailable"];
         };
     };
-    testConnection: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** Format: uri */
-                    source_url: string;
-                    basic_auth?: components["schemas"]["MalojaBasicAuth"];
-                };
-            };
-        };
-        responses: {
-            /** @description The native endpoints are healthy. An empty list is valid. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        has_scrobbles: boolean;
-                    };
-                };
-            };
-            400: components["responses"]["InvalidQuery"];
-            /** @description Unreachable server, authentication failure, or incompatible response. */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Maloja reported that its database is unready. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    requestSync: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": Record<string, never>;
-            };
-        };
-        responses: {
-            /** @description Queued on the same worker that runs scheduled imports. */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        status: "accepted";
-                    };
-                };
-            };
-            409: components["responses"]["SourceConflict"];
-        };
-    };
-    getSyncStatus: {
+    getHistoryStatus: {
         parameters: {
             query?: never;
             header?: never;
@@ -1946,18 +2063,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Worker state and the last committed data coverage. */
+            /** @description Local history status. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SyncStatus"];
+                    "application/json": components["schemas"]["HistoryStatus"];
                 };
             };
             400: components["responses"]["InvalidQuery"];
-            409: components["responses"]["SourceConflict"];
-            500: components["responses"]["InternalError"];
             503: components["responses"]["StoreUnavailable"];
         };
     };

@@ -143,6 +143,9 @@ func (s *Store) SetBan(ctx context.Context, actor, name string, banned bool, now
 		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE account_id = ?", id); err != nil {
 			return AccountSummary{}, err
 		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM listenbrainz_tokens WHERE account_id = ?", id); err != nil {
+			return AccountSummary{}, err
+		}
 	}
 	if err := recordEvent(ctx, tx, Event{Event: action, Actor: actor, Detail: name}, now); err != nil {
 		return AccountSummary{}, err

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AccountProps } from "../App";
-import { allListens, get } from "../api/client";
-import type { Activity, Comparison, Listen, Overview, Rankings, Settings, SyncStatus } from "../api/client";
+import { allListens, get, send } from "../api/client";
+import type { Activity, Comparison, Listen, Overview, Rankings, Settings, HistoryStatus, SettingsInput } from "../api/client";
 import { AccountSettings, ListenerProfile } from "../components/Account";
 import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "../components/Artwork";
 import { ArtistList, Details, Dialog, missingTime } from "../components/Details";
@@ -14,7 +14,7 @@ import type { SearchKind } from "../components/LibrarySearch";
 import { AppearancePreferences, ArtworkPreferences, keep, NavigationPreferences, stored } from "../components/Preferences";
 import type { AppearanceSettings } from "../components/Preferences";
 import { Icon, PageHeading, Shell } from "../components/Shell";
-import { SourceForm, SyncDetails } from "../components/SourceSettings";
+import { NavidromeSettings } from "../components/NavidromeSettings";
 import { HistoryImportForm } from "../components/HistoryImport";
 import { albums, artists, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, topAlbumsByArtist, validZone } from "../model";
 import { useHistory } from "./useHistory";
@@ -86,17 +86,16 @@ function useCollection(filter: Record<string, string> | null, revision: number |
   return result.key === key && key ? { rows: result.rows, error: result.error, progress } : { progress: 0 };
 }
 
-export default function Dashboard({ settings, onSaved, sync, syncError, refreshSync, profile, onProfile, onSignOut, appearance }: AccountProps & {
+export default function Dashboard({ settings, onSaved, historyStatus, historyError, refreshHistory, profile, onProfile, onSignOut, appearance }: AccountProps & {
   settings: Settings;
   onSaved: (value: Settings) => void;
-  sync: SyncStatus | null;
-  syncError: string;
-  refreshSync: () => void;
+  historyStatus: HistoryStatus | null;
+  historyError: string;
+  refreshHistory: () => void;
   appearance: AppearanceSettings;
 }) {
   const [{ page, params, experiment }, setRoute] = useState(readRoute);
   const studio = appearance.value.interfaceStyle === "studio";
-  const fileHistory = settings.source_kind === "files";
   const preferenceKey = "viewer:" + profile.username + ":";
   const [labPreferences, changeLabs] = useLabsPreferences(preferenceKey + "labs");
   const isLabs = page === "labs";
@@ -104,7 +103,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const period = isLabs ? labPreferences.period : libraryPeriod;
   const { preset, offset: periodOffset, from: customStart, until: customEnd } = period;
   const [unit, setUnit] = useState(() => stored(preferenceKey + "time-unit", "hours"));
-  const [zone, setZone] = useState(settings.source_timezone);
+  const [zone, setZone] = useState(settings.timezone);
   const today = localDay(new Date().toISOString(), zone);
   const [weekOffset, setWeekOffset] = useState(0);
   const [month, setMonth] = useState(today.slice(0, 7));
@@ -113,18 +112,17 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const [detail, setDetail] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState<string>();
   const [editingArtwork, setEditingArtwork] = useState<Edit | null>(null);
-  const [sourceOpen, setSourceOpen] = useState(false);
   const [zoneDraft, setZoneDraft] = useState(zone);
   const [dateError, setDateError] = useState("");
   const [limit, setLimit] = useState(24);
   const [reload, setReload] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const ready = !!sync?.coverage.covered_from;
-  const revision = sync?.data_revision;
-  const importedStart = sync?.coverage.covered_from ? localDay(sync.coverage.covered_from, zone) : today;
-  const importedEnd = sync?.coverage.covered_to
-    ? shift(localDay(new Date(Date.parse(sync.coverage.covered_to) - 1000).toISOString(), zone), 1)
+  const ready = !!historyStatus?.coverage.covered_from;
+  const revision = historyStatus?.data_revision;
+  const importedStart = historyStatus?.coverage.covered_from ? localDay(historyStatus.coverage.covered_from, zone) : today;
+  const importedEnd = historyStatus?.coverage.covered_to
+    ? shift(localDay(new Date(Date.parse(historyStatus.coverage.covered_to) - 1000).toISOString(), zone), 1)
     : shift(today, 1);
   const lifetime = preset === "lifetime";
   const periodMonth = shiftMonth(today.slice(0, 7), -periodOffset);
@@ -432,11 +430,8 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   }
 
   const retry = () => setReload((value) => value + 1);
-  const syncDetails = () => <SyncDetails status={sync} error={syncError} zone={settings.source_timezone} refresh={refreshSync} />;
   const settingsLink = <a className="nav-link preferences-link" href="#settings" aria-current={page === "settings" ? "page" : undefined}
     aria-label="Preferences"><Icon name="settings" /><span>Preferences</span></a>;
-  const syncLive = sync?.state === "syncing" ? "Importing history" : syncError || sync?.state === "error" ? "Sync needs attention"
-    : ready ? "Imported history" : "Waiting for import";
   const shellLinks = [
     { icon: "overview", label: "Overview", href: "#overview", active: page === "overview" || page === "other" },
     { icon: "history", label: "History", href: "#history", active: page === "history" },
@@ -491,23 +486,13 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   const labTime = (items: Listen[]) => <span>{timeForRows(items, unit)}</span>;
 
   return <Shell links={[...shellLinks]} layout={appearance.value.layout} navigationColors={appearance.navigationColors} season={appearance.season}
-    pageClass={page + "-page"} footer={<>
-      <button className="source-button" aria-haspopup="dialog" onClick={() => setSourceOpen(true)}>
-        <span className="source-mark" data-error={!!syncError || sync?.state === "error"} aria-hidden="true" />
-        <span>{fileHistory ? "File history" : "Maloja source"}<small>{syncLive}</small></span>
-      </button>
-      {settingsLink}
-    </>}>
+    pageClass={page + "-page"} footer={settingsLink}>
     {page === "settings" ? <>
       <PageHeading title="Preferences" />
       <div className="preferences">
+        <NavidromeSettings receiverURL={settings.listenbrainz_url} />
         <AppearancePreferences appearance={appearance} />
-        {(!fileHistory || !settings.has_maloja_source) && <section className="settings-panel">
-          <h2>Listening source</h2>
-          <p>Changing the server URL or source timezone selects a separate history.</p>
-          <SourceForm settings={settings} onSaved={onSaved} />
-        </section>}
-        <HistoryImportForm settings={settings} onSaved={onSaved} account={profile.username} />
+        <HistoryImportForm onImported={refreshHistory} account={profile.username} />
         <ArtworkPreferences appearance={appearance} />
         <NavigationPreferences appearance={appearance} />
         <section className="preference-section" aria-labelledby="labs-preferences">
@@ -516,16 +501,13 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
             onChange={event => changeLabs({ remember: event.target.checked })} />Remember Labs choices</label>
           <p>Save timeframes and display choices in this browser.</p>
         </section>
-        {!fileHistory && <section className="settings-panel">
-          <h2>Sync</h2>
-          <p>Automatic sync runs every {settings.sync_interval_seconds >= 60
-            ? `${fmt(settings.sync_interval_seconds / 60)} minutes` : `${fmt(settings.sync_interval_seconds)} seconds`} while Viewer is running.</p>
-          {syncDetails()}
-        </section>}
-        <section className="settings-panel">
-          <h2>Time display</h2>
-          {timeZoneForm()}
-        </section>
+        <HistoryPreferences settings={settings} onSaved={next => {
+          onSaved(next);
+          setZone(next.timezone);
+          setZoneDraft(next.timezone);
+          setDateError("");
+          clearDay();
+        }} />
         <AccountSettings profile={profile} onSignOut={onSignOut} />
         {profile.is_admin && <a className="settings-button" href="/admin">Open administration</a>}
       </div>
@@ -534,12 +516,12 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
       <PageHeading title="Page not found" />
       <EmptyState title="This page may have moved"><a className="settings-button" href="#overview">Back to overview</a></EmptyState>
     </> : !ready ? <>
-      <PageHeading title="Importing listening history" />
-      <section className="import-panel" aria-label="Initial history import">
-        {sync?.state !== "error" && !syncError && <progress aria-label="Import in progress" />}
-        <p>Overview opens after the first date window commits.</p>
-        {syncDetails()}
-        <a className="text-link" href="#settings">Edit source settings</a>
+      <PageHeading title={historyStatus ? "No listens yet" : "Listening history"} />
+      <section className="import-panel" aria-label="Listening history">
+        {historyError ? listNotice(historyError, refreshHistory) : historyStatus
+          ? <p>Connect Navidrome or import a listening history file to get started.</p>
+          : <p role="status">Loading listening history…</p>}
+        <a className="text-link" href="#settings">Open Preferences</a>
       </section>
     </> : <>
       {page === "overview" ? <ListenerHeader profile={profile} period={periodLabel} albums={bannerAlbums}
@@ -551,24 +533,22 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         {periodControls}
       </header> : <PageHeading title={title} subtitle={isLabActivity || isLabGrid || isVelocity ? labDefinitions[experiment].description
         : isLabs && validDates ? rangeLabel(labRange.start_date, labRange.end_date) : page === "calendar" ? monthLabel : page === "search"
-        ? "Search all imported history" : isOther ? outsideWindow ? rangeLabel(outsideWindow.start_date, outsideWindow.end_date) : undefined : periodLabel}>
+        ? "Search all listening history" : isOther ? outsideWindow ? rangeLabel(outsideWindow.start_date, outsideWindow.end_date) : undefined : periodLabel}>
         {showPeriod && periodControls}
       </PageHeading>}
       {showPeriod && preset === "custom" && timeZoneForm(true)}
-      {page === "overview" && sync?.backfill_pending && <p className="chart-range" role="status">Older history is still being imported.</p>}
-      {page === "overview" && (syncError || sync?.state === "error") && <p className="notice sync-warning" role="status">
-        {sync?.state === "error" ? "Refresh failed. Showing imported history." : syncError}{" "}
-        <button className="text-link" onClick={() => setSourceOpen(true)}>View sync status</button>
+      {page === "overview" && historyError && <p className="notice" role="status">
+        {historyError} <button className="text-link" onClick={refreshHistory}>Retry history update</button>
       </p>}
       {page === "overview" && <>
         {statsError && listNotice(statsError)}
-        {!summary && hasWindow && !statsError && <p className="notice" role="status">Loading imported statistics…</p>}
+        {!summary && hasWindow && !statsError && <p className="notice" role="status">Loading listening statistics…</p>}
         {summary && <OverviewSummary totals={summary} unit={unit} timeAction={timeAction} onToggleTime={toggleTime} />}
         <section className="overview-albums" data-compact={shelf.length < 3 || undefined}>
           <SectionHeading title="Recently played albums"><a className="text-link" href="#albums">View all albums</a></SectionHeading>
           {shelf.length ? <AlbumCollection albums={shelf} artwork={artwork.batch} layout={studio ? "table" : "shelf"} /> :
             rowsError ? listNotice(rowsError) : !rows ? <p className="notice" role="status">Loading albums…</p> :
-              <EmptyState title="No albums in this period"><p>Albums appear here when they’re included in your imported plays.</p></EmptyState>}
+              <EmptyState title="No albums in this period"><p>Albums appear here when they’re included in your listens.</p></EmptyState>}
         </section>
         <div className="overview-middle">
           <section className="week-panel">
@@ -587,9 +567,9 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
               ? <p role="status" className="notice">Loading daily listening…</p>
               : activity && rows && summary && <DailyChart activity={activity} byDay={byDay} names={topNames} selected={day}
                 select={(date) => setDay((previous) => previous === date ? null : date)} otherLink={otherLink} />}
-            {hasPartialDays && <p className="chart-range">* Partial import. Unscanned days are marked with a dash.</p>}
+            {hasPartialDays && <p className="chart-range">* History outside the saved date range is marked with a dash.</p>}
             {comparison && <p className="chart-range">Previous period {comparison.play_delta === null
-              ? "comparison unavailable until both periods are scanned"
+              ? "comparison unavailable outside the saved date range"
               : `${comparison.play_delta >= 0 ? "+" : ""}${comparison.play_delta} plays${comparison.play_delta_pct === null ? "" : ` (${comparison.play_delta_pct}%)`}`}</p>}
           </section>
           <section className="rotation-panel">
@@ -773,17 +753,10 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
           })}
         </div>}
         {activity && <p className="chart-range">Select a day to see its listening history.{!studio && " Covers show the most played album."}
-          {hasPartialDays && " * Partial imports and unscanned dates may have missing history."}</p>}
+          {hasPartialDays && " * Dates outside the saved range may have missing history."}</p>}
       </section>}
     </>}
 
-    {sourceOpen && <Dialog title="Listening source" onClose={() => setSourceOpen(false)}>
-      {fileHistory ? <p>Add more listening files in Preferences to update imported history.</p> : <>
-        <dl className="source-facts"><dt>Server</dt><dd>{settings.source_url}</dd><dt>Source timezone</dt><dd>{settings.source_timezone}</dd></dl>
-        {syncDetails()}
-      </>}
-      <a className="settings-button" href="#settings" onClick={() => setSourceOpen(false)}>Open preferences</a>
-    </Dialog>}
     {detail && rows && !editingArtwork && <Details day={detail} rows={rows} zone={zone}
       status={activity?.days.find((item) => item.date === detail)?.scan_status ?? "partial"} onClose={() => setDetail(null)} unit={unit} onToggleTime={toggleTime}>
       {dayAlbum && <div className="calendar-album">
@@ -798,6 +771,54 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         onSaved={() => { setEditingArtwork(null); artwork.refresh(); }} />
     </Dialog>}
   </Shell>;
+}
+
+function HistoryPreferences({ settings, onSaved }: { settings: Settings; onSaved: (next: Settings) => void }) {
+  const [timezone, setTimezone] = useState(settings.timezone);
+  const [online, setOnline] = useState(settings.online_artwork);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    setError("");
+    setSaved(false);
+    setWorking(true);
+    try {
+      const input: SettingsInput = { timezone, online_artwork: online };
+      const next = await send<Settings>("settings", "PUT", input);
+      setTimezone(next.timezone);
+      onSaved(next);
+      setSaved(true);
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return <section className="settings-panel" aria-labelledby="history-preferences">
+    <h2 id="history-preferences">History settings</h2>
+    <form className="source-form" onSubmit={save}>
+      <label>Display timezone
+        <input value={timezone} onChange={event => { setTimezone(event.target.value); setSaved(false); }} required disabled={working} />
+        <small>Use UTC, an IANA timezone such as Europe/Helsinki, or an offset such as +02:00.</small>
+      </label>
+      <label className="artwork-toggle">
+        <input type="checkbox" checked={online} disabled={working}
+          onChange={event => { setOnline(event.target.checked); setSaved(false); }} />
+        <span>Online artwork
+          <small>Look up missing artwork using MusicBrainz, Cover Art Archive, Wikidata, and Wikimedia Commons.</small>
+        </span>
+      </label>
+      <div className="settings-actions">
+        <button className="settings-button" disabled={working}>{working ? "Saving…" : "Save history settings"}</button>
+      </div>
+      {saved && <p role="status">History settings saved.</p>}
+      {error && <p className="settings-error" role="alert">{error}</p>}
+    </form>
+  </section>;
 }
 
 function OverviewSummary({ totals, unit, timeAction, onToggleTime }: {

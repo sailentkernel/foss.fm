@@ -99,16 +99,14 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ScheduleSettings(ctx, p.ID, now); err != nil {
+	if err := s.NudgeArtwork(ctx, p.ID, now); err != nil {
 		t.Fatal(err)
 	}
 	check := func(want string) {
 		t.Helper()
-		for _, artwork := range []bool{false, true} {
-			job, err := s.Claim(ctx, now, artwork)
-			if err != nil || job.AccountID != want {
-				t.Fatalf("claim artwork=%t: job %+v, error %v, want account %q", artwork, job, err, want)
-			}
+		job, err := s.ClaimArtwork(ctx, now)
+		if err != nil || job.AccountID != want {
+			t.Fatalf("claim artwork: job %+v, error %v, want account %q", job, err, want)
 		}
 	}
 	if err := s.SaveServerSettings(ctx, "operator", ServerSettings{RegistrationOpen: true, BackgroundPaused: true}, now); err != nil {

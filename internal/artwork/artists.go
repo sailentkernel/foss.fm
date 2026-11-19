@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 var (

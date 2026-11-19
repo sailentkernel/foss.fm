@@ -4,14 +4,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
-	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/config"
+	"github.com/sailentkernel/navidrome-viewer/internal/config"
 )
 
 func TestAccountViewerCacheBoundsLiveHistoryStores(t *testing.T) {
 	a, err := OpenAccounts(t.Context(), config.Config{
-		DatabasePath: filepath.Join(t.TempDir(), "viewer.db"), SyncInterval: 10 * time.Minute,
+		DatabasePath: filepath.Join(t.TempDir(), "viewer.db"),
 	}, false)
 	if err != nil {
 		t.Fatal(err)

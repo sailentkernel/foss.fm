@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sailentkernel/maloja-viewer/migrations"
+	"github.com/sailentkernel/navidrome-viewer/migrations"
 	"modernc.org/sqlite"
 )
 

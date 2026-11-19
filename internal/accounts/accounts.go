@@ -32,6 +32,9 @@ var adminSchema string
 //go:embed 002_profile.sql
 var profileSchema string
 
+//go:embed 003_listenbrainz.sql
+var listenBrainzSchema string
+
 const SessionLifetime = 30 * 24 * time.Hour
 const passwordIterations = 600_000
 
@@ -108,7 +111,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, profileSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 2:
+		if _, err := tx.ExecContext(ctx, listenBrainzSchema); err != nil {
+			return err
+		}
+	case 3:
 	default:
 		return fmt.Errorf("unsupported account schema version %d", version)
 	}
