@@ -242,8 +242,10 @@ h1, h2, h3, h4, p { margin: 0; }
 .chart-legend i { width:9px; height:9px; border-radius:2px; flex-shrink:0; }
 :where([data-interface-style="classic"]) .app-shell[data-layout="top"] .sidebar { position:fixed; inset:0 0 auto 0; width:100%; height:64px; display:flex; flex-direction:row; align-items:center; gap:28px; padding:0 30px; border-right:0; border-bottom:1px solid var(--nav-line); z-index:30; }
 :where([data-interface-style="material"]) .app-shell[data-layout="top"] .sidebar { inset:0 0 auto; width:100%; height:72px; flex-direction:row; align-items:center; gap:clamp(12px,2vw,28px); padding:0 28px; z-index:30; }
-:where([data-interface-style="classic"]) .app-shell[data-layout="top"] .navigation { display:flex; flex-direction:row; align-self:stretch; align-items:stretch; gap:4px; margin:0; flex:1; }
+:where([data-interface-style="classic"]) .app-shell[data-layout="top"] .navigation { display:flex; flex-direction:row; align-self:stretch; align-items:stretch; gap:4px; margin:0; flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
 :where([data-interface-style="material"]) .app-shell[data-layout="top"] .navigation { display:flex; align-items:center; gap:4px; flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; padding:4px; }
+:where([data-interface-style="classic"]) .app-shell[data-layout="top"] .navigation .nav-link { flex-shrink:0; }
+:where([data-interface-style="classic"]) .app-shell[data-layout="top"] .navigation .nav-link:focus-visible { outline-offset:-3px; }
 :where([data-interface-style="classic"]) .app-shell[data-layout="top"] .nav-link { padding:0 16px; min-height:0; border-radius:0; box-shadow:none; border-bottom:2px solid transparent; gap:8px; }
 :where([data-interface-style="material"]) .app-shell[data-layout="top"] .nav-link { padding:0 14px; min-height:44px; flex-shrink:0; gap:8px; }
 :where([data-interface-style="classic"]) .app-shell[data-layout="top"] .nav-link[aria-current="page"] { background:var(--nav-active); color:var(--nav-ink); }
@@ -303,7 +305,7 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 }
 :where([data-interface-style="material"]) .listener-header[data-has-artwork="true"] {
   --ink:#ffffff; --muted:#ece9f3; --accent:#ffffff; --line:#ffffff40; --line-strong:#ffffff90;
-  --surface-2:#25242d; --hover:#ffffff24; --accent-soft:#373644;
+  --surface:#20212d; --surface-2:#25242d; --hover:#ffffff24; --accent-soft:#373644;
   background:#171621;
 }
 .listener-banner { position:absolute; inset:0; z-index:-1; overflow:hidden; border-radius:inherit; pointer-events:none; }
@@ -796,6 +798,10 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 :where([data-interface-style="material"]) .calendar-day { background:var(--surface-low); }
 :where([data-interface-style="material"]) .calendar-day.is-today { background:var(--accent-soft); }
 :where([data-interface-style="material"]) .calendar-day.is-today > b { color:var(--accent-ink); }
+.calendar > .section-heading { flex-wrap: wrap; row-gap: 8px; }
+.calendar-controls { align-items: center; max-width: 100%; }
+.calendar-controls .icon-button { flex-shrink: 0; }
+.calendar-controls input { min-width: 0; }
 .calendar-weekday { margin-bottom: 10px; text-align: center; font-size: 12px; color: var(--muted); }
 .calendar-day > .sleeve-fallback { position: static; width: 43px; }
 .calendar-day .sleeve-fallback b { font-size: 13px; }
@@ -883,6 +889,8 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 .song-breakdown small { display: block; color: var(--muted); }
 
 /* Administration */
+.admin-page .page-heading { flex-wrap: wrap; }
+.admin-page .page-heading > .settings-button { gap: 6px; white-space: nowrap; }
 :where([data-interface-style="classic"]) .admin-table-wrap, :where([data-interface-style="classic"]) .admin-switches { border-radius: 6px; }
 :where([data-interface-style="material"]) .admin-table-wrap, :where([data-interface-style="material"]) .admin-switches { border-radius:var(--radius-large); border:0; background:var(--surface-low); }
 :where([data-interface-style="classic"]) .admin-table thead th { font: inherit; font-size: 12px; background: var(--surface); text-transform: none; letter-spacing: normal; }
@@ -957,8 +965,11 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
   :where([data-interface-style="classic"]) .app-shell[data-layout="top"] .nav-link { padding: 0 10px; font-size: 12px; }
   :where([data-interface-style="material"]) .app-shell[data-layout="top"] .nav-icon { display:none; }
 }
-@media (min-width:651px) and (max-height:460px) {
-  :where([data-interface-style="material"]) .app-shell[data-layout="sidebar"] .sidebar { overflow-y:auto; }
+@media (width > 650px) {
+  .app-shell[data-layout="sidebar"] .sidebar { overflow-y: auto; }
+}
+@media (650px < width <= 700px) {
+  :where([data-interface-style="classic"]) .app-shell[data-layout="top"] .navigation .nav-link { padding-inline: 6px; }
 }
 @media (max-width: 650px) {
   :where([data-interface-style="classic"]) .overview-page { --banner-top-gap:23px; --banner-gutter:20px; }
@@ -1057,7 +1068,7 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
   .calendar-day, .blank-day { min-height: 84px; padding: 6px 4px; }
   .calendar-day img, .calendar-day > .sleeve-fallback { width: 30px; height: 30px; }
   .calendar-day > small { font-size: 9px; right: 4px; bottom: 4px; }
-  .calendar-controls input { font-size: 11px; width: 114px; }
+  .calendar-controls input { font-size: 11px; }
   .dialog-content { padding: 24px 20px; }
   .dialog-close { top: 8px; right: 8px; }
   .preference-row { gap: 12px; }
