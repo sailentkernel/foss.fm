@@ -245,6 +245,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library/artist-genres": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Look up MusicBrainz genres for an artist in imported history
+         * @description A user-initiated request sends the artist name to MusicBrainz. Genres are returned in vote order for an unambiguous match.
+         */
+        post: operations["artistGenres"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stats/velocity": {
         parameters: {
             query?: never;
@@ -1424,6 +1444,66 @@ export interface operations {
             };
             400: components["responses"]["InvalidQuery"];
             401: components["responses"]["SignInRequired"];
+        };
+    };
+    artistGenres: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    artist: string;
+                    source_id: components["schemas"]["SourceID"];
+                };
+            };
+        };
+        responses: {
+            /** @description Up to five genres. An empty array indicates that no genre could be identified. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        genres: string[];
+                    };
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            /** @description Artist not present in the active source. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Active source no longer matches. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many genre lookups. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The genre provider was unavailable. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["StoreUnavailable"];
         };
     };
     artistVelocity: {

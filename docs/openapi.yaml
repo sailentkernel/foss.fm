@@ -457,6 +457,41 @@ paths:
           $ref: '#/components/responses/InvalidQuery'
         '401':
           $ref: '#/components/responses/SignInRequired'
+  /api/v1/library/artist-genres:
+    post:
+      operationId: artistGenres
+      summary: Look up MusicBrainz genres for an artist in imported history
+      description: A user-initiated request sends the artist name to MusicBrainz. Genres are returned in vote order for an unambiguous match.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [artist, source_id]
+              properties:
+                artist: {type: string, minLength: 1, maxLength: 1000}
+                source_id: {$ref: '#/components/schemas/SourceID'}
+      responses:
+        '200':
+          description: Up to five genres. An empty array indicates that no genre could be identified.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [genres]
+                properties:
+                  genres: {type: array, maxItems: 5, items: {type: string}}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '404': {description: Artist not present in the active source.}
+        '409': {description: Active source no longer matches.}
+        '429': {description: Too many genre lookups.}
+        '502': {description: The genre provider was unavailable.}
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
   /api/v1/stats/velocity:
     get:
       operationId: artistVelocity

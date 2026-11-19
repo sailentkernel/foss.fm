@@ -488,10 +488,57 @@ it.each(["#atlas", "#labs/atlas"])("keeps Artist map bookmarks working inside La
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
   render(<App />);
   await screen.findByRole("heading", { name: "Artist map" });
-  await screen.findByRole("region", { name: "Artist collaboration map" });
+  await screen.findByRole("region", { name: "Artist genre map" });
   expect(screen.getByRole("link", { name: "Labs" }).getAttribute("aria-current")).toBe("page");
   expect((screen.getByLabelText("Choose an experiment") as HTMLSelectElement).value).toBe("atlas");
   expect(screen.getByRole("link", { name: "All Labs" }).getAttribute("href")).toBe("#labs");
+});
+
+it("only looks up map genres on request and keeps the resulting genre bridges in the account's browser cache", async () => {
+  history.replaceState(null, "", "/#labs/atlas");
+  const lookedUp: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = apiPath(url);
+    if (path === "library/artist-genres") {
+      const { artist, source_id } = JSON.parse(String(init?.body));
+      expect(source_id).toBe(settings.source_id);
+      lookedUp.push(artist);
+      return json({ genres: artist === "Glass Harbor" ? ["indie rock", "dream pop"] : ["shoegaze", "dream pop"] });
+    }
+    return json(defaults[path]);
+  }));
+  const app = render(<App />);
+  const map = await screen.findByRole("region", { name: "Artist genre map" });
+  expect(within(map).getByText("Unclassified")).toBeTruthy();
+  expect(lookedUp).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Look up genres" }));
+  await within(map).findByText("shoegaze");
+  expect(lookedUp.sort()).toEqual(["Glass Harbor", "North Circuit"]);
+  expect(map.querySelectorAll(".genre-bridge")).toHaveLength(1);
+  fireEvent.click(within(map).getByRole("button", { name: /Glass Harbor.*indie rock/ }));
+  expect(screen.getByText("Connected genres: shoegaze")).toBeTruthy();
+  app.unmount();
+  render(<App />);
+  expect(await screen.findByRole("button", { name: /North Circuit.*shoegaze/ })).toBeTruthy();
+  expect(lookedUp).toHaveLength(2);
+});
+
+it("ranks all artists by time before choosing which bubbles to display", async () => {
+  history.replaceState(null, "", "/#labs/bubbles");
+  const seed = historyPage.items[0];
+  const rows = Array.from({ length: 26 }, (_, index) => ({ ...seed, id: `short-${index}`,
+    artists: [`Fixture artist ${Math.floor(index / 2)}`], duration_seconds: 10 }));
+  rows.push({ ...seed, id: "long", artists: ["Studio Guest"], duration_seconds: 600 });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    return json(path === "listens" ? { ...historyPage, items: rows } : defaults[path]);
+  }));
+  render(<App />);
+  const chart = await screen.findByRole("region", { name: "Artist bubble chart" });
+  expect(within(chart).queryByRole("button", { name: /Studio Guest/ })).toBeNull();
+  expect(within(chart).getAllByRole("button")).toHaveLength(12);
+  fireEvent.click(screen.getByRole("button", { name: "Listening time" }));
+  expect(await within(chart).findByRole("button", { name: "Studio Guest, 69.8%" })).toBeTruthy();
 });
 
 it("bounds activity history to 366 days and opens day details without leaving Labs", async () => {

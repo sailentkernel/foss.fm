@@ -75,6 +75,10 @@ func (a *Accounts) start(run func()) {
 	}()
 }
 
+func (a *Accounts) ArtistGenres(ctx context.Context, name string) ([]string, error) {
+	return a.providers.ArtistGenres(ctx, name)
+}
+
 func (a *Accounts) Close() {
 	a.mu.Lock()
 	a.closing = true
