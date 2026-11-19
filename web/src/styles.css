@@ -194,6 +194,27 @@ h1, h2, h3, h4, p { margin: 0; }
 :where([data-interface-style="material"]) .sidebar .nav-link, :where([data-interface-style="material"]) .sidebar .preferences-link { color:var(--nav-muted); }
 .sidebar .nav-link:hover,.sidebar .preferences-link:hover { background:var(--nav-hover); color:var(--nav-ink); }
 .sidebar .nav-link[aria-current="page"],.sidebar .preferences-link[aria-current="page"] { background:var(--nav-active); color:var(--nav-ink); }
+
+@media (min-width:651px) and (prefers-reduced-motion:no-preference) {
+  .app-shell[data-layout="sidebar"] .navigation { position:relative; isolation:isolate; }
+  .app-shell[data-layout="sidebar"] .navigation::before {
+    content:""; position:absolute; inset:0 0 auto; z-index:-1; pointer-events:none;
+    height:var(--nav-selection-height,0px); transform:translateY(var(--nav-selection-y,0px));
+    background:var(--nav-active); border-radius:4px; opacity:0;
+    transition:transform 220ms cubic-bezier(.2,.7,.3,1), height 220ms cubic-bezier(.2,.7,.3,1), opacity 150ms ease-out;
+  }
+  :where([data-interface-style="material"]) .app-shell[data-layout="sidebar"] .navigation::before { border-radius:var(--pill); }
+  .app-shell[data-layout="sidebar"] .navigation[data-selection-ready]::before { opacity:1; }
+  .app-shell[data-layout="sidebar"] .navigation[data-selection-ready] > .nav-link[aria-current="page"] { background:transparent; }
+  .app-shell[data-layout="sidebar"] .navigation .nav-link { transition:background-color 150ms ease-out, color 150ms ease-out; }
+  .app-shell[data-layout="sidebar"] .navigation .nav-icon svg { transition:translate 160ms ease-out; }
+  .app-shell[data-layout="sidebar"] .navigation .nav-link:focus-visible .nav-icon svg { translate:2px 0; }
+}
+
+@media (min-width:651px) and (prefers-reduced-motion:no-preference) and (hover:hover) {
+  .app-shell[data-layout="sidebar"] .navigation .nav-link:hover .nav-icon svg { translate:2px 0; }
+}
+
 .sidebar .source-button { color:var(--nav-ink); }
 .sidebar .source-button small { color:var(--nav-muted); }
 :where([data-interface-style="classic"]) .sidebar .source-button:hover:enabled { color:var(--nav-ink); }

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Season } from "../themes";
 import { SeasonalCorners } from "./SeasonalDecor";
@@ -47,6 +48,31 @@ export function Shell({ links, footer, children, layout = "sidebar", navigationC
   pageClass?: string;
   skipLabel?: string;
 }) {
+  const navigation = useRef<HTMLElement>(null);
+  const activeIndex = links.findIndex(link => link.active);
+  const activeHref = links[activeIndex]?.href;
+  useLayoutEffect(() => {
+    const nav = navigation.current;
+    if (!nav) return;
+    const active = nav.querySelector<HTMLAnchorElement>('[aria-current="page"]');
+    if (!active || layout !== "sidebar") {
+      nav.removeAttribute("data-selection-ready");
+      return;
+    }
+    const align = () => {
+      const { top, height } = active.getBoundingClientRect();
+      nav.style.setProperty("--nav-selection-y", `${top - nav.getBoundingClientRect().top}px`);
+      nav.style.setProperty("--nav-selection-height", `${height}px`);
+      nav.toggleAttribute("data-selection-ready", height > 0);
+    };
+    align();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(align);
+    observer.observe(nav);
+    observer.observe(active);
+    return () => observer.disconnect();
+  }, [activeHref, activeIndex, layout]);
+
   return <div className="app-shell" data-layout={layout} style={navigationColors as CSSProperties}>
     <SeasonalCorners season={season} />
     <a className="skip" href="#main" onClick={(event) => {
@@ -57,7 +83,7 @@ export function Shell({ links, footer, children, layout = "sidebar", navigationC
     }}>{skipLabel}</a>
     <aside className="sidebar" aria-label="Application navigation">
       <Brand href={home} />
-      <nav className="navigation" aria-label={navLabel}>
+      <nav ref={navigation} className="navigation" aria-label={navLabel}>
         {links.map(({ label, href, icon, active }) =>
           <a className="nav-link" key={href} href={href} aria-current={active ? "page" : undefined}>
             <span className="nav-icon"><Icon name={icon} /></span><span>{label}</span>
