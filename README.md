@@ -1,33 +1,48 @@
 # Viewer
 
-A self-hosted dashboard for exploring Maloja listening history. The Go backend
-imports Maloja history into SQLite and serves the dashboard API. The React and
-TypeScript frontend reads the same-origin dashboard API; it includes no bundled
-listening history, artist catalogue, album-cover images, or production mock mode.
+Viewer is a self-hosted dashboard for your [Maloja](https://github.com/krateng/maloja)
+listening history. Search your artists, albums, and songs, see how your listening
+changes over time, and explore your collection in Labs.
 
-**UI status:** The updated interface is now the default. The UI changes are
-unfinished and still being refined.
+[Set up Viewer](#set-up-viewer) · [Change the look](#change-the-look) ·
+[Run it locally](#run-the-backend-locally)
+
+## Change the look
+
+Go to Preferences → Appearance → Interface style to switch between Material You
+and Classic. Material You is the default and uses rounded controls and a bottom
+navigation bar on smaller screens with the default navigation layout. Classic
+restores the original Viewer look. The interface is still being refined.
+
+![Appearance preferences in Material You, with a light palette and rounded controls](docs/images/preferences-material-you.webp)
+
+![The same appearance preferences in Classic](docs/images/preferences-classic.webp)
+
+Choose light, dark, or system mode, try a built-in or seasonal theme, or set
+your own accent, background, and text colors. Preferences also lets you change
+the font, navigation layout and color, and the shapes of artist photos and
+album covers. Your choices are saved on this device for your Viewer account.
 
 ## Set up Viewer
 
 Run `docker compose up --build` and open Viewer at
-[localhost:8080](http://localhost:8080). Choose **Create an account**, then enter
-the Maloja URL reachable from Viewer and the source timezone. **Test connection**
+[localhost:8080](http://localhost:8080). Choose Create an account, then enter
+the Maloja URL reachable from Viewer and the source timezone. Test connection
 checks Maloja's readiness and scrobbles API. Empty histories pass the check.
 
-New user passwords must be at least **8 characters**. Use **View profile** to
-open your private profile and **Edit profile** to update your bio or picture.
-Sign out from **Preferences → Account**. Viewer remembers the browser for
+New user passwords must be at least 8 characters. Use View profile to
+open your private profile and Edit profile to update your bio or picture.
+Sign out from Preferences → Account. Viewer remembers the browser for
 30 days from each sign-in. Each account manages its own listening source,
 optional HTTPS Basic credentials, timezone, sync interval, history, and artwork.
 
 Viewer automatically finds the first available play and imports all available
 history. Overview opens after the first date window commits and defaults to
-**Lifetime**, which shows committed plays as older history is imported. You can
+Lifetime, which shows committed plays as older history is imported. You can
 also pick a shorter timeframe or custom dates. The activity charts and calendar
 mark unscanned dates.
 
-**Total listening time** uses recorded time when supplied, estimates missing
+Total listening time uses recorded time when supplied, estimates missing
 durations from Maloja's track lengths, and reports plays for which neither value
 is available.
 
@@ -53,13 +68,13 @@ Run `docker compose up -d --build` to apply the configuration. When running Go
 directly, export those variables in the shell before starting the server. You
 can load a shell-compatible `.env` with `set -a; . ./.env; set +a`.
 
-Sign in through Viewer to open **Administration**, or go directly to `/admin`.
-**Accounts** lists users and lets you ban or unban members. A ban revokes active
-sessions and prevents new background jobs for that account. **Server settings**
+Sign in through Viewer to open Administration, or go directly to `/admin`.
+Accounts lists users and lets you ban or unban members. A ban revokes active
+sessions and prevents new background jobs for that account. Server settings
 can close public sign-ups or pause new sync and artwork jobs across the
 instance. Jobs in progress can finish. These settings persist in SQLite.
 
-**Activity log** keeps the latest 2,000 entries, including sign-ins,
+Activity log keeps the latest 2,000 entries, including sign-ins,
 administrative changes, and server errors. It omits passwords, session tokens,
 request bodies, and query strings. Regular accounts use the website's
 registration form and receive HTTP 403 if they try to access administration.
@@ -90,7 +105,7 @@ bind for local use. [Environment example](.env.example)
 
 ### Upgrade a single-account installation
 
-Register your account and open the initial **Connect your listening source** screen to
+Register your account and open the initial Connect your listening source screen to
 create its blank history database. Use a fresh account if you want to copy
 legacy history. Stop Viewer and back up its volume. On the host with that
 volume mounted, read the destination account ID from `${DATABASE_PATH}.accounts/accounts.db`
@@ -107,7 +122,7 @@ configuration.
 
 ## Sync and artwork
 
-**Sync now** queues a server-side import. Change **Automatic sync interval**
+Sync now queues a server-side import. Change Automatic sync interval
 in Settings to choose a cadence from one minute to one day. The default for
 new sources is ten minutes. Sync continues after you close the browser.
 A shared worker pool spreads import and backfill across accounts, so jobs can
@@ -115,12 +130,12 @@ wait for capacity during busy periods. The dashboard shows coverage, the latest
 successful import, active windows, and retry status. Committed history remains
 visible during refresh failures.
 
-**Online artwork** starts off. When enabled, Viewer queues the items displayed
+Online artwork starts off. When enabled, Viewer queues the items displayed
 in the dashboard. It uses images served by your Maloja first, including custom
 artwork. If there is no usable local image, provider requests contain only the album titles, album artist
 credits, artist names, or public identifiers needed for a match. Viewer caches
 images locally, so the browser loads them from Viewer. Cached and uploaded
-images remain available with online lookups disabled. Enable it under **Settings**
+images remain available with online lookups disabled. Enable it under Settings
 to fetch missing images.
 
 Click an album cover, artist photo, or its placeholder to manage artwork. You
@@ -132,6 +147,10 @@ include the creator or requested credit, license, and Commons file link.
 [Wikimedia Commons image metadata](https://www.mediawiki.org/wiki/API:Imageinfo)
 
 ## Run the backend locally
+
+The Go backend imports Maloja history into SQLite and serves the dashboard API.
+The React and TypeScript frontend uses the same-origin API. A fresh installation
+starts with an empty listening history and artwork cache.
 
 From the repository root, use Go 1.24 or newer. Start the synthetic Maloja server
 in one terminal and keep the timestamp printed by the first command for any
@@ -189,15 +208,14 @@ Open http://localhost:5173. Vite proxies relative `/api/v1` requests to Go on
 from the repository root so it can serve `web/dist`. `docker compose up --build`
 builds both components automatically.
 
-Use **Search** to find artists, albums, and songs across imported history.
+Use Search to find artists, albums, and songs across imported history.
 Filter by result type and sort by play count or name. The Overview also lets
 you look up artists directly. Artist, album, and song pages link to filtered
-listening history. **Albums** in the navigation opens the full album library.
+listening history. Albums in the navigation opens the full album library.
 
-Use **Preferences** to change the navigation layout, choose shapes for artist
-photos and album covers, set the display timezone, and manage your connection.
+Use Preferences to set the display timezone and manage your Maloja connection.
 
-**Labs** collects Activity history, Album quilt (with PNG export), Artist
+Labs collects Activity history, Album quilt (with PNG export), Artist
 velocity, Listening grid, Artist bubbles, Artist wall, and Artist map. Each tool
 uses the current account's imported listening history and cached artwork. The
 activity calendar has its own 3, 6, or 12 month range; Listening grid has a month
@@ -205,7 +223,7 @@ picker. Artist Velocity supports quick date ranges and custom periods up to 366 
 Existing `#atlas` bookmarks still open Artist map inside Labs.
 
 The overview shows your username and profile picture. Select the picture or
-**Edit profile** to open Preferences, then upload a picture under **Account**.
+Edit profile to open Preferences, then upload a picture under Account.
 Its banner uses cached artwork from your most-played albums in the selected
 period, fading to black at the top. Without available artwork, a simple colored
 gradient previews the banner with the same fade.
