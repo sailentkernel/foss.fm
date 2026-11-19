@@ -396,7 +396,7 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 .top-track-row { display:flex; gap:12px; align-items:center; min-height:59px; border-bottom:1px solid var(--line); padding:9px 0; font-size:13px; }
 .top-track-row:last-child { border:0; }
 .top-track-row img { width:35px; height:35px; }
-:where([data-interface-style="classic"]) .search-filters { display:flex; gap:8px; border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:15px; }
+:where([data-interface-style="classic"]) .search-filters { display:flex; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:15px; }
 :where([data-interface-style="material"]) .search-filters { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:22px; }
 :where([data-interface-style="classic"]) .search-filters button { padding:8px 12px; border-radius:6px; font-size:13px; }
 :where([data-interface-style="material"]) .search-filters button { min-height:40px; padding:7px 16px; border:1px solid var(--line-strong); border-radius:var(--pill); font-size:13px; font-weight:600; }
@@ -1143,21 +1143,21 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
   --padded-square-mask: inset(0 round 16%);
   --circle-mask: circle(50%);
   --square-mask: inset(0);
-  --cross-mask: polygon(16% 5%, 26% 5%, 50% 28%, 74% 5%, 84% 5%, 95% 16%, 95% 26%, 72% 50%,
-    95% 74%, 95% 84%, 84% 95%, 74% 95%, 50% 72%, 26% 95%, 16% 95%, 5% 84%,
-    5% 74%, 28% 50%, 5% 26%, 5% 16%);
+  --cross-mask: polygon(22.8% 14%, 30.8% 14%, 50% 32.4%, 69.2% 14%, 77.2% 14%, 86% 22.8%, 86% 30.8%, 67.6% 50%,
+    86% 69.2%, 86% 77.2%, 77.2% 86%, 69.2% 86%, 50% 67.6%, 30.8% 86%, 22.8% 86%, 14% 77.2%,
+    14% 69.2%, 32.4% 50%, 14% 30.8%, 14% 22.8%);
 }
 @supports (clip-path: shape(from 50% 28%, line to 70% 8%, close)) {
   :root {
-    --cross-mask: shape(from 50% 28%,
-      line to 68% 10%, curve to 91% 10% with 77% 1% / 83% 1%,
-      curve to 90% 33% with 100% 19% / 100% 24%, line to 72% 50%,
-      line to 90% 68%, curve to 90% 91% with 99% 77% / 99% 83%,
-      curve to 67% 90% with 82% 99% / 76% 100%, line to 50% 72%,
-      line to 32% 90%, curve to 9% 90% with 23% 99% / 17% 99%,
-      curve to 10% 67% with 1% 82% / 0% 76%, line to 28% 50%,
-      line to 10% 32%, curve to 10% 9% with 1% 23% / 1% 17%,
-      curve to 33% 10% with 18% 1% / 24% 0%, close);
+    --cross-mask: shape(from 50% 32.4%,
+      line to 64.4% 18%, curve to 82.8% 18% with 71.6% 10.8% / 76.4% 10.8%,
+      curve to 82% 36.4% with 90% 25.2% / 90% 29.2%, line to 67.6% 50%,
+      line to 82% 64.4%, curve to 82% 82.8% with 89.2% 71.6% / 89.2% 76.4%,
+      curve to 63.6% 82% with 75.6% 89.2% / 70.8% 90%, line to 50% 67.6%,
+      line to 35.6% 82%, curve to 17.2% 82% with 28.4% 89.2% / 23.6% 89.2%,
+      curve to 18% 63.6% with 10.8% 75.6% / 10% 70.8%, line to 32.4% 50%,
+      line to 18% 35.6%, curve to 18% 17.2% with 10.8% 28.4% / 10.8% 23.6%,
+      curve to 36.4% 18% with 24.4% 10.8% / 29.2% 10%, close);
   }
 }
 :root[data-artist-artwork="circle"] { --artist-artwork-mask: var(--circle-mask); }
@@ -1208,8 +1208,9 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 
 .rotation-panel .feed-search { width:100%; margin-bottom:14px; }
 .rotation-panel .search-section { margin-top:0; }
-.search-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; }
+.search-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; margin-block-end:12px; }
 .search-toolbar .feed-search { flex:1 1 300px; max-width:540px; }
+.search-toolbar .feed-search input::placeholder { opacity:1; }
 .search-toolbar label { display:flex; align-items:center; gap:8px; font-size:13px; }
 .velocity-period { display:flex; flex-wrap:wrap; gap:12px 20px; margin-bottom:22px; }
 .velocity-period > label { flex:1 1 140px; max-width:220px; }

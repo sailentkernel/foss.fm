@@ -4,7 +4,7 @@ import type { Profile, Settings, SyncStatus } from "./api/client";
 import { AccountSettings, ListenerProfile } from "./components/Account";
 import { SignIn } from "./components/Auth";
 import { ErrorPage, isPageError, LoadFailure } from "./components/ErrorPage";
-import { useAppearance } from "./components/Preferences";
+import { StudioMode, useAppearance } from "./components/Preferences";
 import type { AppearanceSettings } from "./components/Preferences";
 import { SourceForm } from "./components/SourceSettings";
 import { Brand } from "./components/Shell";
@@ -70,17 +70,20 @@ export default function App() {
   if (missingPage) return <ErrorPage status={404} />;
   if (error) return <LoadFailure error={error} onRetry={() => setAttempt((value) => value + 1)} />;
   if (profile === undefined) return <SessionLoading />;
-  if (!profile) return <SignIn admin={isAdminPage} onSignedIn={(next) => {
+  let page;
+  if (!profile) page = <SignIn admin={isAdminPage} onSignedIn={(next) => {
     if (next.is_admin && !isAdminPage) history.replaceState(null, "", "/admin");
     updateProfile(next);
   }} />;
-  if (isAdminPage) {
+  else if (isAdminPage) {
     if (!profile.is_admin) return <ErrorPage status={403} message="This area is restricted to the Viewer administrator." />;
-    return <Suspense fallback={<SessionLoading />}>
+    page = <Suspense fallback={<SessionLoading />}>
       <Admin appearance={appearance} profile={profile} onSignOut={() => updateProfile(null)} />
     </Suspense>;
+  } else {
+    page = <SignedIn key={profile.username} appearance={appearance} profile={profile} onProfile={updateProfile} onSignOut={() => updateProfile(null)} />;
   }
-  return <SignedIn key={profile.username} appearance={appearance} profile={profile} onProfile={updateProfile} onSignOut={() => updateProfile(null)} />;
+  return <StudioMode value={appearance.value.interfaceStyle === "studio"}>{page}</StudioMode>;
 }
 
 function SessionLoading() {

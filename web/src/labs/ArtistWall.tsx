@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { ReactNode } from "react";
 import type { ArtworkBatch, Listen } from "../api/client";
 import { ArtworkImage, PhotoCredit } from "../components/Artwork";
 import { fmt } from "../components/Listening";
+import { StudioMode } from "../components/Preferences";
 import { localTimestamp } from "../model";
 import type { Album } from "../model";
 import { artistURL } from "./model";
@@ -39,16 +40,17 @@ export function ArtistWall({ wallArtists, count, wallPreferences, onWallChange, 
   wallArtists: WallArtist[]; count: number; wallPreferences: WallPreferences; onWallChange: (patch: Partial<WallPreferences>) => void;
   artwork: ArtworkBatch; time: (rows: Listen[]) => ReactNode; zone: string;
 }) {
+  const studio = useContext(StudioMode);
   const { layout, sort, density, fit } = wallPreferences;
   const rankLabel = sort === "recent" ? "Artists ranked by recency" : `Artists ranked by ${sorts[sort].toLowerCase()}`;
   return <>
     <div className="wall-options">
       <span>Showing {fmt(wallArtists.length)} of {fmt(count)} artists</span>
       <div>
-        <div className="lab-segmented" role="group" aria-label="Artist wall layout">
+        {!studio && <div className="lab-segmented" role="group" aria-label="Artist wall layout">
           <button aria-pressed={layout === "gallery"} onClick={() => onWallChange({ layout: "gallery" })}>Gallery</button>
           <button aria-pressed={layout === "list"} onClick={() => onWallChange({ layout: "list" })}>List</button>
-        </div>
+        </div>}
         <label className="wall-limit-label">Show<select value={wallPreferences.count}
           onChange={event => onWallChange({ count: Number(event.target.value) as WallPreferences["count"] })}>
           {wallCounts.map(n => <option key={n} value={n}>{n} artists</option>)}
@@ -59,7 +61,7 @@ export function ArtistWall({ wallArtists, count, wallPreferences, onWallChange, 
         </select></label>
       </div>
     </div>
-    <details className="wall-display">
+    {!studio && <details className="wall-display">
       <summary>Artwork and layout</summary>
       <div className="wall-display-fields">
         <label className="lab-field">Artwork source<select value={wallPreferences.artwork}
@@ -76,8 +78,8 @@ export function ArtistWall({ wallArtists, count, wallPreferences, onWallChange, 
         </select></label>
       </div>
       <p className="wall-artwork-note">Use Online artwork in <a href="#settings">Preferences</a> to look up missing images.</p>
-    </details>
-    {wallArtists.length ? <section className={`artist-poster-wall${layout === "list" ? " wall-list-mode" : ""}`}
+    </details>}
+    {wallArtists.length ? <section className={`artist-poster-wall${studio || layout === "list" ? " wall-list-mode" : ""}`}
       data-density={density} data-fit={fit} aria-label={rankLabel}>
       {wallArtists.map((artist, index) => <Poster key={artist.name} artist={artist} rank={index + 1}
         preferences={wallPreferences} artwork={artwork} value={sort === "seconds" ? time(artist.items) : sort === "recent"

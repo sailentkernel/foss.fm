@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { createContext, useEffect, useLayoutEffect, useState } from "react";
 import { legacyThemes, seasonalThemes } from "../themes";
 import type { Season } from "../themes";
 
@@ -11,6 +11,9 @@ const palettes = {
 };
 const allPalettes = { ...palettes, ...seasonalThemes };
 const classicDefault = { light: ["#ffffff", "#272727", "#444444"], dark: ["#242424", "#eeeeee", "#d8d8d8"] };
+const studioDefault = { light: ["#f2f5f7", "#192835", "#244f7c"], dark: ["#181e25", "#eef4fa", "#b0d6ff"] };
+const interfaceStyles = { material: "Material You", classic: "Classic", studio: "Studio" } as const;
+export const StudioMode = createContext(false);
 const fonts = {
   default: ["Interface default", ""],
   system: ["System sans", "system-ui, sans-serif"],
@@ -28,7 +31,7 @@ const artworkShape = (value?: ArtworkShape) => value && Object.hasOwn(artworkSha
 type Appearance = {
   artistShape: ArtworkShape;
   albumShape: ArtworkShape;
-  interfaceStyle: "material" | "classic";
+  interfaceStyle: keyof typeof interfaceStyles;
   mode: Mode;
   palette: Palette | string;
   font: Font;
@@ -44,6 +47,8 @@ const defaults: Appearance = {
 };
 const modes: Mode[] = ["system", "light", "dark"];
 const isHex = (value: unknown): value is string => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
+const interfaceStyle = (value?: string): Appearance["interfaceStyle"] =>
+  typeof value === "string" && Object.hasOwn(interfaceStyles, value) ? value as Appearance["interfaceStyle"] : defaults.interfaceStyle;
 
 export function stored(key: string, fallback: string) {
   try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
@@ -61,7 +66,7 @@ function load(key: string): Appearance {
       ...defaults,
       artistShape: artworkShape(value.artistShape),
       albumShape: artworkShape(value.albumShape),
-      interfaceStyle: value.interfaceStyle === "classic" ? "classic" : defaults.interfaceStyle,
+      interfaceStyle: interfaceStyle(value.interfaceStyle),
       mode: value.mode && modes.includes(value.mode) ? value.mode : defaults.mode,
       palette: typeof value.palette === "string" ? value.palette : legacy || defaults.palette,
       font: value.font && Object.hasOwn(fonts, value.font) ? value.font : defaults.font,
@@ -133,10 +138,12 @@ export function useAppearance(username?: string) {
   const season = Object.hasOwn(seasonalThemes, value.palette) ? value.palette as Season : undefined;
   const mode = legacy?.mode ?? (value.mode === "system" ? (systemDark ? "dark" : "light") : value.mode);
   const classic = value.interfaceStyle === "classic";
+  const studio = value.interfaceStyle === "studio";
   const palette = Object.hasOwn(allPalettes, value.palette) ? allPalettes[value.palette as Palette] : palettes.maloja;
+  const defaultPalette = classic ? classicDefault : studio ? studioDefault : palettes.maloja;
   const [bg, ink, accent] = legacy
     ? [legacy.colors.bg, legacy.colors.ink, legacy.colors.accent]
-    : (classic && palette === palettes.maloja ? classicDefault : palette)[mode];
+    : (palette === palettes.maloja ? defaultPalette : palette)[mode];
   const colors = {
     background: value.background || bg,
     foreground: value.foreground || ink,
@@ -146,7 +153,9 @@ export function useAppearance(username?: string) {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.themeMode = mode;
-    root.dataset.interfaceStyle = value.interfaceStyle;
+    // Studio shares the Material layout primitives and overrides their presentation.
+    root.dataset.interfaceStyle = classic ? "classic" : "material";
+    root.toggleAttribute("data-studio", studio);
     root.dataset.artistArtwork = value.artistShape;
     root.dataset.albumArtwork = value.albumShape;
     root.style.setProperty("--bg", colors.background);
@@ -155,7 +164,7 @@ export function useAppearance(username?: string) {
     root.style.setProperty("--accent-ink", contrastingInk(colors.accent));
     root.style.setProperty("--ui-font", fonts[value.font][1]);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors.background);
-  }, [mode, colors.background, colors.foreground, colors.accent, value.font, value.interfaceStyle, value.artistShape, value.albumShape]);
+  }, [mode, colors.background, colors.foreground, colors.accent, value.font, classic, studio, value.artistShape, value.albumShape]);
 
   function change(next: Partial<Appearance>) {
     const updated = { ...value, ...next };
@@ -194,10 +203,8 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
       <h2 id="appearance-preferences">Appearance</h2>
       <p>Changes are saved on this device.</p>
       <label className="preference-row">Interface style
-        <select value={value.interfaceStyle} onChange={event => change({
-          interfaceStyle: event.target.value === "classic" ? "classic" : "material",
-        })}>
-          <option value="material">Material You</option><option value="classic">Classic</option>
+        <select value={value.interfaceStyle} onChange={event => change({ interfaceStyle: interfaceStyle(event.target.value) })}>
+          {Object.entries(interfaceStyles).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
       <div className="mode-control">

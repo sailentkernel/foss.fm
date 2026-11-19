@@ -1,9 +1,11 @@
+import { useContext } from "react";
 import type { CSSProperties, ReactNode, Ref } from "react";
 import type { Activity, ArtworkBatch, Listen } from "../api/client";
 import type { Album } from "../model";
 import { albumKey, label, localTimestamp, segments } from "../model";
 import { ArtworkImage, PhotoCredit } from "./Artwork";
 import { Icon } from "./Shell";
+import { StudioMode } from "./Preferences";
 
 export const fmt = (value: number) => value.toLocaleString();
 export const artistLink = (name: string) => "#artist?" + new URLSearchParams({ name });
@@ -39,10 +41,22 @@ export function ArtistLinks({ names }: { names: string[] }) {
   return <>{names.map((name, i) => <span key={name}>{i > 0 && " · "}<a href={artistLink(name)}>{name}</a></span>)}</>;
 }
 
-export function AlbumShelf({ albums, artwork, library = false, showCounts = true }: {
-  albums: Album[]; artwork: ArtworkBatch; library?: boolean; showCounts?: boolean;
+export type AlbumLayout = "shelf" | "library" | "table";
+
+export function AlbumCollection({ albums, artwork, layout = "shelf", showCounts = true }: {
+  albums: Album[]; artwork: ArtworkBatch; layout?: AlbumLayout; showCounts?: boolean;
 }) {
-  return <div className={library ? "album-library" : "album-shelf"}>
+  if (layout === "table") return <table className="studio-albums">
+    <caption className="sr-only">Albums</caption>
+    <thead><tr><th scope="col">Album</th><th scope="col">Artist</th>{showCounts && <th scope="col">Plays</th>}</tr></thead>
+    <tbody>{albums.map((album) => <tr key={album.key}>
+      <td><a href={albumLink(album.key, album.title)}>{album.title}</a></td>
+      <td><ArtistLinks names={album.artists} /></td>
+      {showCounts && <td className="studio-album-plays">{fmt(album.plays)}</td>}
+    </tr>)}</tbody>
+  </table>;
+
+  return <div className={layout === "library" ? "album-library" : "album-shelf"}>
     {albums.map((album) => <article className="album-card" key={album.key}>
       <a className="sleeve" href={albumLink(album.key, album.title)} aria-label={album.title + " album"}>
         <ArtworkImage title={album.title} item={artwork.albums[album.listenID]} />
@@ -79,6 +93,7 @@ export function ArtistCards({ entries, artwork, list = false }: {
 export function ListenTable({ rows, zone, artwork, edit }: {
   rows: Listen[]; zone: string; artwork: ArtworkBatch; edit?: (row: Listen) => void;
 }) {
+  const studio = useContext(StudioMode);
   return <table className="track-table">
     <caption className="sr-only">Listening history</caption>
     <thead><tr><th scope="col">Track</th><th scope="col">Album</th><th scope="col">Played</th><th scope="col">Length</th></tr></thead>
@@ -88,11 +103,11 @@ export function ListenTable({ rows, zone, artwork, edit }: {
       const seconds = row.duration_seconds ?? row.track_length_seconds;
       return <tr key={row.id}>
         <td><div className="track-cell">
-          <span className="track-thumb">
+          {!studio && <span className="track-thumb">
             {href ? <a href={href} aria-label={row.album + " album"}>{cover}</a> : cover}
             {edit && row.album && artwork.albums[row.id] && <button className="thumb-edit" onClick={() => edit(row)}
               aria-label={`Edit artwork for ${row.album}`}><Icon name="edit" /></button>}
-          </span>
+          </span>}
           <div className="track-name"><strong><a href={trackLink(row.title, row.artists)}>{row.title}</a></strong><small><ArtistLinks names={row.artists} /></small>
             {href && <small className="mobile-album"><a href={href}>{row.album}</a></small>}
           </div>
@@ -107,10 +122,11 @@ export function ListenTable({ rows, zone, artwork, edit }: {
 }
 
 export function TrackRanks({ entries, artwork }: { entries: { row: Pick<Listen, "id" | "title" | "artists" | "album">; plays: number }[]; artwork: ArtworkBatch }) {
+  const studio = useContext(StudioMode);
   return <div className="top-track-list">
     {entries.map(({ row, plays }, i) => <div className="top-track-row" key={row.id}>
       <span className="rank-number">{i + 1}</span>
-      <span className="track-thumb"><ArtworkImage title={row.album ?? row.title} item={artwork.albums[row.id]} /></span>
+      {!studio && <span className="track-thumb"><ArtworkImage title={row.album ?? row.title} item={artwork.albums[row.id]} /></span>}
       <div className="track-name">
         <strong><a href={trackLink(row.title, row.artists)}>{row.title}</a></strong>
         <small><ArtistLinks names={row.artists} /></small>
