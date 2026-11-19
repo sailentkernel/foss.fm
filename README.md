@@ -11,7 +11,7 @@ changes over time, and explore your collection in Labs.
 
 Go to Preferences → Appearance → Interface style to choose Material You,
 Studio, or Classic. Material You is the default and uses rounded controls.
-Studio uses a compact sidebar, square-edged controls, and album tables.
+Studio uses terminal-style typography, compact tables, and text in place of artwork.
 Classic restores the original Viewer look.
 
 ![Appearance preferences in Material You, with a light palette and rounded controls](docs/images/preferences-material-you.webp)

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { APIError, send } from "../api/client";
 import type { Profile } from "../api/client";
 import { Brand, Icon } from "./Shell";
+import { StudioMode } from "./Preferences";
 import "./Auth.css";
 
 const minimumCharacters = 8;
@@ -27,6 +28,7 @@ function usernameRequirement(username: string) {
 }
 
 export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Profile) => void; admin?: boolean }) {
+  const studio = useContext(StudioMode);
   const [register, setRegister] = useState(() => location.hash === "#register");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -165,7 +167,7 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
           <p>{admin ? "Use the administrator account configured on your server." : "Your account lives on this Viewer instance. Connect your listening source after signing in."}</p>
         </div>
       </section>
-      <ListeningPanel />
+      {!studio && <ListeningPanel />}
     </main>
     <footer className="auth-footer"><span>Viewer</span><span>Self-hosted. Made for your music.</span></footer>
   </div>;

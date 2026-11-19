@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { createContext, useEffect, useLayoutEffect, useState } from "react";
 import { legacyThemes, seasonalThemes } from "../themes";
 import type { Season } from "../themes";
 
@@ -13,6 +13,7 @@ const allPalettes = { ...palettes, ...seasonalThemes };
 const classicDefault = { light: ["#ffffff", "#272727", "#444444"], dark: ["#242424", "#eeeeee", "#d8d8d8"] };
 const studioDefault = { light: ["#f2f5f7", "#192835", "#244f7c"], dark: ["#181e25", "#eef4fa", "#b0d6ff"] };
 const interfaceStyles = { material: "Material You", classic: "Classic", studio: "Studio" } as const;
+export const StudioMode = createContext(false);
 const fonts = {
   default: ["Interface default", ""],
   system: ["System sans", "system-ui, sans-serif"],

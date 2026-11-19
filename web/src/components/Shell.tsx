@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef } from "react";
+import { useContext, useLayoutEffect, useRef } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Season } from "../themes";
 import { SeasonalCorners } from "./SeasonalDecor";
+import { StudioMode } from "./Preferences";
 
 const glyphs = {
   record: <><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 12A5.5 5.5 0 0 1 12 6.5m0 11a5.5 5.5 0 0 0 5.5-5.5"/></>,
@@ -27,7 +28,8 @@ export function Icon({ name }: { name: IconName }) {
 }
 
 export function Brand({ href }: { href?: string }) {
-  const wordmark = <><span className="brand-mark"><Icon name="record" /></span><span className="brand-name">Viewer</span></>;
+  const studio = useContext(StudioMode);
+  const wordmark = <><span className="brand-mark" aria-hidden="true">{studio ? ">_" : <Icon name="record" />}</span><span className="brand-name">Viewer</span></>;
   return href
     ? <a className="brand" href={href} aria-label="Viewer home">{wordmark}</a>
     : <div className="brand" aria-label="Viewer">{wordmark}</div>;
@@ -48,6 +50,7 @@ export function Shell({ links, footer, children, layout = "sidebar", navigationC
   pageClass?: string;
   skipLabel?: string;
 }) {
+  const studio = useContext(StudioMode);
   const navigation = useRef<HTMLElement>(null);
   const activeIndex = links.findIndex(link => link.active);
   const activeHref = links[activeIndex]?.href;
@@ -86,7 +89,7 @@ export function Shell({ links, footer, children, layout = "sidebar", navigationC
       <nav ref={navigation} className="navigation" aria-label={navLabel}>
         {links.map(({ label, href, icon, active }) =>
           <a className="nav-link" key={href} href={href} aria-current={active ? "page" : undefined}>
-            <span className="nav-icon"><Icon name={icon} /></span><span>{label}</span>
+            {!studio && <span className="nav-icon"><Icon name={icon} /></span>}<span>{label}</span>
           </a>)}
       </nav>
       {footer && <div className="sidebar-bottom">{footer}</div>}

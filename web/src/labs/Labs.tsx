@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Activity, Listen } from "../api/client";
 import { artists, label, localDay, shift } from "../model";
 import { albums, albumURL, artistURL, datesBetween, observedStreak, palette, colors, contrast, mix } from "./model";
 import type { Album, LabColors } from "./model";
 import { fmt } from "../components/Listening";
+import { StudioMode } from "../components/Preferences";
 import { Icon } from "../components/Shell";
 import type { IconName } from "../components/Shell";
 import { ExperimentPreview, previewData } from "./ExperimentPreview";
@@ -60,8 +61,20 @@ const previewIcons: Record<string, IconName> = {
 };
 
 function LabGallery({ rows, zone, loaded, range, art, artistArt, artistCredit }: Props) {
-    const records = useMemo(() => albums(rows).slice(0, 6), [rows]);
-    const previews = useMemo(() => previewData(rows, zone), [rows, zone]);
+    const studio = useContext(StudioMode);
+    const records = useMemo(() => studio ? [] : albums(rows).slice(0, 6), [studio, rows]);
+    const previews = useMemo(() => studio ? null : previewData(rows, zone), [studio, rows, zone]);
+    if (studio) {
+        const descriptions: Record<string, string> = {
+            quilt: "Arrange album titles and export a PNG.",
+            wall: "Rank artists by plays, listening time or recency.",
+        };
+        return <section className="studio-experiments" aria-label="Listening experiments">
+            {Object.entries(labDefinitions).map(([key, lab]) => <a key={key} href={"#labs/" + key}>
+                <h2>{lab.name}</h2><p>{descriptions[key] ?? lab.description}</p>
+            </a>)}
+        </section>;
+    }
     return <>
         <section className="lab-featured">
             <div className="lab-feature-copy">
@@ -104,13 +117,15 @@ function LabGallery({ rows, zone, loaded, range, art, artistArt, artistCredit }:
     </>;
 }
 function Quilt({ rows, range, art, onAlbumSelection }: Props) {
+    const studio = useContext(StudioMode);
     const [title, setTitle] = useState("On repeat"), [layout, setLayout] = useState("3x2"), [labels, setLabels] = useState(true), [order, setOrder] = useState("plays"), [gap, setGap] = useState(12), [background, setBackground] = useState("#ffffff"), [status, setStatus] = useState(""), [busy, setBusy] = useState(false);
     const preview = useRef<HTMLDivElement>(null), [columns, count] = layout.split("x").map(Number);
     const list = albums(rows);
     if (order === "recent")
         list.sort((a, b) => b.rows.map(r => r.played_at).sort().at(-1)!.localeCompare(a.rows.map(r => r.played_at).sort().at(-1)!));
     const selected = list.slice(0, columns * count), ink = contrast(background, "#252b3b") > 4.5 ? "#252b3b" : "#ffffff";
-    const selection = JSON.stringify(selected.map(album => album.reference));
+    const showLabels = studio || labels;
+    const selection = JSON.stringify(studio ? [] : selected.map(album => album.reference));
     useEffect(() => { onAlbumSelection(JSON.parse(selection)); }, [selection, onAlbumSelection]);
     async function download() {
         setBusy(true);
@@ -119,10 +134,11 @@ function Quilt({ rows, range, art, onAlbumSelection }: Props) {
             const host = preview.current;
             if (!host)
                 return;
-            const size = 400, spacing = gap * 2, padding = 48, labelHeight = labels ? 76 : 0;
+            const size = 400, spacing = gap * 2, padding = 48;
+            const cellHeight = studio ? 96 : size + (labels ? 76 : 0);
             const canvas = document.createElement("canvas");
             canvas.width = columns * size + (columns - 1) * spacing + padding * 2;
-            canvas.height = Math.ceil(selected.length / columns) * (size + labelHeight) + (Math.ceil(selected.length / columns) - 1) * spacing + 280;
+            canvas.height = Math.ceil(selected.length / columns) * cellHeight + (Math.ceil(selected.length / columns) - 1) * spacing + 280;
             const ctx = canvas.getContext("2d");
             if (!ctx)
                 throw new Error("Your browser could not create the image.");
@@ -135,14 +151,16 @@ function Quilt({ rows, range, art, onAlbumSelection }: Props) {
             ctx.fillText(`${label(range.start_date, true)} – ${label(shift(range.end_date, -1), true)}`, padding, 130);
             const cells = [...host.querySelectorAll(".quilt-record")];
             for (let i = 0; i < selected.length; i++) {
-                const x = padding + i % columns * (size + spacing), y = 180 + Math.floor(i / columns) * (size + labelHeight + spacing), image = cells[i]?.querySelector("img");
+                const x = padding + i % columns * (size + spacing);
+                const y = 180 + Math.floor(i / columns) * (cellHeight + spacing);
+                const image = cells[i]?.querySelector("img");
                 if (image) {
                     await image.decode();
                     const crop = Math.min(image.naturalWidth, image.naturalHeight);
                     ctx.drawImage(image, (image.naturalWidth - crop) / 2, (image.naturalHeight - crop) / 2,
                         crop, crop, x, y, size, size);
                 }
-                else {
+                else if (!studio) {
                     ctx.fillStyle = ink;
                     ctx.globalAlpha = .08;
                     ctx.fillRect(x, y, size, size);
@@ -150,12 +168,13 @@ function Quilt({ rows, range, art, onAlbumSelection }: Props) {
                     ctx.font = "24px Arial";
                     ctx.fillText("Artwork unavailable", x + 20, y + size / 2, size - 40);
                 }
-                if (labels) {
+                if (showLabels) {
+                    const labelTop = studio ? y : y + size;
                     ctx.fillStyle = ink;
                     ctx.font = "bold 24px Arial";
-                    ctx.fillText(selected[i].title, x, y + size + 31, size);
+                    ctx.fillText(selected[i].title, x, labelTop + 31, size);
                     ctx.font = "21px Arial";
-                    ctx.fillText(selected[i].credits.join(" · "), x, y + size + 59, size);
+                    ctx.fillText(selected[i].credits.join(" · "), x, labelTop + 59, size);
                 }
             }
             ctx.fillStyle = ink;
@@ -180,9 +199,47 @@ function Quilt({ rows, range, art, onAlbumSelection }: Props) {
             setBusy(false);
         }
     }
-    return selected.length ? <div className="quilt-editor"><form className="quilt-control-panel" onSubmit={e => e.preventDefault()}><h2>Quilt settings</h2><label className="lab-field">Title<input value={title} maxLength={50} onChange={e => setTitle(e.target.value)}/></label><fieldset className="quilt-layout-picker"><legend>Layout</legend>{["2x2", "3x2", "2x3"].map(value => <button type="button" key={value} aria-pressed={layout === value} onClick={() => setLayout(value)}>{value.replace("x", " × ")}</button>)}</fieldset><label className="lab-field">Albums<select value={order} onChange={e => setOrder(e.target.value)}><option value="plays">Most played</option><option value="recent">Most recent</option></select></label><label className="lab-field">Spacing<input type="range" min="0" max="24" value={gap} onChange={e => setGap(Number(e.target.value))}/></label><label className="lab-field">Paper<input type="color" value={background} onChange={e => setBackground(e.target.value)}/></label><label className="lab-checkbox"><input type="checkbox" checked={labels} onChange={e => setLabels(e.target.checked)}/>Show album names</label><div className="quilt-download"><button className="lab-primary" type="button" disabled={busy} onClick={() => void download()}>{busy ? "Preparing…" : "Download PNG"}</button><p role="status">{status}</p></div></form><section className="quilt-workspace" aria-label="Quilt preview"><div className="canvas-toolbar"><span>Print preview</span><span>{selected.length} albums</span></div><div className="quilt-stage"><div ref={preview} className="quilt-poster" style={{ background, color: ink, "--poster-gap": gap + "px" } as CSSProperties}><header className="quilt-poster-heading"><h2>{title || "On repeat"}</h2><p>{label(range.start_date)} – {label(shift(range.end_date, -1))}</p></header><div className="quilt-records" style={{ "--quilt-columns": columns } as CSSProperties}>{selected.map(record => <a className="quilt-record" key={record.key} href={albumURL(record)}>{art(record)}{labels && <span><strong>{record.title}</strong><small>{record.credits.join(" · ")}</small></span>}</a>)}</div><footer className="quilt-poster-footer"><span>Viewer</span><span>{selected.length} albums</span></footer></div></div></section></div> : <p className="lab-empty">There are no imported albums in this period. Choose another timeframe.</p>;
+    if (!selected.length) return <p className="lab-empty">There are no imported albums in this period. Choose another timeframe.</p>;
+    return <div className="quilt-editor">
+        <form className="quilt-control-panel" onSubmit={e => e.preventDefault()}>
+            <h2>Quilt settings</h2>
+            <label className="lab-field">Title<input value={title} maxLength={50} onChange={e => setTitle(e.target.value)} /></label>
+            <fieldset className="quilt-layout-picker">
+                <legend>Layout</legend>
+                {["2x2", "3x2", "2x3"].map(value => <button type="button" key={value} aria-pressed={layout === value}
+                    onClick={() => setLayout(value)}>{value.replace("x", " × ")}</button>)}
+            </fieldset>
+            <label className="lab-field">Albums<select value={order} onChange={e => setOrder(e.target.value)}>
+                <option value="plays">Most played</option><option value="recent">Most recent</option>
+            </select></label>
+            <label className="lab-field">Spacing<input type="range" min="0" max="24" value={gap} onChange={e => setGap(Number(e.target.value))} /></label>
+            <label className="lab-field">Paper<input type="color" value={background} onChange={e => setBackground(e.target.value)} /></label>
+            {!studio && <label className="lab-checkbox"><input type="checkbox" checked={labels}
+                onChange={e => setLabels(e.target.checked)} />Show album names</label>}
+            <div className="quilt-download">
+                <button className="lab-primary" type="button" disabled={busy} onClick={() => void download()}>{busy ? "Preparing…" : "Download PNG"}</button>
+                <p role="status">{status}</p>
+            </div>
+        </form>
+        <section className="quilt-workspace" aria-label="Quilt preview">
+            <div className="canvas-toolbar"><span>Print preview</span><span>{selected.length} albums</span></div>
+            <div className="quilt-stage">
+                <div ref={preview} className="quilt-poster" style={{ background, color: ink, "--poster-gap": gap + "px" } as CSSProperties}>
+                    <header className="quilt-poster-heading"><h2>{title || "On repeat"}</h2><p>{label(range.start_date)} – {label(shift(range.end_date, -1))}</p></header>
+                    <div className="quilt-records" style={{ "--quilt-columns": columns } as CSSProperties}>
+                        {selected.map(record => <a className="quilt-record" key={record.key} href={albumURL(record)}>
+                            {!studio && art(record)}
+                            {showLabels && <span><strong>{record.title}</strong><small>{record.credits.join(" · ")}</small></span>}
+                        </a>)}
+                    </div>
+                    <footer className="quilt-poster-footer"><span>Viewer</span><span>{selected.length} albums</span></footer>
+                </div>
+            </div>
+        </section>
+    </div>;
 }
 function ActivityHistory({ activity, activityMonths, onActivityMonths, onDay }: Props) {
+    const studio = useContext(StudioMode);
     const scroller = useRef<HTMLDivElement>(null), [selected, setSelected] = useState(""), [hovered, setHovered] = useState(""), [focusIndex, setFocusIndex] = useState(-1);
     const [flamePaused, setFlamePaused] = useState(false);
     const days = activity?.days ?? [], offset = days.length ? (new Date(days[0].date + "T12:00:00Z").getUTCDay() + 6) % 7 : 0;
@@ -216,18 +273,18 @@ function ActivityHistory({ activity, activityMonths, onActivityMonths, onDay }: 
             </dd></dl>
           </div>
           <div className="activity-stat activity-streak-stat" role="group" aria-label="Current streak">
-            <StreakFlame stage={flame} motion="loop" paused={flamePaused} />
+            {!studio && <StreakFlame stage={flame} motion="loop" paused={flamePaused} />}
             <dl><dt>Current streak</dt><dd>{streakDays(streak.current)}
-              <small>{flame.name} · Longest: {streakDays(streak.longest)}</small>
+              <small>{!studio && flame.name + " · "}Longest: {streakDays(streak.longest)}</small>
             </dd></dl>
           </div>
         </div>
-        <div className="streak-flame-options">
+        {!studio && <div className="streak-flame-options">
           <FlameGallery current={flame} />
           {streak.current > 0 && <button className="streak-flame-motion" type="button" onClick={() => setFlamePaused(value => !value)}>
             {flamePaused ? "Resume flame animation" : "Pause flame animation"}
           </button>}
-        </div>
+        </div>}
         <section className="activity-panel"><h2>Activity history</h2><div ref={scroller} className="activity-chart-scroll" tabIndex={0} role="group" aria-label="Scrollable listening calendar"><div className="activity-calendar" style={{ "--activity-weeks": Math.ceil((days.length + offset) / 7) } as CSSProperties}><div className="activity-months" aria-hidden="true">{[...months].map(([col, month]) => <span key={col} style={{ gridColumn: col }}>{month}</span>)}</div><div className="activity-weekdays" aria-hidden="true">{["Mon", "", "Wed", "", "Fri", "", "Sun"].map((d, i) => <span key={i}>{d}</span>)}</div><div className="activity-days" role="group" aria-label="Daily plays" onPointerLeave={() => setHovered("")}>{Array.from({ length: offset }, (_, i) => <span key={"blank" + i}/>)}{days.map((d, i) => <button type="button" key={d.date} className={"activity-day " + (d.plays === null ? "activity-unknown" : "")} data-level={d.plays ? Math.ceil(d.plays / max * 4) : 0} title={description(d)} aria-label={description(d)} tabIndex={i === (focusIndex < 0 ? days.length - 1 : focusIndex) ? 0 : -1} onFocus={() => { setSelected(d.date); setFocusIndex(i); }} onPointerEnter={() => setHovered(d.date)} onClick={() => onDay(d.date)} onKeyDown={e => { const steps: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }; const index = e.key === "Home" ? 0 : e.key === "End" ? days.length - 1 : Object.hasOwn(steps, e.key) ? Math.min(days.length - 1, Math.max(0, i + steps[e.key])) : undefined; if (index !== undefined) {
         e.preventDefault();
         scroller.current?.querySelectorAll<HTMLButtonElement>(".activity-day")[index]?.focus();

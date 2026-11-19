@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { send } from "../api/client";
 import type { ArtworkBatch, ArtworkItem, ArtworkOverride } from "../api/client";
+import { StudioMode } from "./Preferences";
 
 const empty: ArtworkBatch = { albums: Object.create(null), artists: Object.create(null) };
 
 export function useArtwork(sourceID: string, online: boolean, albumIDs: string[], artists: string[], historyRevision?: number) {
+  const studio = useContext(StudioMode);
   const [batch, setBatch] = useState(empty);
   const [revision, setRevision] = useState(0);
   const selection = JSON.stringify([albumIDs, artists]);
   useEffect(() => {
+    if (studio) return;
     const [ids, names]: [string[], string[]] = JSON.parse(selection);
     if (!ids.length && !names.length) return;
     const controller = new AbortController();
@@ -40,8 +43,8 @@ export function useArtwork(sourceID: string, online: boolean, albumIDs: string[]
       controller.abort();
       clearTimeout(timer);
     };
-  }, [sourceID, online, selection, revision, historyRevision]);
-  return { batch, refresh: () => setRevision((version) => version + 1) };
+  }, [studio, sourceID, online, selection, revision, historyRevision]);
+  return { batch: studio ? empty : batch, refresh: () => setRevision((version) => version + 1) };
 }
 
 export function ArtworkImage({
@@ -57,7 +60,9 @@ export function ArtworkImage({
   kind?: "album" | "artist";
   onImageError?: (url: string) => void;
 }) {
+  const studio = useContext(StudioMode);
   const [failedURL, setFailedURL] = useState<string | null>(null);
+  if (studio) return null;
   const src = item?.image_url;
   const className = (large ? " large" : "") + (kind === "artist" ? " artist-artwork" : "");
   if (src && src !== failedURL) {
@@ -75,7 +80,8 @@ export function ArtworkImage({
 }
 
 export function PhotoCredit({ item }: { item?: ArtworkItem }) {
-  if (!item?.image_url || !item.license) return null;
+  const studio = useContext(StudioMode);
+  if (studio || !item?.image_url || !item.license) return null;
   return (
     <small className="photo-credit">
       {item.credit && <span>{item.credit} · </span>}

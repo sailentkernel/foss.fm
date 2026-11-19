@@ -1,6 +1,8 @@
+import { useContext } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Season } from "../themes";
 import "./seasonal-decor.css";
+import { StudioMode } from "./Preferences";
 
 const bulbs = [
   { color: "#ff797e", x: "11%", y: "29%", tilt: "24deg" },
@@ -12,7 +14,8 @@ const bulbs = [
 ];
 
 export function SeasonalCorners({ season }: { season?: Season }) {
-  if (!season) return null;
+  const studio = useContext(StudioMode);
+  if (studio || !season) return null;
 
   return <div className="seasonal-corners" data-season={season} aria-hidden="true">
     {["left", "right"].map(side => <div key={side} className={`seasonal-corner seasonal-corner-${side}`}>

@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Listen } from "../api/client";
 import { fmt } from "../components/Listening";
+import { StudioMode } from "../components/Preferences";
 import { packBubbles } from "./artist-graph";
 import { artistURL, contrast } from "./model";
 import type { bubbleRanking } from "./model";
@@ -18,6 +19,7 @@ export function ArtistBubbles({ rows, artistArt, artistCredit, time, bubbleData,
   rows: Listen[]; artistArt: (name: string) => ReactNode; artistCredit: (name: string) => ReactNode; time: (rows: Listen[]) => ReactNode;
   bubbleData: ReturnType<typeof bubbleRanking>; measure: BubbleMeasure; onMeasure: (measure: BubbleMeasure) => void;
 }) {
+  const studio = useContext(StudioMode);
   const [selected, setSelected] = useState("");
   const { list, count, total, colors: colorOrder } = bubbleData;
   const active = list.find(artist => artist.name === selected) ?? list[0];
@@ -55,7 +57,7 @@ export function ArtistBubbles({ rows, artistArt, artistCredit, time, bubbleData,
         <section className="bubble-breakdown">
           <h2>Artist shares</h2>
           <div className="bubble-inspector">
-            <a className="bubble-inspector-photo" href={artistURL(active.name)} aria-label={`${active.name} profile`}>{artistArt(active.name)}</a>
+            {!studio && <a className="bubble-inspector-photo" href={artistURL(active.name)} aria-label={`${active.name} profile`}>{artistArt(active.name)}</a>}
             <div>
               <a className="bubble-inspector-name" href={artistURL(active.name)}>{active.name}</a>
               <p>{fmt(active.plays)} plays <span>·</span> {time(active.items)}</p>

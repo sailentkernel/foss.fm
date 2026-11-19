@@ -94,6 +94,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   appearance: AppearanceSettings;
 }) {
   const [{ page, params, experiment }, setRoute] = useState(readRoute);
+  const studio = appearance.value.interfaceStyle === "studio";
   const preferenceKey = "viewer:" + profile.username + ":";
   const [labPreferences, changeLabs] = useLabsPreferences(preferenceKey + "labs");
   const isLabs = page === "labs";
@@ -375,6 +376,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     ? artwork.batch[editingArtwork.kind === "album" ? "albums" : "artists"][editingArtwork.reference] : undefined;
 
   function editableArtwork(kind: Edit["kind"], title: string, reference: string, large = false) {
+    if (studio) return null;
     const item = artwork.batch[kind === "album" ? "albums" : "artists"][reference];
     const image = <ArtworkImage title={title} kind={kind} item={item} large={large} />;
     return <div className="editable-artwork">
@@ -460,7 +462,6 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   </div>;
   const searchBox = (name: string, placeholder: string) => <SearchBox value={query} label={name}
     placeholder={placeholder} inputRef={page === "search" ? searchRef : undefined} onChange={(value) => updateParam("q", value)} />;
-  const studio = appearance.value.interfaceStyle === "studio";
   const albumLayout = studio ? "table" : "library";
   const searchResults = (kind: SearchKind, compact = false) => <SearchResults key={kind} kind={kind} query={query}
     sort={compact ? "plays" : sort} compact={compact} sourceID={settings.source_id} online={settings.online_artwork}
@@ -655,9 +656,9 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         {collectionStatus}
         {scopedRows && (scopedRows.length ? <>
           <section className={"profile-hero " + (page === "artist" ? "artist-profile" : "")}>
-            {page === "track" && !heroAlbum ?
+            {!studio && (page === "track" && !heroAlbum ?
               <div className="editable-artwork"><ArtworkImage title={title} large /></div> :
-              editableArtwork(page === "artist" ? "artist" : "album", heroAlbum?.title ?? title, heroAlbum?.listenID ?? scopedArtist, true)}
+              editableArtwork(page === "artist" ? "artist" : "album", heroAlbum?.title ?? title, heroAlbum?.listenID ?? scopedArtist, true))}
             <div>
               <h1>{title}</h1>
               <p className="profile-meta">{page === "track" ? <ArtistLinks names={scopedRows[0].artists} /> :
@@ -768,7 +769,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
             </button>;
           })}
         </div>}
-        {activity && <p className="chart-range">Select a day to see its listening history. Covers show the most played album.
+        {activity && <p className="chart-range">Select a day to see its listening history.{!studio && " Covers show the most played album."}
           {hasPartialDays && " * Partial imports and unscanned dates may have missing history."}</p>}
       </section>}
     </>}

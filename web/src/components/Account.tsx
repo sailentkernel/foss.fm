@@ -1,18 +1,20 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { avatarImage, send } from "../api/client";
 import type { Profile } from "../api/client";
 import type { Season } from "../themes";
 import { SeasonalAvatar } from "./SeasonalDecor";
 import { PageHeading } from "./Shell";
+import { StudioMode } from "./Preferences";
 
 export function useProfilePicture(profile: Profile) {
+  const studio = useContext(StudioMode);
   const [picture, setPicture] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
     let url = "";
     setPicture("");
-    if (profile.has_avatar) {
+    if (!studio && profile.has_avatar) {
       void avatarImage(controller.signal).then((blob) => {
         if (!controller.signal.aborted) {
           url = URL.createObjectURL(blob);
@@ -24,9 +26,9 @@ export function useProfilePicture(profile: Profile) {
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [profile.username, profile.avatar_version, profile.has_avatar]);
+  }, [studio, profile.username, profile.avatar_version, profile.has_avatar]);
 
-  return picture;
+  return studio ? "" : picture;
 }
 
 export function AccountSettings({ profile, onSignOut }: { profile: Profile; onSignOut: () => void }) {
@@ -59,6 +61,7 @@ export function AccountSettings({ profile, onSignOut }: { profile: Profile; onSi
 export function ListenerProfile({ profile, editing, onProfile, season }: {
   profile: Profile; editing: boolean; onProfile: (profile: Profile) => void; season?: Season;
 }) {
+  const studio = useContext(StudioMode);
   const picture = useProfilePicture(profile);
   return <>
     <PageHeading title={editing ? "Edit profile" : "View profile"}>
@@ -66,10 +69,10 @@ export function ListenerProfile({ profile, editing, onProfile, season }: {
     </PageHeading>
     <section className="listener-profile-card">
       <div className="account-details">
-        <SeasonalAvatar season={season}>
+        {!studio && <SeasonalAvatar season={season}>
           {picture ? <img className="profile-picture" src={picture} alt="Your profile picture" /> :
             <span className="profile-picture" aria-hidden="true">{profile.username.charAt(0).toUpperCase()}</span>}
-        </SeasonalAvatar>
+        </SeasonalAvatar>}
         <div><h2>{profile.username}</h2><p>Private profile</p></div>
       </div>
       {editing ? <ProfileEditor profile={profile} onProfile={onProfile} /> :

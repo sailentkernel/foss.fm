@@ -351,10 +351,14 @@ it("switches interface styles independently of the theme and remembers the choic
   expect(root.style.getPropertyValue("--bg")).toBe("#f3f8f6");
 });
 
-it("remembers Studio and renders the album collection as a table", async () => {
+it("remembers Studio and renders listening data without loading artwork", async () => {
   history.replaceState(null, "", "/#settings");
   localStorage.setItem(`viewer:${profile.username}:appearance`, JSON.stringify({ mode: "light" }));
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  const fetcher = vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    return json(path === "auth/session" ? { ...profile, has_avatar: true } : defaults[path]);
+  });
+  vi.stubGlobal("fetch", fetcher);
   const app = render(<App />);
   const style = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Interface style" });
   const root = document.documentElement;
@@ -366,6 +370,7 @@ it("remembers Studio and renders the album collection as a table", async () => {
   expect(root.style.getPropertyValue("--bg")).toBe("#f3f8f6");
 
   app.unmount();
+  fetcher.mockClear();
   history.replaceState(null, "", "/#overview");
   render(<App />);
   const table = within(await screen.findByRole("table", { name: "Albums" }));
@@ -374,6 +379,14 @@ it("remembers Studio and renders the album collection as a table", async () => {
   expect(table.getByRole("link", { name: "Night Index" }).getAttribute("href")).toMatch(/^#album\?/);
   expect(table.getByRole("link", { name: "Glass Harbor" })).toBeTruthy();
   expect(table.getByRole("cell", { name: "1" })).toBeTruthy();
+  expect(document.querySelector("img, .sleeve-fallback, .listener-picture, .seasonal-corners")).toBeNull();
+  expect(fetcher.mock.calls.map(([url]) => apiPath(url))).not.toContain("artwork/lookup");
+  expect(fetcher.mock.calls.map(([url]) => apiPath(url))).not.toContain("auth/avatar");
+
+  fireEvent.click(screen.getByRole("link", { name: "Labs" }));
+  const labs = await screen.findByRole("region", { name: "Listening experiments" });
+  expect(within(labs).getAllByRole("link")).toHaveLength(7);
+  expect(document.querySelector(".experiment-preview, .lab-feature-art")).toBeNull();
 
   fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
   expect((await screen.findByRole<HTMLSelectElement>("combobox", { name: "Interface style" })).value).toBe("studio");
