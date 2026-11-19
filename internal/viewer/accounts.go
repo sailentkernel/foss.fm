@@ -179,6 +179,15 @@ func (a *Accounts) SaveSettings(ctx context.Context, v *Viewer, id string, setti
 	return err
 }
 
+func (a *Accounts) SelectHistory(ctx context.Context, v *Viewer, id, kind string, now time.Time) error {
+	err := v.selectHistory(ctx, kind, func() error { return a.Store.ScheduleSettings(ctx, id, now) })
+	if err == nil && kind == "maloja" {
+		a.Wake(false)
+		a.Wake(true)
+	}
+	return err
+}
+
 func (a *Accounts) Wake(artwork bool) {
 	queue := a.wakeSync
 	if artwork {
@@ -250,7 +259,7 @@ func (a *Accounts) turn(job accounts.Job, art bool) {
 	defer release()
 	source, unpin := v.Active()
 	defer unpin()
-	if source == nil {
+	if source == nil || source.Sync == nil {
 		next = time.Now().Add(24 * time.Hour)
 		return
 	}

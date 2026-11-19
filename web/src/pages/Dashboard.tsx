@@ -15,6 +15,7 @@ import { AppearancePreferences, ArtworkPreferences, keep, NavigationPreferences,
 import type { AppearanceSettings } from "../components/Preferences";
 import { Icon, PageHeading, Shell } from "../components/Shell";
 import { SourceForm, SyncDetails } from "../components/SourceSettings";
+import { HistoryImportForm } from "../components/HistoryImport";
 import { albums, artists, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, topAlbumsByArtist, validZone } from "../model";
 import { useHistory } from "./useHistory";
 import { Labs, labDefinitions } from "../labs/Labs";
@@ -95,6 +96,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
 }) {
   const [{ page, params, experiment }, setRoute] = useState(readRoute);
   const studio = appearance.value.interfaceStyle === "studio";
+  const fileHistory = settings.source_kind === "files";
   const preferenceKey = "viewer:" + profile.username + ":";
   const [labPreferences, changeLabs] = useLabsPreferences(preferenceKey + "labs");
   const isLabs = page === "labs";
@@ -492,7 +494,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     pageClass={page + "-page"} footer={<>
       <button className="source-button" aria-haspopup="dialog" onClick={() => setSourceOpen(true)}>
         <span className="source-mark" data-error={!!syncError || sync?.state === "error"} aria-hidden="true" />
-        <span>Maloja source<small>{syncLive}</small></span>
+        <span>{fileHistory ? "File history" : "Maloja source"}<small>{syncLive}</small></span>
       </button>
       {settingsLink}
     </>}>
@@ -500,11 +502,12 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
       <PageHeading title="Preferences" />
       <div className="preferences">
         <AppearancePreferences appearance={appearance} />
-        <section className="settings-panel">
+        {(!fileHistory || !settings.has_maloja_source) && <section className="settings-panel">
           <h2>Listening source</h2>
           <p>Changing the server URL or source timezone selects a separate history.</p>
           <SourceForm settings={settings} onSaved={onSaved} />
-        </section>
+        </section>}
+        <HistoryImportForm settings={settings} onSaved={onSaved} account={profile.username} />
         <ArtworkPreferences appearance={appearance} />
         <NavigationPreferences appearance={appearance} />
         <section className="preference-section" aria-labelledby="labs-preferences">
@@ -513,12 +516,12 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
             onChange={event => changeLabs({ remember: event.target.checked })} />Remember Labs choices</label>
           <p>Save timeframes and display choices in this browser.</p>
         </section>
-        <section className="settings-panel">
+        {!fileHistory && <section className="settings-panel">
           <h2>Sync</h2>
           <p>Automatic sync runs every {settings.sync_interval_seconds >= 60
             ? `${fmt(settings.sync_interval_seconds / 60)} minutes` : `${fmt(settings.sync_interval_seconds)} seconds`} while Viewer is running.</p>
           {syncDetails()}
-        </section>
+        </section>}
         <section className="settings-panel">
           <h2>Time display</h2>
           {timeZoneForm()}
@@ -775,8 +778,10 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     </>}
 
     {sourceOpen && <Dialog title="Listening source" onClose={() => setSourceOpen(false)}>
-      <dl className="source-facts"><dt>Server</dt><dd>{settings.source_url}</dd><dt>Source timezone</dt><dd>{settings.source_timezone}</dd></dl>
-      {syncDetails()}
+      {fileHistory ? <p>Add more listening files in Preferences to update imported history.</p> : <>
+        <dl className="source-facts"><dt>Server</dt><dd>{settings.source_url}</dd><dt>Source timezone</dt><dd>{settings.source_timezone}</dd></dl>
+        {syncDetails()}
+      </>}
       <a className="settings-button" href="#settings" onClick={() => setSourceOpen(false)}>Open preferences</a>
     </Dialog>}
     {detail && rows && !editingArtwork && <Details day={detail} rows={rows} zone={zone}

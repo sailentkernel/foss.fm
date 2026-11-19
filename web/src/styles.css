@@ -891,6 +891,7 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 .setup-page { min-height: 100dvh; padding: clamp(20px, 6vw, 60px) 20px; }
 .setup-card { width: min(100%, 620px); margin: auto; padding: clamp(22px, 5vw, 40px); }
 .setup-card h1 { margin: 20px 0; }
+.setup-card > .settings-panel { margin-block: 0 24px; padding-block-end: 24px; border-block-end: 1px solid var(--line); }
 .setup-card > p { margin-top: 18px; }
 .profile-picture, .admin-avatar { font-family: inherit; }
 :where([data-interface-style="classic"]) .import-panel { margin: 24px 0; border-radius: 5px; background: var(--surface); padding: 20px; }

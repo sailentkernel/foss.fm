@@ -61,8 +61,10 @@ type Viewer struct {
 	transport http.RoundTripper
 	namespace string
 
-	mu     sync.RWMutex
-	active *Source
+	mu        sync.RWMutex
+	active    *Source
+	hasFiles  bool
+	hasMaloja bool
 }
 
 func Open(ctx context.Context, cfg config.Config, runWorkers bool) (*Viewer, error) {
@@ -93,36 +95,63 @@ func (v *Viewer) restore(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	v.hasMaloja = id != nil
+	selected, err := v.base.FilesSelected(ctx)
+	if err != nil {
+		return err
+	}
+	files, err := v.savedFileHistory(ctx)
+	if err != nil {
+		return err
+	}
+	v.hasFiles = files != nil
+	if selected && files != nil {
+		v.activateFiles(files)
+		return nil
+	}
+	if files != nil {
+		v.closeHistory(files)
+	}
 	if id == nil {
 		return v.bootstrap(ctx)
 	}
-	db, err := v.historyDB(ctx, *id)
+	db, settings, err := v.loadMaloja(ctx, *id)
 	if err != nil {
 		return err
+	}
+	if err = v.activate(db, settings); err != nil {
+		v.closeHistory(db)
+	}
+	return err
+}
+
+func (v *Viewer) loadMaloja(ctx context.Context, id store.SourceIdentity) (*store.Store, Settings, error) {
+	db, err := v.historyDB(ctx, id)
+	if err != nil {
+		return nil, Settings{}, err
 	}
 	saved, err := db.LoadSourceSettings(ctx)
 	if err == nil && saved == nil {
 		err = errors.New("the selected source's history database is missing its settings")
 	}
+	var settings Settings
 	if err == nil {
-		settings := v.savedSettings(*id, saved)
+		settings = v.savedSettings(id, saved)
 		if v.namespace != "" && settings.StartDate != nil {
 			// Retire the former date preference without changing the committed coverage.
 			settings.StartDate = nil
 			checkpoint, loadErr := db.LoadSyncCheckpoint(ctx)
 			err = loadErr
 			if err == nil {
-				err = db.SaveSource(ctx, *id, settings.storeSettings(), checkpoint.ImportStartAt)
+				err = db.SaveSource(ctx, id, settings.storeSettings(), checkpoint.ImportStartAt)
 			}
-		}
-		if err == nil {
-			err = v.activate(db, settings)
 		}
 	}
 	if err != nil {
 		v.closeHistory(db)
+		return nil, Settings{}, err
 	}
-	return err
+	return db, settings, nil
 }
 
 func (v *Viewer) bootstrap(ctx context.Context) error {
@@ -234,12 +263,8 @@ func (v *Viewer) Active() (*Source, func()) {
 }
 
 func (v *Viewer) CurrentSettings() (Settings, string) {
-	active, release := v.Active()
-	defer release()
-	if active == nil {
-		return v.environmentSettings(), ""
-	}
-	return active.Settings, active.ID
+	history := v.CurrentHistory()
+	return history.Settings, history.ID
 }
 
 func (v *Viewer) CheckReady(ctx context.Context) error { return v.base.CheckReady(ctx) }
@@ -288,20 +313,8 @@ func (v *Viewer) save(ctx context.Context, settings Settings, prepare func() err
 		return err
 	}
 	id := settings.identity()
-	if v.transport == nil {
-		v.mu.Lock()
-	} else {
-		wait, cancel := context.WithTimeout(ctx, 4*time.Second)
-		defer cancel()
-		ticker := time.NewTicker(20 * time.Millisecond)
-		defer ticker.Stop()
-		for !v.mu.TryLock() {
-			select {
-			case <-ticker.C:
-			case <-wait.Done():
-				return ErrSourceBusy
-			}
-		}
+	if err := v.lockSource(ctx); err != nil {
+		return err
 	}
 	defer v.mu.Unlock()
 	if prepare != nil {
@@ -331,6 +344,25 @@ func (v *Viewer) save(ctx context.Context, settings Settings, prepare func() err
 	}
 	v.stopActive()
 	return v.activate(db, settings)
+}
+
+func (v *Viewer) lockSource(ctx context.Context) error {
+	if v.transport == nil {
+		v.mu.Lock()
+		return nil
+	}
+	wait, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for !v.mu.TryLock() {
+		select {
+		case <-ticker.C:
+		case <-wait.Done():
+			return ErrSourceBusy
+		}
+	}
+	return nil
 }
 
 func (v *Viewer) updateSource(ctx context.Context, source *Source, settings Settings, def int64, requested *int64) error {
@@ -468,16 +500,21 @@ func (v *Viewer) activate(db *store.Store, settings Settings) error {
 	if err != nil {
 		return err
 	}
-	id := sourceID(settings.identity())
+	source := &Source{ID: v.accountSourceID(settings.identity()), DB: db, Settings: settings, client: v.malojaClient(base, settings.BasicAuth), zone: zone}
+	v.startSync(source)
+	v.startArtwork(source)
+	v.active = source
+	v.hasMaloja = true
+	return nil
+}
+
+func (v *Viewer) accountSourceID(identity store.SourceIdentity) string {
+	id := sourceID(identity)
 	if v.namespace != "" {
 		hash := sha256.Sum256([]byte(v.namespace + "\x00" + id))
 		id = hex.EncodeToString(hash[:])
 	}
-	source := &Source{ID: id, DB: db, Settings: settings, client: v.malojaClient(base, settings.BasicAuth), zone: zone}
-	v.startSync(source)
-	v.startArtwork(source)
-	v.active = source
-	return nil
+	return id
 }
 
 func (v *Viewer) malojaClient(base *url.URL, auth *maloja.Credentials) *maloja.Client {

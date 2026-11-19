@@ -16,6 +16,14 @@ type settingsResponse struct {
 	viewer.Settings
 	Configured bool   `json:"configured"`
 	SourceID   string `json:"source_id"`
+	SourceKind string `json:"source_kind,omitempty"`
+	HasFiles   bool   `json:"has_file_history"`
+	HasMaloja  bool   `json:"has_maloja_source"`
+}
+
+func currentSettings(v *viewer.Viewer) settingsResponse {
+	current := v.CurrentHistory()
+	return settingsResponse{current.Settings, current.ID != "", current.ID, current.Kind, current.HasFiles, current.HasMaloja}
 }
 
 func (a api) getSettings(w http.ResponseWriter, _ *http.Request, _ url.Values) {
@@ -23,8 +31,7 @@ func (a api) getSettings(w http.ResponseWriter, _ *http.Request, _ url.Values) {
 		unavailable(w)
 		return
 	}
-	settings, id := a.viewer.CurrentSettings()
-	writeJSON(w, http.StatusOK, settingsResponse{settings, id != "", id})
+	writeJSON(w, http.StatusOK, currentSettings(a.viewer))
 }
 
 type settingsInput struct {

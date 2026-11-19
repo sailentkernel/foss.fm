@@ -4,6 +4,7 @@ import type { Profile, Settings, SyncStatus } from "./api/client";
 import { AccountSettings, ListenerProfile } from "./components/Account";
 import { SignIn } from "./components/Auth";
 import { ErrorPage, isPageError, LoadFailure } from "./components/ErrorPage";
+import { HistoryImportForm } from "./components/HistoryImport";
 import { StudioMode, useAppearance } from "./components/Preferences";
 import type { AppearanceSettings } from "./components/Preferences";
 import { SourceForm } from "./components/SourceSettings";
@@ -186,6 +187,7 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
               <a className="text-link" href="#overview">Back to setup</a></> : settings ? (
             <>
               <h1>Connect your listening source</h1>
+              <HistoryImportForm settings={settings} onSaved={saved} account={profile.username} />
               <SourceForm settings={settings} onSaved={saved} />
               {profile.is_admin && <a className="settings-link" href="/admin">Administration</a>}
               <div className="setup-account"><AccountSettings profile={profile} onSignOut={onSignOut} /></div>

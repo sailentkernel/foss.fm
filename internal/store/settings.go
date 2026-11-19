@@ -35,9 +35,24 @@ func sourceIdentity(ctx context.Context, db rowReader, query string) (*SourceIde
 }
 
 func (s *Store) SelectSource(ctx context.Context, id SourceIdentity) error {
-	return s.exec(ctx, `
-		INSERT INTO active_source (id, source_url, source_timezone) VALUES (1, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET source_url = excluded.source_url, source_timezone = excluded.source_timezone`, id.URL, id.Timezone)
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO active_source (id, source_url, source_timezone) VALUES (1, ?, ?)
+			ON CONFLICT (id) DO UPDATE SET source_url = excluded.source_url, source_timezone = excluded.source_timezone`, id.URL, id.Timezone); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM file_history_selected WHERE id = 1")
+		return err
+	})
+}
+
+func (s *Store) FilesSelected(ctx context.Context) (selected bool, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM file_history_selected WHERE id = 1)").Scan(&selected)
+	return
+}
+
+func (s *Store) SelectFiles(ctx context.Context) error {
+	return s.exec(ctx, "INSERT INTO file_history_selected (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
 }
 
 func (s *Store) LoadSourceSettings(ctx context.Context) (*SourceSettings, error) {

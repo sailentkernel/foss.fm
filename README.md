@@ -1,7 +1,7 @@
 # Viewer
 
-Viewer is a self-hosted dashboard for your [Maloja](https://github.com/krateng/maloja)
-listening history. Search your artists, albums, and songs, see how your listening
+Viewer is a self-hosted dashboard for [Maloja](https://github.com/krateng/maloja)
+and imported listening history. Search your artists, albums, and songs, see how your listening
 changes over time, and explore your collection in Labs.
 
 [Set up Viewer](#set-up-viewer) · [Change the look](#change-the-look) ·
@@ -27,8 +27,9 @@ album covers. Your choices are saved on this device for your Viewer account.
 
 Run `docker compose up --build` and open Viewer at
 [localhost:8080](http://localhost:8080). Choose Create an account, then enter
-the Maloja URL reachable from Viewer and the source timezone. Test connection
-checks Maloja's readiness and scrobbles API. Empty histories pass the check.
+the Maloja URL reachable from Viewer and the source timezone, or import
+listening history files. Test connection checks Maloja's readiness and
+scrobbles API. Empty Maloja histories pass the check.
 
 New user passwords must be at least 8 characters. Use View profile to
 open your private profile and Edit profile to update your bio or picture.
@@ -53,6 +54,19 @@ Keep that entire directory, including its account database and history files,
 when backing up a stopped Viewer process. Protect the volume and backups
 because they contain session verifiers, listening history, and the Maloja
 credentials that Viewer needs to make upstream requests.
+
+### Import listening history files
+
+Use Import listening history on the setup screen or in Preferences. Select a
+Last.fm scrobbles CSV, Spotify streaming history JSON files, or a Spotify export
+ZIP. Both Spotify's regular and Extended Streaming History exports are supported.
+Select Import files, then Open imported history to view the library.
+
+Each file is limited to 48 MiB. Imports add plays to the same library for your
+Viewer account. Uploading the same file again skips plays already imported.
+If you recorded the same listen in Spotify and Last.fm, both plays can appear.
+Use Switch to Maloja in Preferences to return to your connected server and
+resume its scheduled sync.
 
 ### Administration
 
