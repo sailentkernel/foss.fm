@@ -15,7 +15,7 @@ import { AppearancePreferences, ArtworkPreferences, keep, NavigationPreferences,
 import type { AppearanceSettings } from "../components/Preferences";
 import { Icon, PageHeading, Shell } from "../components/Shell";
 import { SourceForm, SyncDetails } from "../components/SourceSettings";
-import { albums, artists, connections, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, validZone } from "../model";
+import { albums, artists, connections, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, topAlbumsByArtist, validZone } from "../model";
 import { useHistory } from "./useHistory";
 import { Labs, labDefinitions } from "../labs/Labs";
 import { albums as labAlbums, monthsBefore, observedStreak } from "../labs/model";
@@ -324,8 +324,11 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     if (page === "albums") return albums(rows ?? []).sort((a, b) => b.plays - a.plays);
     return [];
   }, [page, profileAlbums, profileCounts, rows]);
-  const artistList = useMemo(() => page === "artists" ? artists(rows ?? [])
-    .map((artist) => ({ name: artist.name, plays: artist.plays, tracks: artist.songs.length })) : [], [page, rows]);
+  const artistList = useMemo(() => {
+    if (page !== "artists" || !rows) return [];
+    const covers = topAlbumsByArtist(rows);
+    return artists(rows).map(({ name, plays, songs }) => ({ name, plays, tracks: songs.length, cover: covers.get(name) ?? null }));
+  }, [page, rows]);
   const trackList = useMemo(() => page === "artist" || page === "album"
     ? rankedTracks(profileRows).slice(0, 5) : [], [page, profileRows]);
   const displayedAlbums = albumList.slice(0, limit);
@@ -334,6 +337,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
 
   const albumIDs = [...new Set([
     ...shelf.map((album) => album.listenID), ...displayedAlbums.map((album) => album.listenID),
+    ...displayedArtists.flatMap(({ cover }) => cover ? [cover.listenID] : []),
     ...feedRows.filter((row) => row.album).map((row) => row.id),
     ...trackList.slice(0, limit).filter(({ row }) => row.album).map(({ row }) => row.id),
     ...(detail ? (byDay.get(detail) ?? []).slice(0, 8) : profileRows.slice(0, 5)).filter((row) => row.album).map((row) => row.id),
@@ -344,7 +348,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
     ...labRecords.slice(0, 6).map(album => album.reference), ...labAlbumSelection,
   ])];
   const artistNames = [...new Set([
-    ...rankings.map((artist) => artist.artist), ...displayedArtists.map((artist) => artist.name),
+    ...rankings.map((artist) => artist.artist),
     ...otherArtists.slice(0, limit).map((artist) => artist.name),
     ...(activeArtist ? [activeArtist.name] : []), ...(page === "artist" && scopedArtist ? [scopedArtist] : []),
     ...labArtists.map(artist => artist.name),

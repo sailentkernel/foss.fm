@@ -713,7 +713,8 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
   display:block; width:100%; height:auto; aspect-ratio:1; object-fit:cover;
   clip-path:var(--album-artwork-mask, var(--padded-square-mask));
 }
-.artist-artwork:is(.artwork-image,.sleeve-fallback) {
+.artist-artwork:is(.artwork-image,.sleeve-fallback),
+.artist-tile > :is(.artwork-image,.sleeve-fallback) {
   clip-path:var(--artist-artwork-mask, var(--padded-square-mask));
 }
 .sleeve-fallback {

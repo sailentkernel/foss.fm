@@ -130,6 +130,19 @@ export function topAlbum(rows: Listen[]) {
     binary(JSON.stringify(a.artists), JSON.stringify(b.artists)) || binary(a.key, b.key))[0] ?? null;
 }
 
+export function topAlbumsByArtist(rows: Listen[]) {
+  const byArtist = new Map<string, Listen[]>();
+  for (const row of rows) {
+    if (row.album === null) continue;
+    for (const artist of row.artists) {
+      const plays = byArtist.get(artist);
+      if (plays) plays.push(row);
+      else byArtist.set(artist, [row]);
+    }
+  }
+  return new Map([...byArtist].map(([artist, plays]) => [artist, topAlbum(plays)]));
+}
+
 export function rankedTracks(rows: Listen[]) {
   const result = new Map<string, { row: Listen; plays: number }>();
   for (const row of rows) {

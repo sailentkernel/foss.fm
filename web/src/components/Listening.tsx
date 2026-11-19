@@ -55,20 +55,24 @@ export function AlbumShelf({ albums, artwork, library = false, showCounts = true
 }
 
 export function ArtistCards({ entries, artwork, list = false }: {
-  entries: { name: string; plays: number; tracks?: number }[];
+  entries: { name: string; plays: number; tracks?: number; cover?: Album | null }[];
   artwork: ArtworkBatch;
   list?: boolean;
 }) {
   return <div className={list ? "artist-ranking" : "artist-grid"}>
-    {entries.map(({ name, plays, tracks }, index) => <div className="artist-card" key={name}>
-      <a href={artistLink(name)} className={list ? "rotation-row" : "artist-tile"} title={name}>
-        {list && <span className="rank-number">{index + 1}</span>}
-        <ArtworkImage kind="artist" title={name} item={artwork.artists[name]} />
-        <strong>{name}</strong>
-        <small>{fmt(plays)} plays{tracks === undefined ? "" : ` across ${fmt(tracks)} tracks`}</small>
-      </a>
-      <PhotoCredit item={artwork.artists[name]} />
-    </div>)}
+    {entries.map(({ name, plays, tracks, cover }, index) => {
+      const photo = cover === undefined ? artwork.artists[name] : undefined;
+      return <div className="artist-card" key={name}>
+        <a href={artistLink(name)} className={list ? "rotation-row" : "artist-tile"} title={name}>
+          {list && <span className="rank-number">{index + 1}</span>}
+          <ArtworkImage kind={cover ? "album" : "artist"} title={cover?.title ?? name}
+            item={cover ? artwork.albums[cover.listenID] : photo} />
+          <strong>{name}</strong>
+          <small>{fmt(plays)} plays{tracks === undefined ? "" : ` across ${fmt(tracks)} tracks`}</small>
+        </a>
+        <PhotoCredit item={photo} />
+      </div>;
+    })}
   </div>;
 }
 
