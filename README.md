@@ -9,10 +9,10 @@ changes over time, and explore your collection in Labs.
 
 ## Change the look
 
-Go to Preferences → Appearance → Interface style to switch between Material You
-and Classic. Material You is the default and uses rounded controls and a bottom
-navigation bar on smaller screens with the default navigation layout. Classic
-restores the original Viewer look. The interface is still being refined.
+Go to Preferences → Appearance → Interface style to choose Material You,
+Studio, or Classic. Material You is the default and uses rounded controls.
+Studio uses a compact sidebar, square-edged controls, and album tables.
+Classic restores the original Viewer look.
 
 ![Appearance preferences in Material You, with a light palette and rounded controls](docs/images/preferences-material-you.webp)
 

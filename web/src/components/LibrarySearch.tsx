@@ -2,13 +2,15 @@ import { useEffect, useState } from "react";
 import { get } from "../api/client";
 import type { LibraryPage } from "../api/client";
 import { useArtwork } from "./Artwork";
-import { AlbumShelf, ArtistCards, EmptyState, SectionHeading, TrackRanks } from "./Listening";
+import { AlbumCollection, ArtistCards, EmptyState, SectionHeading, TrackRanks } from "./Listening";
+import type { AlbumLayout } from "./Listening";
 
 export const searchKinds = { artists: "Artists", albums: "Albums", tracks: "Songs" } as const;
 export type SearchKind = keyof typeof searchKinds;
 
-export function SearchResults({ kind, query, sort, sourceID, online, revision, compact = false }: {
+export function SearchResults({ kind, query, sort, sourceID, online, revision, compact = false, albumLayout = "library" }: {
   kind: SearchKind; query: string; sort: string; sourceID: string; online: boolean; revision?: number; compact?: boolean;
+  albumLayout?: AlbumLayout;
 }) {
   const needle = query.trim();
   const key = JSON.stringify([needle, sort, kind, revision]);
@@ -63,7 +65,7 @@ export function SearchResults({ kind, query, sort, sourceID, online, revision, c
     {!data && <p className="notice" role="status">Searching {searchKinds[kind].toLowerCase()}…</p>}
     {data?.result && (items.length ? <>
       {kind === "artists" && <ArtistCards entries={items} artwork={batch} list={compact} />}
-      {kind === "albums" && <AlbumShelf library artwork={batch} albums={items.map(item => ({
+      {kind === "albums" && <AlbumCollection layout={albumLayout} artwork={batch} albums={items.map(item => ({
         key: JSON.stringify(item.release_mbid ? [item.release_mbid] : [item.name, item.artists ?? []]),
         title: item.name, artists: item.artists ?? [], plays: item.plays, listenID: item.listen_id!,
       }))} />}

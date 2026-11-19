@@ -351,6 +351,36 @@ it("switches interface styles independently of the theme and remembers the choic
   expect(root.style.getPropertyValue("--bg")).toBe("#f3f8f6");
 });
 
+it("remembers Studio and renders the album collection as a table", async () => {
+  history.replaceState(null, "", "/#settings");
+  localStorage.setItem(`viewer:${profile.username}:appearance`, JSON.stringify({ mode: "light" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  const app = render(<App />);
+  const style = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Interface style" });
+  const root = document.documentElement;
+
+  fireEvent.change(style, { target: { value: "studio" } });
+  expect(root.hasAttribute("data-studio")).toBe(true);
+  expect(root.style.getPropertyValue("--bg")).toBe("#f2f5f7");
+  fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), { target: { value: "christmas" } });
+  expect(root.style.getPropertyValue("--bg")).toBe("#f3f8f6");
+
+  app.unmount();
+  history.replaceState(null, "", "/#overview");
+  render(<App />);
+  const table = within(await screen.findByRole("table", { name: "Albums" }));
+  expect(root.hasAttribute("data-studio")).toBe(true);
+  expect(table.getByRole("columnheader", { name: "Plays" })).toBeTruthy();
+  expect(table.getByRole("link", { name: "Night Index" }).getAttribute("href")).toMatch(/^#album\?/);
+  expect(table.getByRole("link", { name: "Glass Harbor" })).toBeTruthy();
+  expect(table.getByRole("cell", { name: "1" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
+  expect((await screen.findByRole<HTMLSelectElement>("combobox", { name: "Interface style" })).value).toBe("studio");
+  fireEvent.click(screen.getByRole("button", { name: "Reset appearance" }));
+  expect(root.hasAttribute("data-studio")).toBe(false);
+});
+
 it("shows the listener's profile header and puts all seven tools inside Labs", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
   render(<App />);

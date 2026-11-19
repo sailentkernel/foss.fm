@@ -6,7 +6,7 @@ import { AccountSettings, ListenerProfile } from "../components/Account";
 import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "../components/Artwork";
 import { ArtistList, Details, Dialog, missingTime } from "../components/Details";
 import {
-  AlbumShelf, ArtistCards, ArtistLinks, DailyChart, EmptyState, ListenTable, SearchBox, SectionHeading, TrackRanks,
+  AlbumCollection, ArtistCards, ArtistLinks, DailyChart, EmptyState, ListenTable, SearchBox, SectionHeading, TrackRanks,
   albumLink, artistLink, fmt, historyLink,
 } from "../components/Listening";
 import { SearchResults, searchKinds } from "../components/LibrarySearch";
@@ -460,8 +460,11 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
   </div>;
   const searchBox = (name: string, placeholder: string) => <SearchBox value={query} label={name}
     placeholder={placeholder} inputRef={page === "search" ? searchRef : undefined} onChange={(value) => updateParam("q", value)} />;
+  const studio = appearance.value.interfaceStyle === "studio";
+  const albumLayout = studio ? "table" : "library";
   const searchResults = (kind: SearchKind, compact = false) => <SearchResults key={kind} kind={kind} query={query}
-    sort={compact ? "plays" : sort} compact={compact} sourceID={settings.source_id} online={settings.online_artwork} revision={revision} />;
+    sort={compact ? "plays" : sort} compact={compact} sourceID={settings.source_id} online={settings.online_artwork}
+    revision={revision} albumLayout={albumLayout} />;
   const profileHistory = page === "artist" ? { artist: scopedArtist }
     : page === "album" ? { album: scopedAlbum, title } : { track: scopedTrack, title };
   const listNotice = (message: string, action = retry) => <p className="notice" role="alert">{message} <button className="text-link" onClick={action}>Retry</button></p>;
@@ -559,7 +562,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         {summary && <OverviewSummary totals={summary} unit={unit} timeAction={timeAction} onToggleTime={toggleTime} />}
         <section className="overview-albums" data-compact={shelf.length < 3 || undefined}>
           <SectionHeading title="Recently played albums"><a className="text-link" href="#albums">View all albums</a></SectionHeading>
-          {shelf.length ? <AlbumShelf albums={shelf} artwork={artwork.batch} /> :
+          {shelf.length ? <AlbumCollection albums={shelf} artwork={artwork.batch} layout={studio ? "table" : "shelf"} /> :
             rowsError ? listNotice(rowsError) : !rows ? <p className="notice" role="status">Loading albums…</p> :
               <EmptyState title="No albums in this period"><p>Albums appear here when they’re included in your imported plays.</p></EmptyState>}
         </section>
@@ -643,7 +646,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
         {hasWindow && collectionStatus}
         {rows && (page === "artists" ? artistList.length
           ? <ArtistCards entries={displayedArtists} artwork={artwork.batch} /> : <EmptyState title="No artists in this period" />
-          : albumList.length ? <AlbumShelf albums={displayedAlbums} artwork={artwork.batch} library /> : <EmptyState title="No albums in this period" />)}
+          : albumList.length ? <AlbumCollection albums={displayedAlbums} artwork={artwork.batch} layout={albumLayout} /> : <EmptyState title="No albums in this period" />)}
         {Math.max(albumList.length, artistList.length) > limit &&
           <button className="settings-button load-more" onClick={() => setLimit((value) => value + 24)}>Load more</button>}
       </section>}
@@ -672,7 +675,7 @@ export default function Dashboard({ settings, onSaved, sync, syncError, refreshS
           </section>
           <div className={page === "artist" ? "profile-columns" : ""}>
             {page !== "album" && <section><SectionHeading title="Albums" />
-              {displayedAlbums.length ? <AlbumShelf albums={displayedAlbums} artwork={artwork.batch} library /> : <EmptyState title="No album metadata" />}
+              {displayedAlbums.length ? <AlbumCollection albums={displayedAlbums} artwork={artwork.batch} layout={albumLayout} /> : <EmptyState title="No album metadata" />}
               {albumList.length > limit && <button className="settings-button load-more" onClick={() => setLimit((value) => value + 24)}>Load more albums</button>}
             </section>}
             {page !== "track" && <section><SectionHeading title="Most played tracks"><span className="chart-range">{periodLabel}</span></SectionHeading>

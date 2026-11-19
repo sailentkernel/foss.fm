@@ -39,10 +39,27 @@ export function ArtistLinks({ names }: { names: string[] }) {
   return <>{names.map((name, i) => <span key={name}>{i > 0 && " · "}<a href={artistLink(name)}>{name}</a></span>)}</>;
 }
 
-export function AlbumShelf({ albums, artwork, library = false, showCounts = true }: {
-  albums: Album[]; artwork: ArtworkBatch; library?: boolean; showCounts?: boolean;
+export type AlbumLayout = "shelf" | "library" | "table";
+
+export function AlbumCollection({ albums, artwork, layout = "shelf", showCounts = true }: {
+  albums: Album[]; artwork: ArtworkBatch; layout?: AlbumLayout; showCounts?: boolean;
 }) {
-  return <div className={library ? "album-library" : "album-shelf"}>
+  if (layout === "table") return <table className="studio-albums">
+    <caption className="sr-only">Albums</caption>
+    <thead><tr><th scope="col">Album</th><th scope="col">Artist</th>{showCounts && <th scope="col">Plays</th>}</tr></thead>
+    <tbody>{albums.map((album) => <tr key={album.key}>
+      <td><a className="studio-album-link" href={albumLink(album.key, album.title)}>
+        <span className="studio-album-cover" aria-hidden="true">
+          <ArtworkImage title={album.title} item={artwork.albums[album.listenID]} />
+        </span>
+        <span>{album.title}</span>
+      </a></td>
+      <td><ArtistLinks names={album.artists} /></td>
+      {showCounts && <td className="studio-album-plays">{fmt(album.plays)}</td>}
+    </tr>)}</tbody>
+  </table>;
+
+  return <div className={layout === "library" ? "album-library" : "album-shelf"}>
     {albums.map((album) => <article className="album-card" key={album.key}>
       <a className="sleeve" href={albumLink(album.key, album.title)} aria-label={album.title + " album"}>
         <ArtworkImage title={album.title} item={artwork.albums[album.listenID]} />
