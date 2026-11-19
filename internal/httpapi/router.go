@@ -77,6 +77,8 @@ func (a api) handler(assets http.Handler) http.Handler {
 		"/api/v1/artwork/image":    {"GET": {"source_id key revision", api.artworkImage, true}},
 	}
 	if a.accounts != nil {
+		routes["/api/v1/history/import"] = map[string]endpoint{"POST": {"format", api.importHistory, false}}
+		routes["/api/v1/history/source"] = map[string]endpoint{"PUT": {"", api.selectHistory, false}}
 		routes["/api/v1/library/artist-genres"] = map[string]endpoint{"POST": {"", api.artistGenres, true}}
 		routes["/api/v1/auth/login"] = map[string]endpoint{"POST": {"", api.login, false}}
 		routes["/api/v1/auth/register"] = map[string]endpoint{"POST": {"", api.register, false}}
@@ -202,7 +204,10 @@ func (a api) handler(assets http.Handler) http.Handler {
 				writeError(w, http.StatusConflict, "setup_required", "Set up a listening source first.")
 				return
 			}
-			target.source, target.db, target.worker = source, source.DB, source.Sync
+			target.source, target.db = source, source.DB
+			if source.Sync != nil {
+				target.worker = source.Sync
+			}
 		}
 		route.handle(target, w, r, query)
 	})

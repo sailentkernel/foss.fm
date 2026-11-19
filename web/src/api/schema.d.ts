@@ -377,6 +377,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/history/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import a file into the signed-in account's separate file history */
+        post: operations["importHistory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Open the imported library or return to the last configured Maloja source */
+        put: operations["selectHistorySource"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -592,6 +626,10 @@ export interface components {
             configured: boolean;
             /** @description Stable source identifier, or an empty string before setup. */
             source_id: string;
+            /** @enum {string} */
+            source_kind?: "files" | "maloja";
+            has_file_history?: boolean;
+            has_maloja_source?: boolean;
             source_url: string;
             source_timezone: string;
             /** Format: date */
@@ -600,6 +638,12 @@ export interface components {
             /** @default 600 */
             sync_interval_seconds: number;
             has_basic_auth: boolean;
+        };
+        HistoryImport: {
+            added: number;
+            duplicates: number;
+            skipped: number;
+            settings: components["schemas"]["Settings"];
         };
         SourceID: string;
         ArtworkKey: string;
@@ -1701,6 +1745,72 @@ export interface operations {
             };
             400: components["responses"]["InvalidQuery"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    importHistory: {
+        parameters: {
+            query: {
+                format: "lastfm" | "spotify" | "spotify_zip";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Counts for a committed file. A repeated import does not add the same occurrences again. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryImport"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            /** @description The upload exceeds 48 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    selectHistorySource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    source: "files" | "maloja";
+                };
+            };
+        };
+        responses: {
+            /** @description Settings for the selected history. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
             503: components["responses"]["StoreUnavailable"];
         };
     };

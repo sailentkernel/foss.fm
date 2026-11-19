@@ -67,7 +67,7 @@ func (a api) syncStatus(w http.ResponseWriter, r *http.Request, _ url.Values) {
 		LastSuccessAt:   nullableInstant(checkpoint.LastSuccessAt),
 		RetryAt:         nullableInstant(snapshot.RetryAt),
 	}
-	if a.accounts != nil {
+	if a.accounts != nil && a.source != nil && a.source.Sync != nil {
 		manual, retry, err := a.accounts.Store.SyncSchedule(r.Context(), a.profile.ID)
 		if err != nil {
 			unavailable(w)
@@ -111,6 +111,10 @@ func (a api) syncStatus(w http.ResponseWriter, r *http.Request, _ url.Values) {
 
 func (a api) runSync(w http.ResponseWriter, r *http.Request, _ url.Values) {
 	if !readJSON(w, r, 1024, &struct{}{}) {
+		return
+	}
+	if a.source != nil && a.source.Sync == nil {
+		writeError(w, http.StatusConflict, "file_history", "Add another file in Preferences to update imported history.")
 		return
 	}
 	var accepted bool

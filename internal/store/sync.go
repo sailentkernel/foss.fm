@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -123,35 +124,61 @@ func commitWindow(ctx context.Context, tx *sql.Tx, w Window, rows []ListenInput,
 }
 
 func insertListens(ctx context.Context, tx *sql.Tx, w Window, rows []ListenInput) error {
-	listen, err := tx.PrepareContext(ctx, `
-		INSERT INTO listens (id, played_at_epoch, title, artists_json, album, duration_seconds, album_artists_json, release_mbid, track_length_seconds)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return err
-	}
-	defer listen.Close()
-	credit, err := tx.PrepareContext(ctx, "INSERT INTO listen_artists (listen_id, artist) VALUES (?, ?)")
-	if err != nil {
-		return err
-	}
-	defer credit.Close()
-	occurrences := make(map[string]int, len(rows))
 	for _, row := range rows {
 		if row.PlayedAtUnix < w.Start || row.PlayedAtUnix >= w.End {
 			return errors.New("listen is outside the commit window")
 		}
+	}
+	_, err := insertListenRows(ctx, tx, rows, "")
+	return err
+}
+
+func insertListenRows(ctx context.Context, tx *sql.Tx, rows []ListenInput, service string) (int, error) {
+	statement := `
+		INSERT INTO listens (id, played_at_epoch, title, artists_json, album, duration_seconds, album_artists_json, release_mbid, track_length_seconds)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	if service != "" {
+		statement += " ON CONFLICT (id) DO NOTHING"
+	}
+	listen, err := tx.PrepareContext(ctx, statement)
+	if err != nil {
+		return 0, err
+	}
+	defer listen.Close()
+	credit, err := tx.PrepareContext(ctx, "INSERT INTO listen_artists (listen_id, artist) VALUES (?, ?)")
+	if err != nil {
+		return 0, err
+	}
+	defer credit.Close()
+	occurrences := make(map[string]int, len(rows))
+	added := 0
+	for _, row := range rows {
 		key := row.Identity()
+		if service != "" {
+			key = fmt.Sprintf("%x", sha256.Sum256([]byte(service+"\x00"+key)))
+		}
 		occurrences[key]++
 		id := fmt.Sprintf("%s.%d", key, occurrences[key])
-		if _, err := listen.ExecContext(ctx, id, row.PlayedAtUnix, row.Title, string(jsonTuple(row.Artists)), row.Album, row.DurationSeconds,
-			string(jsonTuple(row.AlbumArtists)), row.ReleaseMBID, row.TrackLengthSeconds); err != nil {
-			return err
+		result, err := listen.ExecContext(ctx, id, row.PlayedAtUnix, row.Title, string(jsonTuple(row.Artists)), row.Album, row.DurationSeconds,
+			string(jsonTuple(row.AlbumArtists)), row.ReleaseMBID, row.TrackLengthSeconds)
+		if err != nil {
+			return 0, err
+		}
+		if service != "" {
+			count, err := result.RowsAffected()
+			if err != nil {
+				return 0, err
+			}
+			if count == 0 {
+				continue
+			}
 		}
 		for _, artist := range row.Artists {
 			if _, err := credit.ExecContext(ctx, id, artist); err != nil {
-				return err
+				return 0, err
 			}
 		}
+		added++
 	}
-	return nil
+	return added, nil
 }

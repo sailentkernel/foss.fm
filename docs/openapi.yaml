@@ -695,6 +695,61 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/history/import:
+    post:
+      operationId: importHistory
+      summary: Import a file into the signed-in account's separate file history
+      parameters:
+        - in: query
+          name: format
+          required: true
+          schema:
+            type: string
+            enum: [lastfm, spotify, spotify_zip]
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Counts for a committed file. A repeated import does not add the same occurrences again.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HistoryImport'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '413':
+          description: The upload exceeds 48 MiB.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/history/source:
+    put:
+      operationId: selectHistorySource
+      summary: Open the imported library or return to the last configured Maloja source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source]
+              properties:
+                source: {type: string, enum: [files, maloja]}
+      responses:
+        '200':
+          description: Settings for the selected history.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
   /api/v1/settings:
     get:
       operationId: getSettings
@@ -1233,12 +1288,24 @@ components:
         source_id:
           type: string
           description: Stable source identifier, or an empty string before setup.
+        source_kind: {type: string, enum: [files, maloja]}
+        has_file_history: {type: boolean}
+        has_maloja_source: {type: boolean}
         source_url: {type: string}
         source_timezone: {type: string}
         import_start_date: {type: string, format: date, nullable: true}
         online_artwork: {type: boolean}
         sync_interval_seconds: {type: integer, minimum: 60, maximum: 86400, default: 600}
         has_basic_auth: {type: boolean}
+    HistoryImport:
+      type: object
+      additionalProperties: false
+      required: [added, duplicates, skipped, settings]
+      properties:
+        added: {type: integer, minimum: 0}
+        duplicates: {type: integer, minimum: 0}
+        skipped: {type: integer, minimum: 0}
+        settings: {$ref: '#/components/schemas/Settings'}
     SourceID:
       type: string
       pattern: '^[a-f0-9]{64}$'

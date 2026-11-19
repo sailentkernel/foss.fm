@@ -65,7 +65,7 @@ func run(ctx context.Context, args []string) error {
 		defer release()
 		source, unpin := v.Active()
 		defer unpin()
-		if source == nil {
+		if source == nil || source.Sync == nil {
 			return errors.New("configure a Maloja source before running rescan")
 		}
 		if err := source.Sync.Rescan(ctx, dates.start, dates.end); err != nil {

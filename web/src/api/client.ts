@@ -36,6 +36,7 @@ export type Comparison = components["schemas"]["Comparison"];
 export type SyncStatus = components["schemas"]["SyncStatus"];
 export type History = components["schemas"]["HistoryPage"];
 export type Settings = components["schemas"]["Settings"];
+export type HistoryImport = components["schemas"]["HistoryImport"];
 export type SettingsInput = components["schemas"]["SettingsInput"];
 export type ArtworkBatch = components["schemas"]["ArtworkBatch"];
 export type ArtworkItem = components["schemas"]["ArtworkItem"];
@@ -93,6 +94,17 @@ export async function avatarImage(signal: AbortSignal) {
   checkSession(response, account);
   if (!response.ok) await json(response);
   return response.blob();
+}
+
+export async function importHistory(file: File, format: "lastfm" | "spotify" | "spotify_zip", account: string, signal: AbortSignal) {
+  const headers = requestHeaders(account);
+  headers.set("Content-Type", "application/octet-stream");
+  const query = new URLSearchParams({ format });
+  const response = await fetch("/api/v1/history/import?" + query, {
+    method: "POST", headers, credentials: "same-origin", body: file, signal,
+  });
+  checkSession(response, account);
+  return json<HistoryImport>(response);
 }
 
 async function json<T>(response: Response): Promise<T> {
