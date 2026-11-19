@@ -12,10 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/accounts"
-	"github.com/sailentkernel/maloja-viewer/internal/maloja"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
-	"github.com/sailentkernel/maloja-viewer/internal/viewer"
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/viewer"
 )
 
 const testPassword = "only a synthetic test passphrase"
@@ -84,7 +82,7 @@ func cookieFrom(t *testing.T, response *httptest.ResponseRecorder) *http.Cookie 
 func TestAccountSessionLifecycle(t *testing.T) {
 	now := time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC)
 	_, h := accountHandler(t, &now)
-	for _, path := range []string{"/settings", "/auth/session", "/listens/recent", "/stats/overview", "/sync/status", "/artwork/image", "/auth/avatar"} {
+	for _, path := range []string{"/settings", "/auth/session", "/listens/recent", "/stats/overview", "/history/status", "/artwork/image", "/auth/avatar"} {
 		accountRequest(t, h, "GET", path, nil, nil, nil, 401)
 	}
 	foreign := func(r *http.Request) { r.Header.Set("Origin", "http://viewer.example") }
@@ -136,16 +134,11 @@ func TestAccountSessionLifecycle(t *testing.T) {
 
 func TestAccountHistoryAndAvatarIsolation(t *testing.T) {
 	now := time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC)
-	app, h := accountHandler(t, &now)
+	_, h := accountHandler(t, &now)
 	alex := cookieFrom(t, accountRequest(t, h, "POST", "/auth/register", credentialsFor("alex"), nil, nil, 201))
 	sam := cookieFrom(t, accountRequest(t, h, "POST", "/auth/register", credentialsFor("sam"), nil, nil, 201))
-	start := "2026-11-16"
-	firstInterval, secondInterval := 300, 3600
-	settings := settingsInput{URL: "https://synthetic-music.example", Timezone: "UTC", StartDate: &start, SyncInterval: &firstInterval,
-		BasicAuth: &maloja.Credentials{Username: "synthetic-upstream-user", Password: "synthetic-upstream-secret"}}
-	first := accountRequest(t, h, "PUT", "/settings", settings, alex, nil, 200)
-	settings.SyncInterval, settings.BasicAuth = &secondInterval, nil
-	second := accountRequest(t, h, "PUT", "/settings", settings, sam, nil, 200)
+	first := accountRequest(t, h, "PUT", "/settings", settingsInput{Timezone: "+02:00"}, alex, nil, 200)
+	second := accountRequest(t, h, "GET", "/settings", nil, sam, nil, 200)
 	var firstSettings, secondSettings settingsResponse
 	if err := json.Unmarshal(first.Body.Bytes(), &firstSettings); err != nil {
 		t.Fatal(err)
@@ -153,40 +146,12 @@ func TestAccountHistoryAndAvatarIsolation(t *testing.T) {
 	if err := json.Unmarshal(second.Body.Bytes(), &secondSettings); err != nil {
 		t.Fatal(err)
 	}
-	if firstSettings.StartDate != nil || secondSettings.StartDate != nil ||
-		firstSettings.SourceID == secondSettings.SourceID || firstSettings.SyncIntervalSeconds != firstInterval ||
-		secondSettings.SyncIntervalSeconds != secondInterval {
-		t.Fatal("accounts shared their source identifiers or sync preferences")
+	if firstSettings.SourceID == secondSettings.SourceID || firstSettings.Timezone != "+02:00" || secondSettings.Timezone != "UTC" {
+		t.Fatal("accounts shared their source identifiers or timezone preferences")
 	}
-	if !firstSettings.HasBasicAuth || secondSettings.HasBasicAuth || strings.Contains(first.Body.String(), "synthetic-upstream-") {
-		t.Fatal("Maloja credentials were disclosed or shared")
-	}
-	settings.SyncInterval = nil
-	preserved := accountRequest(t, h, "PUT", "/settings", settings, alex, nil, 200)
-	if !strings.Contains(preserved.Body.String(), `"sync_interval_seconds":300`) {
-		t.Fatal("an omitted interval overwrote the saved interval")
-	}
-	profile, err := app.Store.Profile(t.Context(), "alex")
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, release, err := app.Acquire(t.Context(), profile.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-	source, unpin := v.Active()
-	defer unpin()
-	day := now.Truncate(24 * time.Hour)
-	window := store.Window{Kind: "initial", From: day, Until: day, Start: day.Unix(), End: now.Unix()}
-	if err := source.DB.SavePendingWindow(t.Context(), window); err != nil {
-		t.Fatal(err)
-	}
-	if err := source.DB.CommitWindow(t.Context(), window, []store.ListenInput{
-		{PlayedAtUnix: now.Unix() - 60, Title: "Synthetic Listening Row", Artists: []string{"Fixture Artist"}},
-	}, now.Unix()); err != nil {
-		t.Fatal(err)
-	}
+	token := issueListenBrainzToken(t, h, alex)
+	row := navidromeListen(now.Unix()-60, "Synthetic Listening Row", map[string]any{"duration_ms": 240000})
+	listenBrainzRequest(t, h, "POST", "/1/submit-listens", token, listenSubmission("single", row), 200)
 	own := accountRequest(t, h, "GET", "/listens/recent", nil, alex, nil, 200)
 	other := accountRequest(t, h, "GET", "/listens/recent", nil, sam, nil, 200)
 	if !strings.Contains(own.Body.String(), "Synthetic Listening Row") || !strings.Contains(other.Body.String(), `"items":[]`) {
@@ -218,9 +183,7 @@ func TestAccountHistoryAndAvatarIsolation(t *testing.T) {
 	accountRequest(t, h, "PUT", "/auth/avatar", map[string]string{"image_base64": ""}, alex, nil, 200)
 	accountRequest(t, h, "GET", "/auth/avatar", nil, alex, nil, 404)
 
-	settings.URL = "http://169.254.169.254"
-	accountRequest(t, h, "PUT", "/settings", settings, sam, nil, 400)
-	accountRequest(t, h, "POST", "/settings/test", map[string]string{"source_url": settings.URL}, sam, nil, 400)
+	accountRequest(t, h, "PUT", "/settings", settingsInput{Timezone: "invalid/timezone"}, sam, nil, 400)
 }
 
 func TestRegistrationBudgetSharedAcrossTrustedProxies(t *testing.T) {

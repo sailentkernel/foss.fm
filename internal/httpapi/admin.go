@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sailentkernel/maloja-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
 )
 
 func (a api) adminAccounts(w http.ResponseWriter, r *http.Request, query url.Values) {
@@ -113,8 +113,7 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 		return
 	}
 	if !settings.BackgroundPaused {
-		a.accounts.Wake(false)
-		a.accounts.Wake(true)
+		a.accounts.WakeArtwork()
 	}
 	writeJSON(w, http.StatusOK, settings)
 }

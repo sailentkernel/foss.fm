@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/calendar"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/calendar"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 func parseDate(t *testing.T, text string) time.Time {
@@ -202,15 +202,15 @@ func TestQueryAndReadErrors(t *testing.T) {
 	if empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != nil || empty.Coverage != (coverage{}) {
 		t.Fatalf("unexpected fresh store %#v", empty)
 	}
-	status := get[syncStatus](t, h, "/sync/status")
-	if status.State != "idle" || !status.BackfillPending || status.LastSuccessAt != nil {
+	status := get[historyStatus](t, h, "/history/status")
+	if status.Coverage != (coverage{}) || status.LastWriteAt != nil {
 		t.Fatalf("unexpected fresh status %#v", status)
 	}
 	badCursor := func(epoch string) string {
 		return base64.RawURLEncoding.EncodeToString([]byte(`[` + epoch + `,"` + strings.Repeat("a", 64) + `.1"]`))
 	}
 	for _, path := range []string{
-		"/health?q=", "/sync/status?x=1", "/listens/recent?limit=0", "/listens/recent?limit=101",
+		"/health?q=", "/history/status?x=1", "/listens/recent?limit=0", "/listens/recent?limit=101",
 		"/listens/recent?limit=1&limit=1", "/listens/recent?cursor=", "/listens/recent?cursor=%zz",
 		"/listens/recent?cursor=" + badCursor("null"), "/listens/recent?cursor=" + badCursor("1.3"),
 		"/listens/recent?cursor=" + badCursor("253402300800"), "/listens?timezone=Local",
@@ -395,17 +395,11 @@ func TestLifetimeAggregatesRecordedAndEstimatedTime(t *testing.T) {
 	db := testStore(t, from.Unix())
 	length, recorded := int64(210), int64(120)
 	rows := []store.ListenInput{
-		{PlayedAtUnix: from.Unix(), Title: "Early Signal", Artists: []string{"Glass Harbor"}},
+		{PlayedAtUnix: from.Unix(), Title: "Early Signal", Artists: []string{"Glass Harbor"}, TrackLengthSeconds: &length},
 		{PlayedAtUnix: until.Unix(), Title: "Paper Satellites", Artists: []string{"Glass Harbor"}, DurationSeconds: &recorded, TrackLengthSeconds: &length},
 		{PlayedAtUnix: until.Unix() + 1, Title: "Unmeasured", Artists: []string{"North Circuit"}},
 	}
 	commit(t, db, store.Window{Kind: "initial", From: from, Until: until, Start: from.Unix(), End: until.Unix() + 10}, rows)
-	if err := db.ImportTrackLengths(t.Context(), []store.TrackLength{
-		{Title: "Early Signal", Artists: []string{"Glass Harbor"}, Seconds: length},
-		{Title: "Unmeasured", Artists: []string{"Another Artist"}, Seconds: length},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	h := readHandler(db)
 	dates := "?start_date=2022-01-01&end_date=2026-02-14&timezone=UTC"
 	got := get[overview](t, h, "/stats/overview"+dates).Totals

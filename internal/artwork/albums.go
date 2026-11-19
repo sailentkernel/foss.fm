@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 const variousArtists = "89ad4ac3-39f7-470e-963a-56509c546377"

@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 const MaxBytes = 48 << 20

@@ -1,4 +1,4 @@
-module github.com/sailentkernel/maloja-viewer
+module github.com/sailentkernel/navidrome-viewer
 
 go 1.24.0
 

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sailentkernel/maloja-viewer/internal/config"
+	"github.com/sailentkernel/navidrome-viewer/internal/config"
 )
 
 type protection struct {
@@ -16,7 +16,7 @@ type protection struct {
 	trustedProxies []netip.Prefix
 	requests       chan struct{}
 	uploads        chan struct{}
-	probes         chan struct{}
+	genreLookups   chan struct{}
 }
 
 func newProtection(cfg config.Config) *protection {
@@ -25,7 +25,7 @@ func newProtection(cfg config.Config) *protection {
 		origin, _ = url.Parse(cfg.PublicOrigin)
 	}
 	return &protection{origin: origin, trustedProxies: cfg.TrustedProxies,
-		requests: make(chan struct{}, 24), uploads: make(chan struct{}, 2), probes: make(chan struct{}, 4)}
+		requests: make(chan struct{}, 24), uploads: make(chan struct{}, 2), genreLookups: make(chan struct{}, 4)}
 }
 
 func peerAddress(r *http.Request) netip.Addr {

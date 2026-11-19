@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 func (a api) searchLibrary(w http.ResponseWriter, r *http.Request, query url.Values) {

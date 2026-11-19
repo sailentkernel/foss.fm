@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
 )
 
 type requestResponse struct {
@@ -46,6 +46,13 @@ func (a api) logRequests(next http.Handler, routes map[string]map[string]endpoin
 		route := "page"
 		if knownAPI || path == "/" || path == "/admin" || path == "/admin/" {
 			route = path
+		} else if strings.HasPrefix(path, "/1/") {
+			switch path {
+			case "/1/validate-token", "/1/submit-listens", "/1/playing-now/delete":
+				route = path
+			default:
+				route = "/1/"
+			}
 		} else if path == "/api" || strings.HasPrefix(path, "/api/") {
 			route = "api"
 		}
@@ -58,7 +65,9 @@ func (a api) logRequests(next http.Handler, routes map[string]map[string]endpoin
 				if response.status != 0 {
 					panic(http.ErrAbortHandler)
 				}
-				if knownAPI || route == "api" {
+				if strings.HasPrefix(path, "/1/") {
+					listenBrainzError(response, http.StatusInternalServerError, "Viewer could not complete the request.")
+				} else if knownAPI || route == "api" {
 					response.Header().Set("Cache-Control", "no-store")
 					writeError(response, http.StatusInternalServerError, "internal_error", "Viewer could not complete the request.")
 				} else {
@@ -81,9 +90,7 @@ func (a api) logRequests(next http.Handler, routes map[string]map[string]endpoin
 			case response.status == http.StatusNotFound && route != "/api/v1/auth/avatar" && route != "/api/v1/artwork/image":
 				event = "not_found"
 			case response.status >= 200 && response.status < 300 && r.Method == http.MethodPut && route == "/api/v1/settings":
-				event = "source_settings_saved"
-			case response.status == http.StatusAccepted && route == "/api/v1/sync/run":
-				event = "sync_queued"
+				event = "history_settings_saved"
 			}
 			if event != "" {
 				detail := route

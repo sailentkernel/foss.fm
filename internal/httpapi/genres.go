@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/accounts"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 func (a api) artistGenres(w http.ResponseWriter, r *http.Request, _ url.Values) {
@@ -39,10 +39,10 @@ func (a api) artistGenres(w http.ResponseWriter, r *http.Request, _ url.Values) 
 		writeError(w, http.StatusNotFound, "not_found", "That artist is not in your imported listening history.")
 		return
 	}
-	if !trySlot(w, a.protection.probes) {
+	if !trySlot(w, a.protection.genreLookups) {
 		return
 	}
-	defer func() { <-a.protection.probes }()
+	defer func() { <-a.protection.genreLookups }()
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	genres, err := a.accounts.ArtistGenres(ctx, input.Artist)

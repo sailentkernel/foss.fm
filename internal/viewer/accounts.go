@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/accounts"
-	"github.com/sailentkernel/maloja-viewer/internal/artwork"
-	"github.com/sailentkernel/maloja-viewer/internal/config"
-	"github.com/sailentkernel/maloja-viewer/internal/maloja"
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/artwork"
+	"github.com/sailentkernel/navidrome-viewer/internal/config"
 )
 
 const maxOpenViewers = 32
@@ -25,18 +23,17 @@ type entry struct {
 }
 
 type Accounts struct {
-	Store             *accounts.Store
-	config            config.Config
-	transport         *http.Transport
-	providers         *artwork.Providers
-	ctx               context.Context
-	cancel            context.CancelFunc
-	workers           sync.WaitGroup
-	leases            sync.WaitGroup
-	closing           bool
-	mu                sync.Mutex
-	cache             map[string]*entry
-	wakeSync, wakeArt chan struct{}
+	Store     *accounts.Store
+	config    config.Config
+	providers *artwork.Providers
+	ctx       context.Context
+	cancel    context.CancelFunc
+	workers   sync.WaitGroup
+	leases    sync.WaitGroup
+	closing   bool
+	mu        sync.Mutex
+	cache     map[string]*entry
+	wakeArt   chan struct{}
 }
 
 func OpenAccounts(ctx context.Context, cfg config.Config, runWorkers bool) (*Accounts, error) {
@@ -52,15 +49,12 @@ func OpenAccounts(ctx context.Context, cfg config.Config, runWorkers bool) (*Acc
 	}
 	cfg.AdminPassword = ""
 	lifetime, cancel := context.WithCancel(ctx)
-	a := &Accounts{Store: db, config: cfg, transport: maloja.RestrictedTransport(cfg.MalojaAllowedNetworks),
+	a := &Accounts{Store: db, config: cfg,
 		providers: artwork.NewProviders(), ctx: lifetime, cancel: cancel, cache: make(map[string]*entry),
-		wakeSync: make(chan struct{}, 4), wakeArt: make(chan struct{}, 2)}
+		wakeArt: make(chan struct{}, 2)}
 	if runWorkers {
-		for range cap(a.wakeSync) {
-			a.start(func() { a.schedule(false) })
-		}
 		for range cap(a.wakeArt) {
-			a.start(func() { a.schedule(true) })
+			a.start(a.scheduleArtwork)
 		}
 		a.start(a.cleanup)
 	}
@@ -89,7 +83,6 @@ func (a *Accounts) Close() {
 	for _, item := range a.cache {
 		item.viewer.Close()
 	}
-	a.transport.CloseIdleConnections()
 	a.Store.Close()
 }
 
@@ -142,12 +135,7 @@ func (a *Accounts) Acquire(ctx context.Context, id string) (*Viewer, func(), err
 
 	cfg := a.config
 	cfg.DatabasePath = a.Store.HistoryPath(id)
-	// The legacy installation's server and credentials cannot be inherited by
-	// anyone who registers. Each new account starts with a blank connection.
-	cfg.MalojaURL, cfg.ImportStartDate = nil, nil
-	cfg.BasicUser, cfg.BasicPassword = "", ""
-	cfg.SourceZone = time.UTC
-	item.viewer, item.err = open(ctx, a.ctx, cfg, false, a.transport, a.providers, id)
+	item.viewer, item.err = open(ctx, cfg, a.providers, id)
 	close(item.ready)
 	if item.err != nil {
 		a.release(id, item)
@@ -167,151 +155,74 @@ func (a *Accounts) release(id string, item *entry) {
 	}
 }
 
-func (a *Accounts) SaveSettings(ctx context.Context, v *Viewer, id string, settings Settings, now time.Time) error {
-	settings.StartDate = nil
-	err := v.save(ctx, settings, func() error {
-		return a.Store.ScheduleSettings(ctx, id, now)
-	})
-	if err == nil {
-		a.Wake(false)
-		a.Wake(true)
-	}
-	return err
-}
-
-func (a *Accounts) SelectHistory(ctx context.Context, v *Viewer, id, kind string, now time.Time) error {
-	err := v.selectHistory(ctx, kind, func() error { return a.Store.ScheduleSettings(ctx, id, now) })
-	if err == nil && kind == "maloja" {
-		a.Wake(false)
-		a.Wake(true)
-	}
-	return err
-}
-
-func (a *Accounts) Wake(artwork bool) {
-	queue := a.wakeSync
-	if artwork {
-		queue = a.wakeArt
-	}
-	// A batch of ready accounts should be able to use all worker slots.
-	for range cap(queue) {
+func (a *Accounts) WakeArtwork() {
+	for range cap(a.wakeArt) {
 		select {
-		case queue <- struct{}{}:
+		case a.wakeArt <- struct{}{}:
 		default:
 			return
 		}
 	}
 }
 
-func (a *Accounts) schedule(art bool) {
-	wake := a.wakeSync
-	if art {
-		wake = a.wakeArt
-	}
+func (a *Accounts) scheduleArtwork() {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for a.ctx.Err() == nil {
-		job, err := a.Store.Claim(a.ctx, time.Now(), art)
+		job, err := a.Store.ClaimArtwork(a.ctx, time.Now())
 		if err == nil && job.AccountID != "" {
-			a.turn(job, art)
+			a.artworkTurn(job)
 			continue
 		}
 		select {
 		case <-a.ctx.Done():
-		case <-wake:
+		case <-a.wakeArt:
 		case <-ticker.C:
 		}
 	}
 }
 
-func (a *Accounts) turn(job accounts.Job, art bool) {
+func (a *Accounts) artworkTurn(job accounts.Job) {
 	ctx, cancel := context.WithTimeout(a.ctx, 35*time.Second)
 	defer cancel()
-	next, poll := time.Now().Add(time.Minute), time.Unix(job.PollAt, 0)
-	var artAt *int64
-	var retryUntil int64
-	delayArtwork := func(delay time.Duration) {
-		epoch := time.Now().Add(delay).Unix()
-		artAt = &epoch
+	var next *int64
+	schedule := func(delay time.Duration) {
+		at := time.Now().Add(delay).Unix()
+		next = &at
 	}
 	defer func() {
-		// Release leases even if the turn exhausted its deadline or shutdown
-		// cancelled the work. Committed history and pending windows survive.
 		finishCtx, stop := context.WithTimeout(context.WithoutCancel(a.ctx), 5*time.Second)
 		defer stop()
-		var err error
-		if art {
-			err = a.Store.FinishArtwork(finishCtx, job, artAt)
-		} else {
-			err = a.Store.FinishSync(finishCtx, job, next, poll, retryUntil)
-		}
-		if err != nil {
-			a.Store.Record(finishCtx, accounts.Event{Event: "background_error", Detail: "finalize_work"}, time.Now())
+		if err := a.Store.FinishArtwork(finishCtx, job, next); err != nil {
+			a.Store.Record(finishCtx, accounts.Event{Event: "background_error", Detail: "finalize_artwork"}, time.Now())
 		}
 	}()
 
 	v, release, err := a.Acquire(ctx, job.AccountID)
 	if err != nil {
 		a.logBackgroundError(ctx, job, "open_history")
-		delayArtwork(time.Minute)
+		schedule(time.Minute)
 		return
 	}
 	defer release()
 	source, unpin := v.Active()
-	defer unpin()
-	if source == nil || source.Sync == nil {
-		next = time.Now().Add(24 * time.Hour)
+	online, queue := source.Settings.OnlineArtwork, source.Artwork
+	unpin()
+	if !online {
 		return
 	}
-	if art {
-		if source.Artwork == nil {
+	schedule(30 * time.Second)
+	for range 3 {
+		worked, err := queue.Step(ctx)
+		if err != nil {
+			a.logBackgroundError(ctx, job, "artwork")
 			return
 		}
-		delayArtwork(30 * time.Second)
-		for range 3 {
-			worked, err := source.Artwork.Step(ctx)
-			if err != nil {
-				a.logBackgroundError(ctx, job, "artwork")
-				return
-			}
-			if !worked {
-				return
-			}
-		}
-		delayArtwork(2 * time.Second)
-		return
-	}
-	if source.Artwork != nil {
-		_ = a.Store.StartArtwork(ctx, job.AccountID, time.Now())
-	}
-	due := !time.Now().Before(poll)
-	polled, older, err := source.Sync.ScheduledTurn(ctx, due)
-	if err != nil {
-		delay := time.Minute
-		detail := "sync"
-		var upstream *maloja.Error
-		if errors.As(err, &upstream) {
-			detail = "sync: " + upstream.Code
-			delay = max(delay, upstream.RetryAfter)
-			if upstream.Code == "upstream_auth" || upstream.Code == "upstream_contract" {
-				delay = max(delay, time.Duration(source.Settings.SyncIntervalSeconds)*time.Second)
-			}
-		}
-		a.logBackgroundError(ctx, job, detail)
-		next = time.Now().Add(delay)
-		poll, retryUntil = next, next.Unix()
-		return
-	}
-	if polled {
-		poll = time.Now().Add(time.Duration(source.Settings.SyncIntervalSeconds) * time.Second)
-	}
-	next = poll
-	if older || !polled && due {
-		next = minTime(poll, time.Now().Add(2*time.Second))
-		if !polled && due {
-			next = time.Now().Add(2 * time.Second)
+		if !worked {
+			return
 		}
 	}
+	schedule(2 * time.Second)
 }
 
 func (a *Accounts) logBackgroundError(ctx context.Context, job accounts.Job, detail string) {
@@ -322,13 +233,6 @@ func (a *Accounts) logBackgroundError(ctx context.Context, job accounts.Job, det
 	defer stop()
 	username, _ := a.Store.Username(logCtx, job.AccountID)
 	a.Store.Record(logCtx, accounts.Event{Event: "background_error", Actor: username, Detail: detail}, time.Now())
-}
-
-func minTime(a, b time.Time) time.Time {
-	if b.Before(a) {
-		return b
-	}
-	return a
 }
 
 func (a *Accounts) cleanup() {

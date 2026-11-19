@@ -3,9 +3,9 @@ info:
   title: Viewer API
   version: 1.0.0
   description: |
-    Same-origin API for history, local settings, sync controls, and cached artwork.
-    Go serves each account's history from its own SQLite databases, including during
-    an upstream outage. A secure, HTTP-only session cookie expires 30 days after sign-in.
+    Same-origin API for history, local settings, ingestion status, and cached artwork.
+    Go serves each account's history from SQLite. The ListenBrainz receiver at /1/
+    uses a per-account Authorization header and accepts server-to-server requests. A secure, HTTP-only session cookie expires 30 days after sign-in.
     Local loopback development over HTTP uses the viewer_session cookie instead.
     The credentials endpoints and health are public. All other operations return 401
     unless the session is valid. Mutations use same-origin JSON and may return 429
@@ -19,8 +19,8 @@ info:
     unsupported value returns HTTP 400. All API responses use Cache-Control: no-store.
     Unknown paths under /api/ return HTTP 404 with code not_found. Unsupported
     methods on implemented paths return HTTP 405 with code method_not_allowed and
-    an Allow header identifying the supported methods. History, sync and artwork
-    endpoints require a configured source. Mutations accept same-origin JSON.
+    an Allow header identifying the supported methods. Browser API mutations
+    accept same-origin JSON.
     Timestamps are RFC 3339 UTC strings with whole seconds and a Z suffix. Counts are
     for committed rows and arrays are present even when empty. Nullable fields are
     present with JSON null when the value is unavailable.
@@ -51,6 +51,167 @@ tags:
 security:
   - ViewerSession: []
 paths:
+  /1/validate-token:
+    get:
+      operationId: validateListenBrainzToken
+      summary: Check the receiver token and return its Viewer username if valid
+      security: [{ListenBrainzToken: []}]
+      responses:
+        '200':
+          description: Token validation result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, valid]
+                properties:
+                  code: {type: integer, enum: [200]}
+                  message: {type: string}
+                  valid: {type: boolean}
+                  user_name: {type: string}
+        '400':
+          $ref: '#/components/responses/ListenBrainzError'
+        '503':
+          $ref: '#/components/responses/ListenBrainzError'
+  /1/submit-listens:
+    post:
+      operationId: submitListenBrainzListens
+      summary: Receive completed listens or a temporary playing status
+      security: [{ListenBrainzToken: []}]
+      parameters:
+        - name: return_msid
+          in: query
+          schema: {type: boolean, default: false}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [listen_type, payload]
+              properties:
+                listen_type: {type: string, enum: [single, import, playing_now]}
+                payload:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [track_metadata]
+                    properties:
+                      listened_at: {type: integer, format: int64, description: Unix seconds for completed listens. Omit for playing_now.}
+                      track_metadata: {$ref: '#/components/schemas/ListenBrainzTrack'}
+      responses:
+        '200':
+          $ref: '#/components/responses/ListenBrainzAccepted'
+        '400':
+          $ref: '#/components/responses/ListenBrainzError'
+        '401':
+          $ref: '#/components/responses/ListenBrainzError'
+        '413':
+          $ref: '#/components/responses/ListenBrainzError'
+        '503':
+          $ref: '#/components/responses/ListenBrainzError'
+  /1/user/{username}/playing-now:
+    get:
+      operationId: getListenBrainzPlayingNow
+      summary: Read your account’s temporary playback status
+      security: [{ListenBrainzToken: []}]
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: At most one unexpired playing status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payload]
+                properties:
+                  payload:
+                    type: object
+                    required: [count, listens, playing_now, user_id]
+                    properties:
+                      count: {type: integer, minimum: 0, maximum: 1}
+                      playing_now: {type: boolean, enum: [true]}
+                      user_id: {type: string}
+                      listens:
+                        type: array
+                        items:
+                          type: object
+                          required: [track_metadata]
+                          properties:
+                            track_metadata: {$ref: '#/components/schemas/ListenBrainzTrack'}
+        '401':
+          $ref: '#/components/responses/ListenBrainzError'
+        '403':
+          $ref: '#/components/responses/ListenBrainzError'
+        '503':
+          $ref: '#/components/responses/ListenBrainzError'
+  /1/playing-now/delete:
+    post:
+      operationId: deleteListenBrainzPlayingNow
+      summary: Clear your account’s temporary playback status
+      security: [{ListenBrainzToken: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client: {type: string}
+      responses:
+        '200':
+          $ref: '#/components/responses/ListenBrainzAccepted'
+        '400':
+          $ref: '#/components/responses/ListenBrainzError'
+        '401':
+          $ref: '#/components/responses/ListenBrainzError'
+        '404':
+          $ref: '#/components/responses/ListenBrainzError'
+        '503':
+          $ref: '#/components/responses/ListenBrainzError'
+  /api/v1/listenbrainz/token:
+    get:
+      operationId: getListenBrainzTokenStatus
+      summary: Check whether the signed-in account has an active API key
+      responses:
+        '200':
+          description: Token status for this account.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListenBrainzTokenStatus'}
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+    post:
+      operationId: rotateListenBrainzToken
+      summary: Replace the signed-in account’s receiver token
+      responses:
+        '201':
+          description: The new secret. The response is not cached.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListenBrainzTokenResponse'}
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '429':
+          description: Too many key generation requests. Try again after the Retry-After delay.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+    delete:
+      operationId: revokeListenBrainzToken
+      summary: Remove the signed-in account’s receiver token
+      responses:
+        '204':
+          description: Token revoked.
   /api/v1/auth/register:
     post:
       operationId: register
@@ -297,7 +458,7 @@ paths:
       security: []
       tags: [Milestone 1]
       summary: Check dashboard readiness
-      description: Takes no query parameters. Check SQLite after migrations. Upstream state is available through sync status.
+      description: Takes no query parameters. Check the account SQLite store after migrations.
       responses:
         '200':
           description: The dashboard can read its local store.
@@ -726,44 +887,20 @@ paths:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '503':
           $ref: '#/components/responses/StoreUnavailable'
-  /api/v1/history/source:
-    put:
-      operationId: selectHistorySource
-      summary: Open the imported library or return to the last configured Maloja source
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [source]
-              properties:
-                source: {type: string, enum: [files, maloja]}
-      responses:
-        '200':
-          description: Settings for the selected history.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Settings'}
-        '400':
-          $ref: '#/components/responses/InvalidQuery'
-        '503':
-          $ref: '#/components/responses/StoreUnavailable'
   /api/v1/settings:
     get:
       operationId: getSettings
-      summary: Read the source settings and server-side sync interval
+      summary: Read the local history settings and receiver URL
       responses:
         '200':
-          description: Persisted settings, or defaults for a blank installation. Credentials are server-side only.
+          description: Current settings for the account’s local library.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Settings'
     put:
       operationId: saveSettings
-      summary: Save settings and select the corresponding history database
+      summary: Save timezone and online artwork preferences
       requestBody:
         required: true
         content:
@@ -772,7 +909,7 @@ paths:
               $ref: '#/components/schemas/SettingsInput'
       responses:
         '200':
-          description: Saved settings. A new source starts importing immediately.
+          description: Saved settings.
           content:
             application/json:
               schema:
@@ -781,135 +918,25 @@ paths:
           $ref: '#/components/responses/InvalidQuery'
         '503':
           $ref: '#/components/responses/StoreUnavailable'
-  /api/v1/settings/test:
-    post:
-      operationId: testConnection
-      summary: Check native Maloja server readiness and validate the first page of scrobbles
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [source_url]
-              properties:
-                source_url: {type: string, format: uri}
-                basic_auth: {$ref: '#/components/schemas/MalojaBasicAuth'}
-      responses:
-        '200':
-          description: The native endpoints are healthy. An empty list is valid.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [has_scrobbles]
-                properties:
-                  has_scrobbles: {type: boolean}
-        '400':
-          $ref: '#/components/responses/InvalidQuery'
-        '502':
-          description: Unreachable server, authentication failure, or incompatible response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: Maloja reported that its database is unready.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-  /api/v1/sync/run:
-    post:
-      operationId: requestSync
-      summary: Request an immediate server-side sync
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-      responses:
-        '202':
-          description: Queued on the same worker that runs scheduled imports.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [status]
-                properties:
-                  status: {type: string, enum: [accepted]}
-        '409':
-          $ref: '#/components/responses/SourceConflict'
-  /api/v1/sync/status:
+  /api/v1/history/status:
     get:
-      operationId: getSyncStatus
-      tags: [Milestone 1]
-      summary: Read import progress and freshness from Viewer
-      description: Takes no query parameters. Upstream failure is reported in a successful status response when SQLite can be read.
+      operationId: getHistoryStatus
+      summary: Read the saved history bounds, revision, and latest write
       responses:
         '200':
-          description: Worker state and the last committed data coverage.
+          description: Local history status.
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/SyncStatus'
+              schema: {$ref: '#/components/schemas/HistoryStatus'}
               examples:
-                idle:
-                  summary: Recent import completed
+                saved:
+                  summary: History contains completed listens
                   value:
-                    state: idle
-                    source_id: &fixtureSource 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
                     data_revision: 2
-                    retry_at: null
-                    import_start_at: '2026-02-07T22:00:00Z'
                     coverage: *scannedInterval
-                    backfill_pending: false
-                    manual_queued: false
-                    active_window: null
-                    last_attempt_at: '2026-02-13T22:00:00Z'
-                    last_success_at: '2026-02-13T22:00:02Z'
-                    last_error: null
-                syncing:
-                  summary: First window in progress
-                  value:
-                    state: syncing
-                    source_id: *fixtureSource
-                    data_revision: 0
-                    retry_at: null
-                    import_start_at: '2026-02-07T22:00:00Z'
-                    coverage: {covered_from: null, covered_to: null}
-                    backfill_pending: true
-                    manual_queued: false
-                    active_window: {kind: initial, from_date: '2026-02-08', until_date: '2026-02-13', start_at: '2026-02-07T22:00:00Z', end_at: '2026-02-13T07:00:00Z'}
-                    last_attempt_at: '2026-02-13T07:00:00Z'
-                    last_success_at: null
-                    last_error: null
-                retryPending:
-                  summary: Previous coverage is readable after a failed upstream page
-                  value:
-                    state: error
-                    source_id: *fixtureSource
-                    data_revision: 2
-                    retry_at: '2026-02-13T07:05:30Z'
-                    import_start_at: '2026-02-07T22:00:00Z'
-                    coverage: {covered_from: '2026-02-07T22:00:00Z', covered_to: '2026-02-13T07:00:00Z'}
-                    backfill_pending: false
-                    manual_queued: false
-                    active_window: null
-                    last_attempt_at: '2026-02-13T07:05:00Z'
-                    last_success_at: '2026-02-13T07:00:02Z'
-                    last_error: {code: upstream_unavailable, message: The Maloja history request failed.}
+                    last_write_at: '2026-02-13T22:00:02Z'
         '400':
           $ref: '#/components/responses/InvalidQuery'
-        '409':
-          $ref: '#/components/responses/SourceConflict'
-        '500':
-          $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/StoreUnavailable'
   /api/v1/artwork/lookup:
@@ -1001,6 +1028,11 @@ paths:
           $ref: '#/components/responses/SourceConflict'
 components:
   securitySchemes:
+    ListenBrainzToken:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: Include the Token scheme followed by a space and the account token.
     ViewerSession:
       type: apiKey
       in: cookie
@@ -1088,6 +1120,26 @@ components:
         maximum: 50
         default: 10
   responses:
+    ListenBrainzAccepted:
+      description: The receiver accepted the submission.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status]
+            properties:
+              status: {type: string, enum: [ok]}
+              recording_msid: {type: string, format: uuid}
+    ListenBrainzError:
+      description: ListenBrainz protocol error.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, error]
+            properties:
+              code: {type: integer}
+              error: {type: string}
     OwnProfile:
       description: The current account's profile.
       content:
@@ -1151,12 +1203,28 @@ components:
           example:
             error: {code: store_unavailable, message: The local history store is unavailable.}
     SourceConflict:
-      description: Setup is required, the source changed, or a sync is already queued, active or throttled.
+      description: The requested artwork belongs to a different history identifier.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    ListenBrainzTrack:
+      type: object
+      required: [artist_name, track_name]
+      additionalProperties: true
+      properties:
+        artist_name: {type: string}
+        track_name: {type: string}
+        release_name: {type: string}
+        additional_info:
+          type: object
+          additionalProperties: true
+          properties:
+            duration: {type: integer, format: int64, minimum: 0, description: Full track length in seconds.}
+            duration_ms: {type: integer, format: int64, minimum: 0, description: Full track length in milliseconds.}
+            duration_played: {type: integer, format: int64, minimum: 0, description: Actual playback time in seconds.}
+            duration_played_ms: {type: integer, format: int64, minimum: 0, description: Actual playback time in milliseconds.}
     Profile:
       type: object
       additionalProperties: false
@@ -1242,70 +1310,45 @@ components:
       properties:
         registration_open: {type: boolean}
         background_paused: {type: boolean}
-    MalojaBasicAuth:
+    ListenBrainzTokenStatus:
       type: object
-      additionalProperties: false
-      required: [username, password]
+      required: [active]
       properties:
-        username: {type: string, maxLength: 256}
-        password: {type: string, maxLength: 1024, format: password}
+        active: {type: boolean}
+    ListenBrainzTokenResponse:
+      type: object
+      required: [token]
+      properties:
+        token: {type: string, format: password}
     SettingsInput:
       type: object
       additionalProperties: false
-      required: [source_url, source_timezone]
+      required: [timezone]
       properties:
-        source_url:
+        timezone:
           type: string
-          format: uri
-          description: HTTP or HTTPS Maloja base URL without credentials, query or fragment.
-        source_timezone:
-          type: string
-          description: The upstream Maloja timezone as UTC, an IANA name, or ±HH:MM.
-        import_start_date:
-          type: string
-          format: date
-          nullable: true
-          deprecated: true
-          description: Viewer accounts automatically discover the first available play. Older clients may still send this field.
-        sync_interval_seconds:
-          type: integer
-          minimum: 60
-          maximum: 86400
-          description: Preferred interval between automatic polls. Omit to keep the saved interval or use the server default for a new source.
-        basic_auth:
-          $ref: '#/components/schemas/MalojaBasicAuth'
-          description: Omit to keep credentials for this source. Send empty username and password to clear them.
+          description: The display timezone as UTC, an IANA name, or ±HH:MM.
         online_artwork:
           type: boolean
-          default: false
           description: Allow server-side lookup of artist names, album titles and credits, and public identifiers.
     Settings:
       type: object
       additionalProperties: false
-      required: [configured, source_id, source_url, source_timezone, import_start_date, online_artwork, sync_interval_seconds, has_basic_auth]
+      required: [source_id, timezone, online_artwork, listenbrainz_url]
       properties:
-        configured: {type: boolean}
         source_id:
-          type: string
-          description: Stable source identifier, or an empty string before setup.
-        source_kind: {type: string, enum: [files, maloja]}
-        has_file_history: {type: boolean}
-        has_maloja_source: {type: boolean}
-        source_url: {type: string}
-        source_timezone: {type: string}
-        import_start_date: {type: string, format: date, nullable: true}
+          $ref: '#/components/schemas/SourceID'
+        timezone: {type: string}
         online_artwork: {type: boolean}
-        sync_interval_seconds: {type: integer, minimum: 60, maximum: 86400, default: 600}
-        has_basic_auth: {type: boolean}
+        listenbrainz_url: {type: string, format: uri}
     HistoryImport:
       type: object
       additionalProperties: false
-      required: [added, duplicates, skipped, settings]
+      required: [added, duplicates, skipped]
       properties:
         added: {type: integer, minimum: 0}
         duplicates: {type: integer, minimum: 0}
         skipped: {type: integer, minimum: 0}
-        settings: {$ref: '#/components/schemas/Settings'}
     SourceID:
       type: string
       pattern: '^[a-f0-9]{64}$'
@@ -1370,7 +1413,7 @@ components:
     Coverage:
       type: object
       additionalProperties: false
-      description: Contiguous UTC interval scanned by Viewer, inclusive from and exclusive to. Both bounds are null until the first window commits. Scans establish local coverage, subject to live upstream paging.
+      description: UTC bounds of saved local history, inclusive from and exclusive to. Both may be null while history is empty.
       required: [covered_from, covered_to]
       properties:
         covered_from:
@@ -1421,7 +1464,7 @@ components:
           format: uuid
           description: MusicBrainz release ID when present in source metadata.
         duration_seconds: {type: integer, format: int64, minimum: 0, nullable: true}
-        track_length_seconds: {type: integer, format: int64, minimum: 1, description: Full track length reported by Maloja when available.}
+        track_length_seconds: {type: integer, format: int64, minimum: 1, description: Full track length supplied with the listen when available.}
     ListenPage:
       type: object
       additionalProperties: false
@@ -1597,62 +1640,19 @@ components:
           format: double
           nullable: true
           description: Play delta divided by previous plays times 100, rounded to two decimals with halves away from zero. Null for zero previous plays or when play_delta is null.
-    SyncStatus:
+    HistoryStatus:
       type: object
       additionalProperties: false
-      required: [state, source_id, data_revision, import_start_at, coverage, backfill_pending, manual_queued, active_window, last_attempt_at, last_success_at, last_error, retry_at]
+      required: [data_revision, coverage, last_write_at]
       properties:
-        state:
-          type: string
-          enum: [idle, syncing, error]
-          description: Between attempts, actively attempting, or waiting after a failed attempt, respectively.
-        source_id:
-          $ref: '#/components/schemas/SourceID'
         data_revision:
           type: integer
           format: int64
-          description: Increments on every committed window or coverage change. Scoped to the source.
-        import_start_at:
-          $ref: '#/components/schemas/Instant'
+          description: Increments when a write changes saved history.
         coverage:
           $ref: '#/components/schemas/Coverage'
-        backfill_pending:
-          type: boolean
-          description: True until scanned coverage reaches import_start_at.
-        manual_queued:
-          type: boolean
-          description: A manually requested forward poll is waiting to run.
-        active_window:
-          type: object
-          additionalProperties: false
-          nullable: true
-          required: [kind, from_date, until_date, start_at, end_at]
-          description: Current or retrying window. Source-local dates are inclusive. UTC start is inclusive and UTC end is exclusive.
-          properties:
-            kind: {type: string, enum: [initial, poll, backfill, rescan]}
-            from_date: {$ref: '#/components/schemas/CalendarDate'}
-            until_date: {$ref: '#/components/schemas/CalendarDate'}
-            start_at:
-              $ref: '#/components/schemas/Instant'
-            end_at:
-              $ref: '#/components/schemas/Instant'
-        last_attempt_at:
+        last_write_at:
           $ref: '#/components/schemas/NullableInstant'
-        last_success_at:
-          $ref: '#/components/schemas/NullableInstant'
-        retry_at:
-          $ref: '#/components/schemas/NullableInstant'
-        last_error:
-          type: object
-          additionalProperties: false
-          nullable: true
-          description: Most recent sanitized sync error. Retained during a retry and cleared after a window commit.
-          required: [code, message]
-          properties:
-            code:
-              type: string
-              enum: [upstream_unavailable, upstream_not_ready, upstream_auth, upstream_contract, unstable_window, store_unavailable]
-            message: {type: string, minLength: 1}
     ErrorResponse:
       type: object
       additionalProperties: false
@@ -1665,5 +1665,4 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_query, not_found, method_not_allowed, store_unavailable, internal_error, forbidden, setup_required, sync_busy, source_changed, upstream_unavailable, upstream_not_ready, upstream_auth, upstream_contract]
             message: {type: string, minLength: 1}

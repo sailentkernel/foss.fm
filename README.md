@@ -1,7 +1,6 @@
-# Viewer
+# Navidrome Viewer
 
-Viewer is a self-hosted dashboard for [Maloja](https://github.com/krateng/maloja)
-and imported listening history. Search your artists, albums, and songs, see how your listening
+Viewer is a self-hosted listening dashboard for [Navidrome](https://www.navidrome.org/). It stores plays in SQLite. Search your artists, albums, and songs, see how your listening
 changes over time, and explore your collection in Labs.
 
 [Set up Viewer](#set-up-viewer) · [Change the look](#change-the-look) ·
@@ -25,48 +24,67 @@ album covers. Your choices are saved on this device for your Viewer account.
 
 ## Set up Viewer
 
-Run `docker compose up --build` and open Viewer at
-[localhost:8080](http://localhost:8080). Choose Create an account, then enter
-the Maloja URL reachable from Viewer and the source timezone, or import
-listening history files. Test connection checks Maloja's readiness and
-scrobbles API. Empty Maloja histories pass the check.
+Run `docker compose up -d --build`, open [localhost:8080](http://localhost:8080),
+and create a Viewer account for each listener. For a remote setup, configure the
+[HTTPS reverse proxy](#https-and-reverse-proxies) first.
 
-New user passwords must be at least 8 characters. Use View profile to
-open your private profile and Edit profile to update your bio or picture.
-Sign out from Preferences → Account. Viewer remembers the browser for
-30 days from each sign-in. Each account manages its own listening source,
-optional HTTPS Basic credentials, timezone, sync interval, history, and artwork.
+### Link Navidrome
 
-Viewer automatically finds the first available play and imports all available
-history. Overview opens after the first date window commits and defaults to
-Lifetime, which shows committed plays as older history is imported. You can
-also pick a shorter timeframe or custom dates. The activity charts and calendar
-mark unscanned dates.
+1. Set these environment variables on **Navidrome**, then restart or recreate
+   its service. Use the Viewer URL reachable by the Navidrome server.
 
-Total listening time uses recorded time when supplied, estimates missing
-durations from Maloja's track lengths, and reports plays for which neither value
-is available.
+   ```dotenv
+   ND_LISTENBRAINZ_ENABLED=true
+   ND_LISTENBRAINZ_BASEURL=https://your-viewer.example.com/1/
+   ```
 
-Each account can switch between servers or source timezones. Viewer keeps
-a separate history for each URL/timezone pair and restores it when switching
-back. Account state lives under `${DATABASE_PATH}.accounts/` on the local volume.
-Keep that entire directory, including its account database and history files,
-when backing up a stopped Viewer process. Protect the volume and backups
-because they contain session verifiers, listening history, and the Maloja
-credentials that Viewer needs to make upstream requests.
+2. Sign in to Viewer as the listener. Open **Preferences → Navidrome** and
+   select **Generate API key**. Copy the key from the panel before leaving
+   Preferences.
 
-### Import listening history files
+3. In that Navidrome user's **Personal Settings**, enable **Scrobble to
+   ListenBrainz**, paste the Viewer token, and save. Repeat for each user.
+   Navidrome calls Viewer's token validation endpoint while linking.
+4. Play a track until Navidrome scrobbles it. Check Viewer’s recent listens and
+   Overview. New activity starts arriving after linking. The setup does not
+   automatically replay previous listens.
 
-Use Import listening history on the setup screen or in Preferences. Select a
-Last.fm scrobbles CSV, Spotify streaming history JSON files, or a Spotify export
-ZIP. Both Spotify's regular and Extended Streaming History exports are supported.
-Select Import files, then Open imported history to view the library.
+[Navidrome scrobbling setup](https://www.navidrome.org/docs/usage/features/scrobbling/) ·
+[Navidrome configuration reference](https://navidrome.org/docs/usage/configuration-options/)
 
-Each file is limited to 48 MiB. Imports add plays to the same library for your
-Viewer account. Uploading the same file again skips plays already imported.
-If you recorded the same listen in Spotify and Last.fm, both plays can appear.
-Use Switch to Maloja in Preferences to return to your connected server and
-resume its scheduled sync.
+Each Viewer account has one active key. **Generate new API key** replaces
+it. Paste the replacement into Navidrome. **Revoke API key** disables future
+submissions from that key. Viewer stores only the key’s hash and shows the
+secret once, when generated. Treat it as a password.
+
+Operators can also manage keys from the host with the same data volume.
+
+```sh
+docker compose exec -T dashboard /app/dashboard token rotate --account your-viewer-username
+docker compose exec -T dashboard /app/dashboard token revoke --account your-viewer-username
+```
+
+For a local Go install, substitute `go run ./cmd/dashboard` for the Docker
+command prefix and use the same `DATABASE_PATH` as the running service.
+[Token API](docs/openapi.yaml)
+
+### Listening time and past history
+
+The Overview reports exact listening time when a submission includes elapsed
+playback. Navidrome's built-in forwarder normally supplies only the full track
+length, so the dashboard shows an approximate total for those plays. Plays with
+neither duration still count and are listed as missing time in the duration
+details. Click the time-unit control to switch between hours and minutes where
+available. [Navidrome payload source](https://github.com/navidrome/navidrome/blob/master/adapters/listenbrainz/agent.go)
+
+To add previously saved data, use **Import listening history** in Preferences
+for Last.fm CSV and Spotify JSON or ZIP exports, up to 48 MiB per file. A
+ListenBrainz client can also submit dated batches as `import`. These plays
+appear in the same local history as Navidrome. A given file can be re-uploaded
+without adding its plays again. Overlapping histories from different services
+can contain duplicates.
+
+[Receiver compatibility, duration fields, and retry behavior](docs/listenbrainz.md)
 
 ### Administration
 
@@ -83,14 +101,13 @@ directly, export those variables in the shell before starting the server. You
 can load a shell-compatible `.env` with `set -a; . ./.env; set +a`.
 
 Sign in through Viewer to open Administration, or go directly to `/admin`.
-Accounts lists users and lets you ban or unban members. A ban revokes active
-sessions and prevents new background jobs for that account. Server settings
-can close public sign-ups or pause new sync and artwork jobs across the
-instance. Jobs in progress can finish. These settings persist in SQLite.
+Accounts lists users and lets you ban or unban members. A ban revokes active sessions and receiver tokens, and prevents new artwork
+jobs for that account. Server settings can close public sign-ups or pause
+new artwork jobs across the instance. Jobs in progress can finish. These settings persist in SQLite.
 
 Activity log keeps the latest 2,000 entries, including sign-ins,
 administrative changes, and server errors. It omits passwords, session tokens,
-request bodies, and query strings. Regular accounts use the website's
+receiver tokens, request bodies, and query strings. Regular accounts use the website's
 registration form and receive HTTP 403 if they try to access administration.
 
 Update the password in `.env` and recreate the container to rotate it and revoke
@@ -111,46 +128,37 @@ and share its SQLite rate limits. Registration allows five attempts per client
 per 15-minute window, with a shared per-minute budget. IPv6 clients share
 budgets by /64. Viewer uses one process per local SQLite volume.
 
-Set `VIEWER_MALOJA_ALLOWED_NETWORKS` to explicit CIDRs for private Maloja
-servers reachable from Viewer, preferably individual `/32` or `/128`
-addresses. Public Maloja servers work by default. Only allow private
-destinations that every registrant may connect to. Keep the default loopback
-bind for local use. [Environment example](.env.example)
+Forward `/1/` requests and the `Authorization` header to Viewer. Use HTTPS
+between Navidrome and the Viewer proxy. Keep the default loopback bind for local
+use. [Environment example](.env.example)
 
-### Upgrade a single-account installation
+### Upgrade from an earlier Viewer release
 
-Register your account and open the initial Connect your listening source screen to
-create its blank history database. Use a fresh account if you want to copy
-legacy history. Stop Viewer and back up its volume. On the host with that
-volume mounted, read the destination account ID from `${DATABASE_PATH}.accounts/accounts.db`
-with a local SQLite client, for example
-`SELECT id FROM accounts WHERE username = 'your-viewer-username';`.
-In that account's directory, replace the blank `history.db` with a consistent
-SQLite copy of the old `DATABASE_PATH` (use SQLite's `.backup` command).
-Copy any old `<database>.source-<hash>.db` files there as
-`history.db.source-<hash>.db` using the same backup method. Keep the original
-files and make sure the copies are writable by Viewer. Start Viewer, sign in,
-and save the owner's source settings once to schedule sync. Re-enter any
-HTTP Basic credentials in Preferences. A new account starts with its own blank
-configuration.
+Stop Viewer and back up the data volume before upgrading. Keep the same
+`DATABASE_PATH`. The upgrade migrates each account’s SQLite database when it
+first opens. It brings together the main history, prior source databases, and
+file history in that account's directory. It keeps existing listen IDs,
+timestamps, durations, and cached artwork. Identical legacy IDs are copied once.
+Viewer opens the original archive files read-only. Navidrome submissions and file
+imports both write to the account’s main history after the upgrade.
 
-## Sync and artwork
+For an older single-account installation with history directly at
+`DATABASE_PATH`, first create a fresh Viewer account. Stop Viewer. Use a SQLite
+client's `.backup` command to copy that original database to
+`${DATABASE_PATH}.accounts/<account-id>/history.db`. Copy any old
+`.source-<hash>.db` and `.imports.db` archives to that same directory with
+the `history.db` prefix. Read the destination ID in
+`${DATABASE_PATH}.accounts/accounts.db` with
+`SELECT id FROM accounts WHERE username = 'your-viewer-username';`. Ensure
+Viewer can write the main history copy, then start Viewer and sign in. Retain the
+original files and keep backups private.
 
-Sync now queues a server-side import. Change Automatic sync interval
-in Settings to choose a cadence from one minute to one day. The default for
-new sources is ten minutes. Sync continues after you close the browser.
-A shared worker pool spreads import and backfill across accounts, so jobs can
-wait for capacity during busy periods. The dashboard shows coverage, the latest
-successful import, active windows, and retry status. Committed history remains
-visible during refresh failures.
+### Artwork
 
-Online artwork starts off. When enabled, Viewer queues the items displayed
-in the dashboard. It uses images served by your Maloja first, including custom
-artwork. If there is no usable local image, provider requests contain only the album titles, album artist
-credits, artist names, or public identifiers needed for a match. Viewer caches
-images locally, so the browser loads them from Viewer. Cached and uploaded
-images remain available with online lookups disabled. Enable it under Settings
-to fetch missing images.
+Online artwork is optional. When enabled, Viewer queues artwork lookups from
+MusicBrainz, Cover Art Archive, Wikidata, and Wikimedia Commons using album
+titles, credits, artist names, or public IDs. Cached and uploaded images remain
+available with online lookups disabled.
 
 Click an album cover, artist photo, or its placeholder to manage artwork. You
 can upload a JPEG or PNG up to 2 MiB, hide an incorrect image, enter the
@@ -162,48 +170,22 @@ include the creator or requested credit, license, and Commons file link.
 
 ## Run the backend locally
 
-The Go backend imports Maloja history into SQLite and serves the dashboard API.
-The React and TypeScript frontend uses the same-origin API. A fresh installation
-starts with an empty listening history and artwork cache.
+Use Go 1.24 or newer from the repository root.
 
-From the repository root, use Go 1.24 or newer. Start the synthetic Maloja server
-in one terminal and keep the timestamp printed by the first command for any
-fixture restart.
-
-```bash
-FIXTURE_NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-printf '%s\n' "$FIXTURE_NOW"
-FIXTURE_NOW="$FIXTURE_NOW" go run ./testdata/maloja/server
+```sh
+DATABASE_PATH=./data/dashboard.db LISTEN_ADDR=127.0.0.1:8080 go run ./cmd/dashboard
 ```
 
-In a second terminal, use a fresh database and start Viewer.
+To check the server and exercise the receiver with synthetic listens:
 
-```bash
-mkdir -p ./data/milestone
-VIEWER_MALOJA_ALLOWED_NETWORKS=127.0.0.1/32 \
-  DATABASE_PATH=./data/milestone/dashboard.db LISTEN_ADDR=127.0.0.1:8080 \
-  go run ./cmd/dashboard
+```sh
+curl -fsS http://127.0.0.1:8080/api/v1/health
+go test ./...
 ```
 
-Open the [local frontend](#run-the-live-frontend), register a test account and
-add `http://127.0.0.1:42010` with the `Europe/Helsinki` timezone in Settings. To check the backend independently,
-run `curl -fsS http://127.0.0.1:8080/api/v1/health` and `go test ./...`.
-
-See the [milestone walkthrough](docs/development.md#verify-milestone-one-on-one-machine)
-for pagination and outage checks and [.env.example](.env.example) for settings.
-With the dashboard stopped, run the local [rescan command](docs/sync.md#manual-recovery)
-with your Viewer username and the same database path.
-
-For a Docker build, the image builds the locked React frontend in a Node 24
-stage and serves the assets with the Go API.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the team Git workflow.
-
-Start with the [architecture](docs/architecture.md) and the
-[four-person implementation plan](docs/development.md). The
-[dashboard API contract](docs/openapi.yaml) defines the wire format for Go and
-TypeScript. The [Maloja API notes](docs/maloja-api.md), [sync plan](docs/sync.md),
-and [statistics rules](docs/statistics.md) define how data reaches that API.
+The Docker image builds the React frontend and serves it from the same Go process.
+See [architecture](docs/architecture.md), the [API contract](docs/openapi.yaml),
+[statistics](docs/statistics.md), and [contributing](CONTRIBUTING.md).
 
 ## Run the live frontend
 
@@ -212,7 +194,6 @@ Use Node 24 LTS (`web/.node-version`) and run the Go backend as above.
 ```sh
 cd web
 npm ci
-npm run api:types
 npm test
 npm run dev
 ```
@@ -227,7 +208,7 @@ Filter by result type and sort by play count or name. The Overview also lets
 you look up artists directly. Artist, album, and song pages link to filtered
 listening history. Albums in the navigation opens the full album library.
 
-Use Preferences to set the display timezone and manage your Maloja connection.
+Use Preferences to set the display timezone. Use Navidrome’s settings to manage the receiver connection.
 
 Labs collects Activity history, Album quilt (with PNG export), Artist
 velocity, Listening grid, Artist bubbles, Artist wall, and Artist map. Each tool

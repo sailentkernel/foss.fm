@@ -118,7 +118,7 @@ func TestFloorChangesRetainRowsAndRejectOtherSources(t *testing.T) {
 	}
 }
 
-func TestReadExistingSourceWithWritesDisabled(t *testing.T) {
+func TestReadLocalHistoryWithWritesDisabled(t *testing.T) {
 	ctx := t.Context()
 	db, err := Open(ctx, filepath.Join(t.TempDir(), "viewer.db"))
 	if err != nil {
@@ -126,20 +126,21 @@ func TestReadExistingSourceWithWritesDisabled(t *testing.T) {
 	}
 	defer db.Close()
 	db.db.SetMaxOpenConns(1)
-	if err := db.SaveSource(ctx, SourceIdentity{"http://fixture", "UTC"}, SourceSettings{}, 10); err != nil {
+	want := LocalSettings{Timezone: "Europe/Helsinki", OnlineArtwork: true}
+	if err := db.InitializeLocalHistory(ctx, want); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.db.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
 		t.Fatal(err)
 	}
-	if saved, err := db.LoadSourceSettings(ctx); err != nil || saved == nil {
+	if saved, err := db.LocalSettings(ctx); err != nil || saved != want {
 		t.Fatalf("could not read stored settings: %+v, %v", saved, err)
 	}
 	if err := db.CheckReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	checkpoint, err := db.LoadSyncCheckpoint(ctx)
-	if err != nil || checkpoint.ImportStartAt != 10 {
-		t.Fatalf("unexpected checkpoint %#v: %v", checkpoint, err)
+	status, err := db.LoadHistoryStatus(ctx)
+	if err != nil || status.Coverage != (Coverage{}) || status.LastWriteAt != nil {
+		t.Fatalf("unexpected empty history status %#v: %v", status, err)
 	}
 }

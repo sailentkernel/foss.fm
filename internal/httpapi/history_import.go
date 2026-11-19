@@ -8,10 +8,9 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/accounts"
-	"github.com/sailentkernel/maloja-viewer/internal/historyimport"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
-	"github.com/sailentkernel/maloja-viewer/internal/viewer"
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/historyimport"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 func (a api) importHistory(w http.ResponseWriter, r *http.Request, query url.Values) {
@@ -53,42 +52,11 @@ func (a api) importHistory(w http.ResponseWriter, r *http.Request, query url.Val
 	}
 	result, err := a.viewer.ImportHistory(ctx, batch.Service, batch.Files, a.now())
 	if err != nil {
-		historySourceError(w, err)
+		unavailable(w)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
 		store.ImportResult
-		Skipped  int              `json:"skipped"`
-		Settings settingsResponse `json:"settings"`
-	}{result, batch.Skipped, currentSettings(a.viewer)})
-}
-
-func (a api) selectHistory(w http.ResponseWriter, r *http.Request, query url.Values) {
-	var input struct {
-		Source string `json:"source"`
-	}
-	if !readJSON(w, r, 1024, &input) {
-		return
-	}
-	if !a.limit(w, r, accounts.Limit{Key: "history_source:" + a.profile.ID, Window: time.Minute, Max: 20}) {
-		return
-	}
-	if err := a.accounts.SelectHistory(r.Context(), a.viewer, a.profile.ID, input.Source, a.now()); err != nil {
-		historySourceError(w, err)
-		return
-	}
-	a.getSettings(w, r, query)
-}
-
-func historySourceError(w http.ResponseWriter, err error) {
-	var invalid *viewer.InputError
-	switch {
-	case errors.As(err, &invalid):
-		invalidQuery(w, invalid.Message)
-	case errors.Is(err, viewer.ErrSourceBusy):
-		w.Header().Set("Retry-After", "4")
-		writeError(w, http.StatusServiceUnavailable, "source_busy", "History is busy. Try again in a moment.")
-	default:
-		unavailable(w)
-	}
+		Skipped int `json:"skipped"`
+	}{result, batch.Skipped})
 }

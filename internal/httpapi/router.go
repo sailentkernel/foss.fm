@@ -12,16 +12,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/accounts"
-	"github.com/sailentkernel/maloja-viewer/internal/config"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
-	"github.com/sailentkernel/maloja-viewer/internal/syncer"
-	"github.com/sailentkernel/maloja-viewer/internal/viewer"
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/config"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/viewer"
 )
 
 type Reader interface {
 	CheckReady(context.Context) error
-	LoadSyncCheckpoint(context.Context) (store.Checkpoint, error)
+	LoadHistoryStatus(context.Context) (store.HistoryStatus, error)
 	ListListens(context.Context, store.ListenQuery) (store.ListenPage, error)
 	SearchLibrary(context.Context, store.LibraryQuery) (store.LibraryPage, error)
 	ReadVelocity(context.Context, []store.DayBounds, *time.Location, []string) (store.Velocity, error)
@@ -31,13 +30,8 @@ type Reader interface {
 	ReadComparison(context.Context, store.Bounds, store.Bounds) (store.Comparison, error)
 }
 
-type SyncState interface {
-	ReadStatus(context.Context) (store.Checkpoint, syncer.Snapshot, error)
-}
-
 type api struct {
 	db         Reader
-	worker     SyncState
 	viewer     *viewer.Viewer
 	source     *viewer.Source
 	now        func() time.Time
@@ -69,16 +63,14 @@ func (a api) handler(assets http.Handler) http.Handler {
 		"/api/v1/stats/activity":   {"GET": {dates, statsRoute(true, api.activity), true}},
 		"/api/v1/stats/comparison": {"GET": {dates, statsRoute(true, api.comparison), true}},
 		"/api/v1/settings":         {"GET": {"", api.getSettings, false}, "PUT": {"", api.saveSettings, false}},
-		"/api/v1/settings/test":    {"POST": {"", api.testConnection, false}},
-		"/api/v1/sync/status":      {"GET": {"", api.syncStatus, true}},
-		"/api/v1/sync/run":         {"POST": {"", api.runSync, true}},
+		"/api/v1/history/status":   {"GET": {"", api.historyStatus, true}},
 		"/api/v1/artwork/lookup":   {"POST": {"", api.lookupArtwork, true}},
 		"/api/v1/artwork/override": {"PUT": {"", api.overrideArtwork, true}},
 		"/api/v1/artwork/image":    {"GET": {"source_id key revision", api.artworkImage, true}},
 	}
 	if a.accounts != nil {
+		routes["/api/v1/listenbrainz/token"] = map[string]endpoint{"GET": {"", api.listenBrainzTokenStatus, false}, "POST": {"", api.rotateListenBrainzToken, false}, "DELETE": {"", api.revokeListenBrainzToken, false}}
 		routes["/api/v1/history/import"] = map[string]endpoint{"POST": {"format", api.importHistory, false}}
-		routes["/api/v1/history/source"] = map[string]endpoint{"PUT": {"", api.selectHistory, false}}
 		routes["/api/v1/library/artist-genres"] = map[string]endpoint{"POST": {"", api.artistGenres, true}}
 		routes["/api/v1/auth/login"] = map[string]endpoint{"POST": {"", api.login, false}}
 		routes["/api/v1/auth/register"] = map[string]endpoint{"POST": {"", api.register, false}}
@@ -92,6 +84,10 @@ func (a api) handler(assets http.Handler) http.Handler {
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		if a.accounts != nil && strings.HasPrefix(path, "/1/") {
+			a.serveListenBrainz(w, r)
+			return
+		}
 		isAPI := path == "/api" || strings.HasPrefix(path, "/api/")
 		if a.protection != nil {
 			origin := a.protection.originFor(r)
@@ -188,7 +184,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 				}
 			}
 		}
-		if target.profile.ID != "" && !admin && !strings.HasPrefix(path, "/api/v1/auth/") {
+		if target.profile.ID != "" && !admin && !strings.HasPrefix(path, "/api/v1/auth/") && path != "/api/v1/listenbrainz/token" {
 			v, release, err := a.accounts.Acquire(r.Context(), target.profile.ID)
 			if err != nil {
 				unavailable(w)
@@ -200,14 +196,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 		if route.source && target.viewer != nil {
 			source, release := target.viewer.Active()
 			defer release()
-			if source == nil {
-				writeError(w, http.StatusConflict, "setup_required", "Set up a listening source first.")
-				return
-			}
 			target.source, target.db = source, source.DB
-			if source.Sync != nil {
-				target.worker = source.Sync
-			}
 		}
 		route.handle(target, w, r, query)
 	})

@@ -1,15 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { get, APIError, setSessionAccount } from "./api/client";
-import type { Profile, Settings, SyncStatus } from "./api/client";
-import { AccountSettings, ListenerProfile } from "./components/Account";
+import type { Profile, Settings, HistoryStatus } from "./api/client";
 import { SignIn } from "./components/Auth";
 import { ErrorPage, isPageError, LoadFailure } from "./components/ErrorPage";
-import { HistoryImportForm } from "./components/HistoryImport";
 import { StudioMode, useAppearance } from "./components/Preferences";
 import type { AppearanceSettings } from "./components/Preferences";
-import { SourceForm } from "./components/SourceSettings";
 import { Brand } from "./components/Shell";
-import { SeasonalCorners } from "./components/SeasonalDecor";
 import Dashboard from "./pages/Dashboard";
 
 const Admin = lazy(() => import("./pages/Admin"));
@@ -106,20 +102,11 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
-  const [sync, setSync] = useState<SyncStatus | null>(null);
-  const [syncError, setSyncError] = useState("");
+  const [historyStatus, setHistoryStatus] = useState<HistoryStatus | null>(null);
+  const [historyError, setHistoryError] = useState("");
   const [pollVersion, setPollVersion] = useState(0);
   const refresh = useCallback(() => setPollVersion((version) => version + 1), []);
   const sourceID = settings?.source_id;
-  const [setupRoute, setSetupRoute] = useState(() => location.hash);
-  const configured = settings?.configured;
-  useEffect(() => {
-    if (configured) return;
-    const readHash = () => setSetupRoute(location.hash);
-    readHash();
-    window.addEventListener("hashchange", readHash);
-    return () => window.removeEventListener("hashchange", readHash);
-  }, [configured]);
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
@@ -133,22 +120,15 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
-      let delay = 15_000 + Math.random() * 3000;
+      const delay = 15_000 + Math.random() * 3000;
       try {
         if (document.visibilityState === "hidden") return;
-        const status = await get<SyncStatus>("sync/status", {}, controller.signal);
+        const status = await get<HistoryStatus>("history/status", {}, controller.signal);
         if (controller.signal.aborted) return;
-        if (status.source_id !== sourceID) {
-          setSettings(null);
-          setSync(null);
-          setLoadVersion((version) => version + 1);
-          return;
-        }
-        setSync((prior) => JSON.stringify(prior) === JSON.stringify(status) ? prior : status);
-        setSyncError("");
-        if (status.state === "syncing") delay = 1000;
+        setHistoryStatus(prior => JSON.stringify(prior) === JSON.stringify(status) ? prior : status);
+        setHistoryError("");
       } catch (err) {
-        if (!controller.signal.aborted) setSyncError((err as Error).message);
+        if (!controller.signal.aborted) setHistoryError((err as Error).message);
       } finally {
         if (!controller.signal.aborted) timer = setTimeout(poll, delay);
       }
@@ -165,41 +145,11 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
     };
   }, [sourceID, pollVersion, refresh]);
 
-  function saved(next: Settings) {
-    if (next.source_id !== sourceID) {
-      location.hash = "overview";
-      setSync(null);
-      setSyncError("");
-    }
-    setSettings(next);
-    refresh();
-  }
-
   if (!settings && error) return <LoadFailure error={error} onRetry={() => setLoadVersion((version) => version + 1)} />;
-  if (!settings || !settings.configured) {
-    return (
-      <main className="setup-page">
-        <SeasonalCorners season={appearance.season} />
-        <section className="setup-card">
-          <Brand />
-          {settings && (setupRoute === "#profile" || setupRoute === "#edit-profile") ?
-            <><ListenerProfile profile={profile} editing={setupRoute === "#edit-profile"} onProfile={onProfile} season={appearance.season} />
-              <a className="text-link" href="#overview">Back to setup</a></> : settings ? (
-            <>
-              <h1>Connect your listening source</h1>
-              <HistoryImportForm settings={settings} onSaved={saved} account={profile.username} />
-              <SourceForm settings={settings} onSaved={saved} />
-              {profile.is_admin && <a className="settings-link" href="/admin">Administration</a>}
-              <div className="setup-account"><AccountSettings profile={profile} onSignOut={onSignOut} /></div>
-            </>
-          ) : <p role="status">Loading Viewer settings…</p>}
-        </section>
-      </main>
-    );
-  }
+  if (!settings) return <SessionLoading />;
   return (
-    <Dashboard appearance={appearance} key={settings.source_id} settings={settings} onSaved={saved}
-      sync={sync?.source_id === settings.source_id ? sync : null}
-      syncError={syncError} refreshSync={refresh} profile={profile} onProfile={onProfile} onSignOut={onSignOut} />
+    <Dashboard appearance={appearance} settings={settings} onSaved={setSettings}
+      historyStatus={historyStatus} historyError={historyError} refreshHistory={refresh}
+      profile={profile} onProfile={onProfile} onSignOut={onSignOut} />
   );
 }

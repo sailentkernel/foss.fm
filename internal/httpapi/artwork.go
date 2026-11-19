@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sailentkernel/maloja-viewer/internal/artwork"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/artwork"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 var artworkKey = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -39,7 +39,7 @@ func (a api) wireArtwork(values map[string]store.Artwork) map[string]artworkItem
 			item.ImageURL = &src
 		case value.Mode == "hidden":
 			item.State = "hidden"
-		case !a.source.Settings.OnlineArt:
+		case !a.source.Settings.OnlineArtwork:
 			item.State = "disabled"
 		}
 		result[id] = item
@@ -67,14 +67,7 @@ func (a api) lookupArtwork(w http.ResponseWriter, r *http.Request, _ url.Values)
 		unavailable(w)
 		return
 	}
-	if a.source.Artwork != nil {
-		a.source.Artwork.Notify()
-		if a.accounts != nil {
-			if err := a.accounts.Store.NudgeArtwork(r.Context(), a.profile.ID, a.now()); err == nil {
-				a.accounts.Wake(true)
-			}
-		}
-	}
+	a.nudgeArtwork(r)
 	writeJSON(w, http.StatusOK, struct {
 		Albums  map[string]artworkItem `json:"albums"`
 		Artists map[string]artworkItem `json:"artists"`
@@ -145,14 +138,7 @@ func (a api) overrideArtwork(w http.ResponseWriter, r *http.Request, _ url.Value
 		writeError(w, http.StatusNotFound, "not_found", "The artwork item was not found.")
 		return
 	}
-	if a.source.Artwork != nil {
-		a.source.Artwork.Notify()
-		if a.accounts != nil {
-			if err := a.accounts.Store.NudgeArtwork(r.Context(), a.profile.ID, a.now()); err == nil {
-				a.accounts.Wake(true)
-			}
-		}
-	}
+	a.nudgeArtwork(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -179,4 +165,12 @@ func (a api) artworkImage(w http.ResponseWriter, r *http.Request, query url.Valu
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(image)
+}
+
+func (a api) nudgeArtwork(r *http.Request) {
+	if a.accounts != nil && a.source.Settings.OnlineArtwork {
+		if err := a.accounts.Store.NudgeArtwork(r.Context(), a.profile.ID, a.now()); err == nil {
+			a.accounts.WakeArtwork()
+		}
+	}
 }

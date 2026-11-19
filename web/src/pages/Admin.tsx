@@ -253,8 +253,8 @@ const logLabels: Record<string, string> = {
   registration: "Registration",
   access_denied: "Access denied",
   not_found: "Page or resource missing",
-  source_settings_saved: "Source settings saved",
-  sync_queued: "Sync queued",
+  source_settings_saved: "History settings saved",
+  history_settings_saved: "History settings saved",
 };
 
 function Logs() {
@@ -360,7 +360,7 @@ function Settings() {
               }} />
             </label>
             <label>
-              <span><strong>Pause background processing</strong><small>Hold new sync and artwork jobs. Jobs already running can finish.</small></span>
+              <span><strong>Pause background processing</strong><small>Hold new artwork jobs. Jobs already running can finish.</small></span>
               <input type="checkbox" checked={draft.background_paused} disabled={working} onChange={(event) => {
                 setDraft({ ...draft, background_paused: event.target.checked });
                 setMessage("");

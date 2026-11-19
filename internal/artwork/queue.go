@@ -5,8 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sailentkernel/maloja-viewer/internal/maloja"
-	"github.com/sailentkernel/maloja-viewer/internal/store"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 const missingRetry = 14 * 24 * time.Hour
@@ -18,26 +17,10 @@ type resolver interface {
 type Queue struct {
 	db        *store.Store
 	providers resolver
-	wake      chan struct{}
 }
 
-func NewQueue(db *store.Store, client *maloja.Client, providers *Providers) *Queue {
-	return &Queue{db: db, providers: sourceResolver{client, providers}, wake: make(chan struct{}, 1)}
-}
-
-func (q *Queue) Notify() {
-	select {
-	case q.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (q *Queue) Run(ctx context.Context) {
-	for ctx.Err() == nil {
-		if worked, err := q.Step(ctx); err != nil || !worked {
-			q.wait(ctx)
-		}
-	}
+func NewQueue(db *store.Store, providers *Providers) *Queue {
+	return &Queue{db: db, providers: providers}
 }
 
 func (q *Queue) Step(ctx context.Context) (bool, error) {
@@ -71,14 +54,4 @@ func artworkOutcome(result store.ArtworkResult, err error, failures int) (string
 		delay = max(delay, throttle.retryAfter)
 	}
 	return "retrying", delay, min(failures+1, 7)
-}
-
-func (q *Queue) wait(ctx context.Context) {
-	timer := time.NewTimer(30 * time.Second)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-q.wake:
-	case <-timer.C:
-	}
 }

@@ -4,10 +4,10 @@ All results are calculated from committed Viewer rows within the selected period
 
 ## Identity and credits
 
-- One stored listen counts as one play. Include short listens and listens with missing duration. Keep plays in the same second when the importer observes distinct rows or matching multiplicities. [Row identity](sync.md#row-identity-and-duplicate-handling)
-- Trim leading and trailing Unicode whitespace from track titles, artist names and album titles. Preserve case, accents and internal spacing. Drop blank credits, remove exact duplicates, and sort the remaining names by UTF-8 byte order. A row with no remaining credits or a blank title fails window validation. Display and count these canonical names. An empty album becomes null.
-- A track is the exact trimmed `title` and the canonical set of credited `artists`. Use the tuple `[title, artists]` as its grouping key. Album and duration can distinguish listen rows but do not split track rankings. Count each distinct track key once for `unique_tracks`. Different spellings remain distinct until corrected at the source and rescanned.
-- Give each distinct credited artist one full play for a collaboration. The same listen still adds one to the overview `plays` and to its track's count. Artist counts can sum to more than total plays. `unique_artists` counts the distinct credited names. Use the credits returned on the track as supplied by Maloja after normalization.
+- One stored listen counts as one play. Include short listens and listens with missing duration. Keep plays in the same second when the importer observes distinct rows or matching multiplicities. [Row identity](listenbrainz.md#retries-and-repeat-plays)
+- Trim leading and trailing Unicode whitespace from track titles, artist names and album titles. Preserve case, accents and internal spacing. Drop blank credits, remove exact duplicates, and sort the remaining names by UTF-8 byte order. A row with no remaining credits or a blank title fails submission validation. Display and count these canonical names. An empty album becomes null.
+- A track is the exact trimmed `title` and the canonical set of credited `artists`. Use the tuple `[title, artists]` as its grouping key. Album and duration can distinguish listen rows but do not split track rankings. Count each distinct track key once for `unique_tracks`. Different spellings remain distinct.
+- Give each distinct credited artist one full play for a collaboration. The same listen still adds one to the overview `plays` and to its track's count. Artist counts can sum to more than total plays. `unique_artists` counts the distinct credited names. Use the submitted artist list when supplied and fall back to the display artist name.
 - Return the top `limit` artists and top `limit` tracks separately, both by descending `plays`. Ties use UTF-8 byte order of names for artists, then for tracks compare title followed by the canonical artist list lexicographically, with the shorter list first when it is a prefix. Ranking position is the one-based position in each returned array.
 - History searches the literal trimmed `q` substring against title, album or any single credited artist. Compare Unicode simple lowercase forms of the full query and the field, with accents preserved. Treat `%` and `_` literally. An empty query matches all rows within the date filter. Search preserves the history sort order and counts a listen once even when several fields match.
 - Library Search matches the selected entity name or title across all committed history. It returns distinct artists, albums, or tracks and their imported play counts. Use the type filter and sort by play count or name.
@@ -17,15 +17,28 @@ All results are calculated from committed Viewer rows within the selected period
 
 Use `start_date` (inclusive) and `end_date` (exclusive) at midnight in the selected `timezone`. Default to `UTC` and use the last 30 completed local dates for statistics when the request omits dates. Use local calendar arithmetic for edges and buckets, so a DST day can have 23 or 25 hours. For a timezone that skips an entire civil date, that date has an empty interval. Bucket each row by the local date of `played_at`, counting it wholly in that bucket. If clocks roll back across midnight, activity counts every UTC interval of each requested date and checks coverage across those intervals. The echoed range still uses the first midnight boundaries. Keep UTC in stored and wire timestamps.
 
-The API returns `coverage.covered_from` and `coverage.covered_to` as global UTC bounds of the contiguous interval scanned by Viewer. Use their intersection with the selected range to label results. A scanned range can be empty. A range outside those bounds has unknown history. Coverage records successful scans and still has the [upstream consistency limits](sync.md#row-identity-and-duplicate-handling).
+The API returns `coverage.covered_from` and `coverage.covered_to` as UTC bounds
+for the dashboard's saved history. New listens expand the bounds to cover their
+UTC calendar dates. Coverage retains any previously saved scan bounds. The
+client uses these bounds to display the Lifetime range and label activity.
+Coverage shows available local history and cannot establish the completeness
+of a Navidrome user's earlier playback.
 
-Daily activity includes one bucket per requested local date in ascending order. A bucket with its entire real interval covered is `scanned`, including a scanned date with `plays: 0`. A date with some coverage is `partial` and reports the play count of the covered portion, possibly zero. A date without coverage is `unscanned` and has `plays: null`. An empty civil date counts as `scanned` with zero plays if its collapsed boundary is within the coverage bounds, including either edge. When a chart shows the most recent source data, `covered_to` indicates how much of the current day has been scanned and sync status provides the last successful refresh time.
-
-Lifetime uses the entire committed import, including the current partial day when covered. Older plays can still be pending during backfill. Overview, rankings and history accept multi-year ranges; activity charts and comparisons remain bounded to 366 dates. The week chart requests just the visible week, and Lifetime has no preceding period.
+Daily activity returns one bucket per requested local date. The existing
+`scanned`, `partial`, and `unscanned` labels indicate how much of a date is
+inside the saved bounds. Overview, rankings, and history accept multi-year
+ranges. Activity charts and comparisons cover up to 366 dates per period.
 
 ## Durations and period comparisons
 
-`known_duration_seconds` sums the nonnegative durations recorded for listens, capped at the maximum signed 64-bit integer (9,223,372,036,854,775,807). `plays_with_duration` counts those values, including recorded zero. `plays_without_duration` counts missing values. For plays without recorded duration, add positive full track lengths from Maloja separately as `estimated_duration_seconds` and count those plays in `plays_with_estimated_duration`. The UI adds the two sums, marks the result approximate when estimates contribute, and discloses plays for which both values are missing. Recorded zero still takes precedence over an estimate.
+`known_duration_seconds` sums recorded playback time. `plays_with_duration`
+counts those values, including recorded zero. `plays_without_duration` counts
+missing playback times. For those plays, `estimated_duration_seconds` sums
+available full track lengths and `plays_with_estimated_duration` counts the
+plays contributing estimates. SQLite sums milliseconds before rounding each
+total to whole seconds and caps seconds at the signed 64-bit limit. Existing
+seconds-only history uses the same calculation. The UI marks totals with
+estimates as approximate and reports missing durations separately.
 
 Compare `start_date` through `end_date` against the immediately preceding range with the same number of local calendar days, using the same timezone and a single read transaction. The intervals are adjacent and disjoint. Return the same totals for both periods. Compute `play_delta` as current plays minus previous plays. `play_delta_pct` is `100 × play_delta / previous plays`, rounded to two decimal places with halves away from zero, or null when the previous play count is zero. Both deltas are null unless the entire span of both periods is within saved coverage. The UI can still show observed counts and which period was only partially scanned.
 

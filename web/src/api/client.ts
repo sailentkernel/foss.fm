@@ -1,6 +1,5 @@
 import type { components } from "./schema";
 export type Profile = components["schemas"]["Profile"];
-export type BasicAuth = components["schemas"]["MalojaBasicAuth"];
 
 let activeAccount: string | undefined;
 
@@ -33,7 +32,9 @@ export type Overview = components["schemas"]["Overview"];
 export type Rankings = components["schemas"]["Rankings"];
 export type Activity = components["schemas"]["Activity"];
 export type Comparison = components["schemas"]["Comparison"];
-export type SyncStatus = components["schemas"]["SyncStatus"];
+export type HistoryStatus = components["schemas"]["HistoryStatus"];
+export type ListenBrainzToken = components["schemas"]["ListenBrainzTokenResponse"];
+export type ListenBrainzTokenStatus = components["schemas"]["ListenBrainzTokenStatus"];
 export type History = components["schemas"]["HistoryPage"];
 export type Settings = components["schemas"]["Settings"];
 export type HistoryImport = components["schemas"]["HistoryImport"];
@@ -68,13 +69,13 @@ export async function get<T>(
 
 export async function send<T>(
   path: string,
-  method: "POST" | "PUT",
+  method: "POST" | "PUT" | "DELETE",
   body: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
   const account = path === "auth/login" || path === "auth/register" ? undefined : activeAccount;
   const headers = requestHeaders(account);
-  headers.set("Content-Type", "application/json");
+  if (body !== undefined) headers.set("Content-Type", "application/json");
   const response = await fetch("/api/v1/" + path, {
     method,
     signal,
