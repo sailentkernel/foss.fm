@@ -95,8 +95,12 @@ export function ListenTable({ rows, zone, artwork, edit }: {
         </div></td>
         <td>{href ? <a href={href}>{row.album}</a> : <span>Album not supplied</span>}</td>
         <td><time dateTime={row.played_at}>{localTimestamp(row.played_at, zone)}</time></td>
-        <td>{seconds == null ? <span title="Duration unavailable">Duration unavailable</span> :
-          (row.duration_seconds === null ? "≈" : "") + `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</td>
+        <td>{seconds == null ? (
+          <span title="Duration unavailable">
+            <span aria-hidden="true">—</span>
+            <span className="sr-only">Duration unavailable</span>
+          </span>
+        ) : (row.duration_seconds === null ? "≈" : "") + `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</td>
       </tr>;
     })}</tbody>
   </table>;
