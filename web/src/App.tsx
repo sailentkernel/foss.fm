@@ -3,6 +3,7 @@ import { get, APIError, setSessionAccount } from "./api/client";
 import type { Profile, Settings, HistoryStatus } from "./api/client";
 import { SignIn } from "./components/Auth";
 import { ErrorPage, isPageError, LoadFailure } from "./components/ErrorPage";
+import { PublicProfilePage } from "./components/People";
 import { StudioMode, useAppearance } from "./components/Preferences";
 import type { AppearanceSettings } from "./components/Preferences";
 import { Brand } from "./components/Shell";
@@ -68,7 +69,7 @@ export default function App() {
   if (error) return <LoadFailure error={error} onRetry={() => setAttempt((value) => value + 1)} />;
   if (profile === undefined) return <SessionLoading />;
   let page;
-  if (!profile) page = <SignIn admin={isAdminPage} onSignedIn={(next) => {
+  if (!profile) page = <SignedOut admin={isAdminPage} onSignedIn={(next) => {
     if (next.is_admin && !isAdminPage) history.replaceState(null, "", "/admin");
     updateProfile(next);
   }} />;
@@ -81,6 +82,26 @@ export default function App() {
     page = <SignedIn key={profile.username} appearance={appearance} profile={profile} onProfile={updateProfile} onSignOut={() => updateProfile(null)} />;
   }
   return <StudioMode value={appearance.value.interfaceStyle === "studio"}>{page}</StudioMode>;
+}
+
+function SignedOut({ admin, onSignedIn }: { admin: boolean; onSignedIn: (profile: Profile) => void }) {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const change = () => setHash(location.hash);
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  }, []);
+  const [page, query] = hash.slice(1).split("?", 2);
+  const params = new URLSearchParams(query);
+  const username = !admin && page === "people" ? params.get("username") : "";
+  if (!username) return <SignIn admin={admin} onSignedIn={onSignedIn} />;
+  return <main className="public-profile-page">
+    <header className="public-profile-nav">
+      <Brand href="/" />
+      <a className="settings-button" href="/#login">Sign in</a>
+    </header>
+    <PublicProfilePage key={username} username={username} params={params} />
+  </main>;
 }
 
 function SessionLoading() {

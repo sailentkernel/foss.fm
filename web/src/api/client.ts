@@ -1,5 +1,9 @@
 import type { components } from "./schema";
 export type Profile = components["schemas"]["Profile"];
+export type ProfileVisibility = components["schemas"]["ProfileVisibility"];
+export type PublicProfile = components["schemas"]["PublicProfile"];
+export type ProfilePage = components["schemas"]["ProfilePage"];
+export type ConnectionKind = components["schemas"]["ConnectionKind"];
 
 let activeAccount: string | undefined;
 

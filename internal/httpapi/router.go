@@ -78,6 +78,13 @@ func (a api) handler(assets http.Handler) http.Handler {
 		routes["/api/v1/auth/logout"] = map[string]endpoint{"POST": {"", api.logout, false}}
 		routes["/api/v1/auth/profile"] = map[string]endpoint{"PUT": {"", api.saveBio, false}}
 		routes["/api/v1/auth/avatar"] = map[string]endpoint{"GET": {"", api.avatar, false}, "PUT": {"", api.saveAvatar, false}}
+		routes["/api/v1/profiles/visibility"] = map[string]endpoint{"GET": {"", api.profileVisibility, false}, "PUT": {"", api.saveProfileVisibility, false}}
+		routes["/api/v1/profiles/directory"] = map[string]endpoint{"GET": {"prefix after", api.profileDirectory, false}}
+		routes["/api/v1/profiles/view"] = map[string]endpoint{"GET": {"username", api.viewProfile, false}}
+		routes["/api/v1/profiles/avatar"] = map[string]endpoint{"GET": {"username version", api.sharedAvatar, false}}
+		routes["/api/v1/profiles/connections"] = map[string]endpoint{"GET": {"username kind after", api.profileConnections, false}}
+		routes["/api/v1/profiles/network"] = map[string]endpoint{"GET": {"kind after", api.ownConnections, false}}
+		routes["/api/v1/profiles/follow"] = map[string]endpoint{"PUT": {"", api.followProfile, false}}
 		routes["/api/v1/admin/accounts"] = map[string]endpoint{"GET": {"after prefix", api.adminAccounts, false}, "PUT": {"", api.adminBan, false}}
 		routes["/api/v1/admin/logs"] = map[string]endpoint{"GET": {"before", api.adminLogs, false}}
 		routes["/api/v1/admin/settings"] = map[string]endpoint{"GET": {"", api.adminSettings, false}, "PUT": {"", api.saveAdminSettings, false}}
@@ -166,12 +173,24 @@ func (a api) handler(assets http.Handler) http.Handler {
 		}
 		target := a
 		admin := strings.HasPrefix(path, "/api/v1/admin/")
+		profiles := strings.HasPrefix(path, "/api/v1/profiles/")
 		if a.accounts != nil && path != "/api/v1/health" {
 			if !trySlot(w, a.protection.requests) {
 				return
 			}
 			defer func() { <-a.protection.requests }()
-			if path != "/api/v1/auth/register" && path != "/api/v1/auth/login" {
+			switch {
+			case path == "/api/v1/auth/register" || path == "/api/v1/auth/login" ||
+				path == "/api/v1/profiles/avatar" || path == "/api/v1/profiles/connections":
+			case path == "/api/v1/profiles/view" && r.Header.Get("X-Viewer-Account") == "":
+				profile, err := a.accounts.Store.Session(r.Context(), a.token(r), a.now())
+				if err != nil && !errors.Is(err, accounts.ErrSession) {
+					unavailable(w)
+					return
+				}
+				target.profile = profile
+				setRequestActor(w, profile.Username)
+			default:
 				profile, ok := a.authenticate(w, r)
 				if !ok {
 					return
@@ -184,7 +203,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 				}
 			}
 		}
-		if target.profile.ID != "" && !admin && !strings.HasPrefix(path, "/api/v1/auth/") && path != "/api/v1/listenbrainz/token" {
+		if target.profile.ID != "" && !admin && !profiles && !strings.HasPrefix(path, "/api/v1/auth/") && path != "/api/v1/listenbrainz/token" {
 			v, release, err := a.accounts.Acquire(r.Context(), target.profile.ID)
 			if err != nil {
 				unavailable(w)

@@ -48,6 +48,7 @@ const defaults: Record<string, unknown> = {
   "history/status": example("history/status", "saved"),
   "listens": historyPage,
   "listenbrainz/token": { active: false },
+  "profiles/visibility": { public: false, sections: [] },
   "artwork/lookup": { albums: {}, artists: {} },
 };
 const apiPath = (url: string) => new URL(url, "http://localhost").pathname.replace("/api/v1/", "");
@@ -125,7 +126,7 @@ it("opens Preferences from an empty library and manages a key for the signed-in 
 
   location.hash = "#overview";
   await screen.findByRole("heading", { name: "No listens yet" });
-  location.hash = "#settings";
+  location.hash = "#settings?section=navidrome";
   const reopened = within(await screen.findByRole("region", { name: "Navidrome" }));
   fireEvent.click(await reopened.findByRole("button", { name: "Revoke API key" }));
   expect(await reopened.findByText("API key revoked.")).toBeTruthy();
@@ -256,6 +257,8 @@ it("keeps Viewer behind sign-in and opens Preferences after registration", async
         return json(emptyHistory);
       case "listenbrainz/token":
         return json({ active: false });
+      case "profiles/visibility":
+        return json(defaults["profiles/visibility"]);
       case "auth/logout":
         authenticated = false;
         return new Response(null, { status: 204 });
@@ -274,6 +277,7 @@ it("keeps Viewer behind sign-in and opens Preferences after registration", async
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
   await screen.findByRole("heading", { name: "No listens yet" });
   fireEvent.click(screen.getByRole("link", { name: "Open Preferences" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Account" }));
   fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
   await screen.findByRole("heading", { name: "Sign in to Viewer" });
   expect(screen.queryByRole("heading", { name: "Preferences" })).toBeNull();
@@ -321,7 +325,7 @@ it("applies seasonal decorations only for a selected theme and restores the choi
 });
 
 it("restores a saved navigation color and can switch back to the theme color", async () => {
-  history.replaceState(null, "", "/#settings");
+  history.replaceState(null, "", "/#settings?section=navigation");
   localStorage.setItem(`viewer:${profile.username}:appearance`, JSON.stringify({ nav: "#285354", layout: "top" }));
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
   render(<App />);
@@ -659,6 +663,7 @@ it("ranks all artists by time before choosing which bubbles to display", async (
   await screen.findByRole("heading", { name: profile.username });
   expect((screen.getByLabelText("Timeframe") as HTMLSelectElement).value).toBe("lifetime");
   fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Labs" }));
   const remember = await screen.findByRole("checkbox", { name: "Remember Labs choices" });
   expect((remember as HTMLInputElement).checked).toBe(true);
   fireEvent.click(remember);
@@ -830,6 +835,7 @@ it("searches the library by type and opens the exact song", async () => {
 });
 
 it("keeps profile editing separate from preferences and displays the saved bio", async () => {
+  history.replaceState(null, "", "/#settings?section=account");
   vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
     const path = apiPath(url);
     if (path === "auth/profile") {
@@ -849,4 +855,57 @@ it("keeps profile editing separate from preferences and displays the saved bio",
   await screen.findByText("Bio saved.");
   fireEvent.click(screen.getByRole("link", { name: "Back to profile" }));
   await screen.findByText("Synthetic listener bio");
+});
+
+it("finds an individual preference and saves only the sections the listener selects", async () => {
+  history.replaceState(null, "", "/#settings");
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+    const path = apiPath(url);
+    if (path === "profiles/visibility" && options?.method === "PUT") {
+      const visibility = JSON.parse(String(options.body));
+      expect(visibility).toEqual({ public: true, sections: ["followers", "overview"] });
+      return json(visibility);
+    }
+    return json(defaults[path]);
+  }));
+  render(<App />);
+  const search = await screen.findByRole("searchbox", { name: "Search settings" });
+  fireEvent.change(search, { target: { value: "show followers" } });
+  expect(screen.queryByRole("combobox", { name: "Theme" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Followers Profile privacy" }));
+  const followers = screen.getByRole<HTMLInputElement>("checkbox", { name: "Followers" });
+  const makePublic = screen.getByRole<HTMLInputElement>("checkbox", { name: /Make my profile public/ });
+  await waitFor(() => expect(makePublic.disabled).toBe(false));
+  expect(followers.checked).toBe(false);
+  expect(makePublic.checked).toBe(false);
+  fireEvent.click(followers);
+  fireEvent.click(makePublic);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Listening overview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save profile privacy" }));
+  await screen.findByText("Profile privacy saved.");
+  expect(screen.getByRole("link", { name: "View public profile" }).getAttribute("href")).toBe("#people?username=fixture-listener");
+});
+
+it("opens a shared profile for a signed-out visitor and handles a private profile link", async () => {
+  history.replaceState(null, "", "/#people?username=fixture-public");
+  const fetcher = vi.fn(async (url: string) => {
+    if (apiPath(url) === "auth/session") return json({}, 401);
+    if (apiPath(url) === "profiles/view") {
+      const name = new URL(url, "http://localhost").searchParams.get("username");
+      return name === "fixture-public"
+        ? json({ username: name, connections: [], bio: "Synthetic shared bio" })
+        : json({}, 404);
+    }
+    throw new Error("Unexpected request");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<App />);
+  await screen.findByRole("heading", { name: "fixture-public" });
+  expect(screen.getByText("Synthetic shared bio")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Follow" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Lifetime listening" })).toBeNull();
+  expect(fetcher.mock.calls.map(([url]) => apiPath(url))).toEqual(["auth/session", "profiles/view"]);
+  location.hash = "#people?username=fixture-private";
+  await screen.findByRole("heading", { name: "Profile unavailable" });
+  expect(screen.queryByText("Synthetic shared bio")).toBeNull();
 });

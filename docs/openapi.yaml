@@ -7,8 +7,9 @@ info:
     Go serves each account's history from SQLite. The ListenBrainz receiver at /1/
     uses a per-account Authorization header and accepts server-to-server requests. A secure, HTTP-only session cookie expires 30 days after sign-in.
     Local loopback development over HTTP uses the viewer_session cookie instead.
-    The credentials endpoints and health are public. All other operations return 401
-    unless the session is valid. Mutations use same-origin JSON and may return 429
+    The credentials endpoints and health are public. Public profiles and their shared
+    sections can also be read without a session. Other operations return 401 unless
+    the session is valid. Mutations use same-origin JSON and may return 429
     with Retry-After. Administration operations require a deployment-managed
     administrator session and return 403 for regular accounts. HTTPS deployments
     configure an explicit public origin.
@@ -275,7 +276,7 @@ paths:
   /api/v1/auth/profile:
     put:
       operationId: updateProfile
-      summary: Update the current account's private bio
+      summary: Update the current account's bio
       requestBody:
         required: true
         content:
@@ -334,6 +335,151 @@ paths:
           $ref: '#/components/responses/InvalidQuery'
         '401':
           $ref: '#/components/responses/SignInRequired'
+        '429':
+          $ref: '#/components/responses/RateLimit'
+  /api/v1/profiles/visibility:
+    get:
+      operationId: getProfileVisibility
+      summary: Read the current account's profile sharing settings
+      responses:
+        '200':
+          $ref: '#/components/responses/ProfileVisibility'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+    put:
+      operationId: saveProfileVisibility
+      summary: Set profile visibility and replace the list of shared sections
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProfileVisibility'}
+      responses:
+        '200':
+          $ref: '#/components/responses/ProfileVisibility'
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+  /api/v1/profiles/directory:
+    get:
+      operationId: listPublicProfiles
+      summary: List public profiles in ascending username order
+      parameters:
+        - name: prefix
+          in: query
+          schema: {type: string, maxLength: 32}
+        - $ref: '#/components/parameters/ProfileAfter'
+      responses:
+        '200':
+          $ref: '#/components/responses/ProfilePage'
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+  /api/v1/profiles/view:
+    get:
+      operationId: viewPublicProfile
+      summary: Read a public profile and its opted-in sections
+      security:
+        - {}
+        - ViewerSession: []
+      parameters:
+        - $ref: '#/components/parameters/ProfileUsername'
+      responses:
+        '200':
+          description: Shared fields and, for another signed-in listener, their relationship to this account.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicProfile'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '404':
+          $ref: '#/components/responses/ProfileUnavailable'
+  /api/v1/profiles/avatar:
+    get:
+      operationId: getPublicProfileAvatar
+      summary: Read a profile picture that its owner has made public
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProfileUsername'
+        - name: version
+          in: query
+          schema: {type: integer, minimum: 0}
+          description: Optional avatar revision for refreshing the browser image when it changes.
+      responses:
+        '200':
+          description: The account's sanitized profile picture.
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+            image/jpeg:
+              schema: {type: string, format: binary}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '404':
+          $ref: '#/components/responses/ProfileUnavailable'
+  /api/v1/profiles/connections:
+    get:
+      operationId: listProfileConnections
+      summary: List followers, following, or mutual follows
+      description: Lists public accounts only, and only if the profile owner shares this section.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProfileUsername'
+        - $ref: '#/components/parameters/ProfileAfter'
+        - name: kind
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/ConnectionKind'}
+      responses:
+        '200':
+          $ref: '#/components/responses/ProfilePage'
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '404':
+          $ref: '#/components/responses/ProfileUnavailable'
+  /api/v1/profiles/network:
+    get:
+      operationId: listOwnConnections
+      summary: List the signed-in account's active followers, following, or mutual follows
+      parameters:
+        - $ref: '#/components/parameters/ProfileAfter'
+        - name: kind
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/ConnectionKind'}
+      responses:
+        '200':
+          $ref: '#/components/responses/ProfilePage'
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+  /api/v1/profiles/follow:
+    put:
+      operationId: setProfileFollow
+      summary: Follow a public account or remove an existing follow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, following]
+              properties:
+                username: {type: string}
+                following: {type: boolean}
+      responses:
+        '204':
+          description: Follow state set.
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '404':
+          $ref: '#/components/responses/ProfileUnavailable'
         '429':
           $ref: '#/components/responses/RateLimit'
   /api/v1/admin/accounts:
@@ -1053,6 +1199,16 @@ components:
                 format: password
                 description: Registration requires at least 8 characters. Both operations accept up to 512 UTF-8 bytes.
   parameters:
+    ProfileUsername:
+      name: username
+      in: query
+      required: true
+      schema: {type: string, minLength: 3, maxLength: 32}
+    ProfileAfter:
+      name: after
+      in: query
+      schema: {type: string, minLength: 3, maxLength: 32}
+      description: Username cursor returned by the previous page.
     StartDate:
       name: start_date
       in: query
@@ -1120,6 +1276,21 @@ components:
         maximum: 50
         default: 10
   responses:
+    ProfileVisibility:
+      description: The signed-in account's sharing settings.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ProfileVisibility'}
+    ProfilePage:
+      description: Up to 30 accounts in ascending username order.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ProfilePage'}
+    ProfileUnavailable:
+      description: The profile or requested section is unavailable.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
     ListenBrainzAccepted:
       description: The receiver accepted the submission.
       content:
@@ -1235,6 +1406,102 @@ components:
         bio: {type: string, maxLength: 500}
         avatar_version: {type: integer, minimum: 0}
         is_admin: {type: boolean}
+    ProfileVisibility:
+      type: object
+      additionalProperties: false
+      required: [public, sections]
+      properties:
+        public: {type: boolean, default: false}
+        sections:
+          type: array
+          uniqueItems: true
+          maxItems: 11
+          description: When public is false, all sections are private.
+          items:
+            type: string
+            enum: [bio, avatar, followers, following, friends, overview, top_artists, top_albums, top_tracks, recent_listens, activity]
+    ConnectionKind:
+      type: string
+      enum: [followers, following, friends]
+    ProfilePage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [username, public]
+            properties:
+              username: {type: string}
+              public: {type: boolean}
+        next_after: {type: string}
+    PublicProfile:
+      type: object
+      additionalProperties: false
+      required: [username, connections]
+      properties:
+        username: {type: string}
+        bio: {type: string}
+        avatar_version: {type: integer, minimum: 0}
+        connections:
+          type: array
+          items: {$ref: '#/components/schemas/ConnectionKind'}
+        relationship:
+          type: object
+          additionalProperties: false
+          required: [following, follows_you]
+          properties:
+            following: {type: boolean}
+            follows_you: {type: boolean}
+        overview:
+          $ref: '#/components/schemas/Totals'
+        top_artists:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [artist, plays]
+            properties:
+              artist: {type: string}
+              plays: {type: integer, minimum: 1}
+        top_albums: &profileRanks
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [title, artists, plays]
+            properties:
+              title: {type: string}
+              artists: {$ref: '#/components/schemas/ArtistCredits'}
+              plays: {type: integer, minimum: 1}
+        top_tracks: *profileRanks
+        recent_listens:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            additionalProperties: false
+            required: [title, artists, played_at]
+            properties:
+              title: {type: string}
+              artists: {$ref: '#/components/schemas/ArtistCredits'}
+              played_at: {type: string, format: date-time}
+        activity:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [date, plays]
+            properties:
+              date: {type: string, format: date}
+              plays: {type: integer, minimum: 0, nullable: true}
     LibraryPage:
       type: object
       required: [items, next_offset]

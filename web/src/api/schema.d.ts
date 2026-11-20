@@ -167,7 +167,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Update the current account's private bio */
+        /** Update the current account's bio */
         put: operations["updateProfile"];
         post?: never;
         delete?: never;
@@ -187,6 +187,129 @@ export interface paths {
         get: operations["getAvatar"];
         /** Upload or remove the current account's profile picture */
         put: operations["updateAvatar"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the current account's profile sharing settings */
+        get: operations["getProfileVisibility"];
+        /** Set profile visibility and replace the list of shared sections */
+        put: operations["saveProfileVisibility"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List public profiles in ascending username order */
+        get: operations["listPublicProfiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a public profile and its opted-in sections */
+        get: operations["viewPublicProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a profile picture that its owner has made public */
+        get: operations["getPublicProfileAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List followers, following, or mutual follows
+         * @description Lists public accounts only, and only if the profile owner shares this section.
+         */
+        get: operations["listProfileConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the signed-in account's active followers, following, or mutual follows */
+        get: operations["listOwnConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profiles/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Follow a public account or remove an existing follow */
+        put: operations["setProfileFollow"];
         post?: never;
         delete?: never;
         options?: never;
@@ -609,6 +732,57 @@ export interface components {
             avatar_version: number;
             is_admin: boolean;
         };
+        ProfileVisibility: {
+            /** @default false */
+            public: boolean;
+            /** @description When public is false, all sections are private. */
+            sections: ("bio" | "avatar" | "followers" | "following" | "friends" | "overview" | "top_artists" | "top_albums" | "top_tracks" | "recent_listens" | "activity")[];
+        };
+        /** @enum {string} */
+        ConnectionKind: "followers" | "following" | "friends";
+        ProfilePage: {
+            items: {
+                username: string;
+                public: boolean;
+            }[];
+            next_after?: string;
+        };
+        PublicProfile: {
+            username: string;
+            bio?: string;
+            avatar_version?: number;
+            connections: components["schemas"]["ConnectionKind"][];
+            relationship?: {
+                following: boolean;
+                follows_you: boolean;
+            };
+            overview?: components["schemas"]["Totals"];
+            top_artists?: {
+                artist: string;
+                plays: number;
+            }[];
+            top_albums?: {
+                title: string;
+                artists: components["schemas"]["ArtistCredits"];
+                plays: number;
+            }[];
+            top_tracks?: {
+                title: string;
+                artists: components["schemas"]["ArtistCredits"];
+                plays: number;
+            }[];
+            recent_listens?: {
+                title: string;
+                artists: components["schemas"]["ArtistCredits"];
+                /** Format: date-time */
+                played_at: string;
+            }[];
+            activity?: {
+                /** Format: date */
+                date: string;
+                plays: number | null;
+            }[];
+        };
         LibraryPage: {
             next_offset: number | null;
             items: {
@@ -896,6 +1070,33 @@ export interface components {
         };
     };
     responses: {
+        /** @description The signed-in account's sharing settings. */
+        ProfileVisibility: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ProfileVisibility"];
+            };
+        };
+        /** @description Up to 30 accounts in ascending username order. */
+        ProfilePage: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ProfilePage"];
+            };
+        };
+        /** @description The profile or requested section is unavailable. */
+        ProfileUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
         /** @description The receiver accepted the submission. */
         ListenBrainzAccepted: {
             headers: {
@@ -1042,6 +1243,9 @@ export interface components {
         };
     };
     parameters: {
+        ProfileUsername: string;
+        /** @description Username cursor returned by the previous page. */
+        ProfileAfter: string;
         /**
          * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
          * @example 2026-02-11
@@ -1435,6 +1639,172 @@ export interface operations {
             200: components["responses"]["OwnProfile"];
             400: components["responses"]["InvalidQuery"];
             401: components["responses"]["SignInRequired"];
+            429: components["responses"]["RateLimit"];
+        };
+    };
+    getProfileVisibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ProfileVisibility"];
+            401: components["responses"]["SignInRequired"];
+        };
+    };
+    saveProfileVisibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileVisibility"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ProfileVisibility"];
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+        };
+    };
+    listPublicProfiles: {
+        parameters: {
+            query?: {
+                prefix?: string;
+                /** @description Username cursor returned by the previous page. */
+                after?: components["parameters"]["ProfileAfter"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ProfilePage"];
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+        };
+    };
+    viewPublicProfile: {
+        parameters: {
+            query: {
+                username: components["parameters"]["ProfileUsername"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shared fields and, for another signed-in listener, their relationship to this account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicProfile"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            404: components["responses"]["ProfileUnavailable"];
+        };
+    };
+    getPublicProfileAvatar: {
+        parameters: {
+            query: {
+                username: components["parameters"]["ProfileUsername"];
+                /** @description Optional avatar revision for refreshing the browser image when it changes. */
+                version?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's sanitized profile picture. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/jpeg": string;
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            404: components["responses"]["ProfileUnavailable"];
+        };
+    };
+    listProfileConnections: {
+        parameters: {
+            query: {
+                username: components["parameters"]["ProfileUsername"];
+                /** @description Username cursor returned by the previous page. */
+                after?: components["parameters"]["ProfileAfter"];
+                kind: components["schemas"]["ConnectionKind"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ProfilePage"];
+            400: components["responses"]["InvalidQuery"];
+            404: components["responses"]["ProfileUnavailable"];
+        };
+    };
+    listOwnConnections: {
+        parameters: {
+            query: {
+                /** @description Username cursor returned by the previous page. */
+                after?: components["parameters"]["ProfileAfter"];
+                kind: components["schemas"]["ConnectionKind"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ProfilePage"];
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+        };
+    };
+    setProfileFollow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    username: string;
+                    following: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Follow state set. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            404: components["responses"]["ProfileUnavailable"];
             429: components["responses"]["RateLimit"];
         };
     };

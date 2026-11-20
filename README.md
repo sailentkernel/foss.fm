@@ -231,7 +231,20 @@ Preferences → Labs controls whether Viewer remembers these choices and your
 Lab timeframes in this browser.
 
 The overview shows your username and profile picture. Select the picture or
-Edit profile to open Preferences, then upload a picture under Account.
+Edit profile to update your bio and picture.
 Its banner uses cached artwork from your most-played albums in the selected
 period, fading to black at the top. Without available artwork, a simple colored
 gradient previews the banner with the same fade.
+
+### Public profiles and connections
+
+Profiles start private. In **Preferences → Profile privacy**, turn on **Make my
+profile public**, choose which sections to share, and save. Anyone with the link
+can open the public view. Turn off the same setting to make the profile private
+again. You can use the buttons at the top of Preferences to switch sections or
+search for a specific setting.
+
+Find public profiles in **People**. Sign in to follow someone. When two
+listeners follow each other, they appear in each other's **Friends** lists.
+You can view your own connections from People even with a private profile.
+Shared connection lists only include public accounts.

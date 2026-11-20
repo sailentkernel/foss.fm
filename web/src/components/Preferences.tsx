@@ -203,13 +203,13 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
       <h2 id="appearance-preferences">Appearance</h2>
       <p>Changes are saved on this device.</p>
       <label className="preference-row">Interface style
-        <select value={value.interfaceStyle} onChange={event => change({ interfaceStyle: interfaceStyle(event.target.value) })}>
+        <select id="appearance-style" value={value.interfaceStyle} onChange={event => change({ interfaceStyle: interfaceStyle(event.target.value) })}>
           {Object.entries(interfaceStyles).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
       <div className="mode-control">
-        <span id="theme-mode">Mode</span>
-        <div className="theme-choices" role="group" aria-labelledby="theme-mode">
+        <span id="theme-mode-label">Mode</span>
+        <div id="theme-mode" className="theme-choices" role="group" aria-labelledby="theme-mode-label">
           {modes.map((mode) => <button className="theme-choice" aria-pressed={value.mode === mode} key={mode}
             onClick={() => change({ mode, palette: Object.hasOwn(allPalettes, value.palette) ? value.palette : "default" })}>
             <span className={"theme-swatch " + mode} aria-hidden="true"><i/><b/><em/></span>{mode[0].toUpperCase() + mode.slice(1)}
@@ -217,7 +217,7 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
         </div>
       </div>
       <label className="preference-row">Theme
-        <select value={value.palette} onChange={(event) => change({ palette: event.target.value })}>
+        <select id="appearance-theme" value={value.palette} onChange={(event) => change({ palette: event.target.value })}>
           {Object.entries(palettes).map(([id, palette]) => <option key={id} value={id}>{palette.label}</option>)}
           <optgroup label="Seasonal themes">
             {Object.entries(seasonalThemes).map(([id, palette]) => <option key={id} value={id}>{palette.label}</option>)}
@@ -228,12 +228,12 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
         </select>
       </label>
       <label className="preference-row">Font
-        <select value={value.font} onChange={(event) => change({ font: event.target.value as Font })}>
+        <select id="appearance-font" value={value.font} onChange={(event) => change({ font: event.target.value as Font })}>
           {Object.entries(fonts).map(([id, [label]]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
       <details className="custom-colors">
-        <summary>Custom colors <small>Accent, background and text</small></summary>
+        <summary id="appearance-colors">Custom colors <small>Accent, background and text</small></summary>
         {(["accent", "background", "foreground"] as const).map((name) => <div className="preference-row" key={name}>
           {name === "foreground" ? "Text" : name[0].toUpperCase() + name.slice(1)}
           <ColorField label={name === "foreground" ? "Text" : name[0].toUpperCase() + name.slice(1)}
@@ -241,7 +241,7 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
         </div>)}
         {contrast(colors.background, colors.foreground) < 4.5 && <p role="status">Text and background have low contrast.</p>}
       </details>
-      <button className="text-link" onClick={() => change({
+      <button id="appearance-reset" className="text-link" onClick={() => change({
         interfaceStyle: defaults.interfaceStyle, mode: defaults.mode, palette: defaults.palette,
         font: defaults.font, accent: "", background: "", foreground: "",
         artistShape: defaults.artistShape, albumShape: defaults.albumShape,
@@ -254,7 +254,7 @@ export function ArtworkPreferences({ appearance }: { appearance: AppearanceSetti
   return <section className="preference-section" aria-labelledby="artwork-preferences">
     <h2 id="artwork-preferences">Artwork shapes</h2>
     {([["artistShape", "Artist photos"], ["albumShape", "Album covers"]] as const).map(([field, label]) =>
-      <fieldset className="artwork-shape-picker" key={field}>
+      <fieldset id={field === "artistShape" ? "artist-artwork-shape" : "album-artwork-shape"} className="artwork-shape-picker" key={field}>
         <legend>{label}</legend>
         <div className="artwork-shape-choices">
           {Object.entries(artworkShapes).map(([shape, name]) =>
@@ -272,11 +272,11 @@ export function NavigationPreferences({ appearance }: { appearance: AppearanceSe
   return <section className="preference-section" aria-labelledby="navigation-preferences">
       <h2 id="navigation-preferences">Navigation</h2>
       <label className="preference-row">Layout
-        <select value={value.layout} onChange={(event) => change({ layout: event.target.value === "top" ? "top" : "sidebar" })}>
+        <select id="navigation-layout" value={value.layout} onChange={(event) => change({ layout: event.target.value === "top" ? "top" : "sidebar" })}>
           <option value="sidebar">{value.interfaceStyle === "classic" ? "Sidebar" : "Sidebar / bottom bar"}</option><option value="top">Top navigation</option>
         </select>
       </label>
-      <div className="preference-row">Color
+      <div id="navigation-color" className="preference-row">Color
         <ColorField label="Navigation color" color={navigationColor} onChange={(nav) => change({ nav })} />
       </div>
       <button className="text-link" disabled={!value.nav} onClick={() => change({ nav: defaults.nav })}>Use theme color</button>
