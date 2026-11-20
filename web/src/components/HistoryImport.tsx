@@ -70,7 +70,7 @@ export function HistoryImportForm({ onImported, account }: { onImported: () => v
     <p>Choose a Last.fm scrobbles CSV or a Spotify streaming history JSON or ZIP. Imported plays belong to this Viewer account.</p>
     <form className="source-form" onSubmit={(event) => { event.preventDefault(); void upload(); }}>
       <label>Listening history files
-        <input ref={field} type="file" accept=".csv,.scv,.json,.zip" multiple required disabled={!!working}
+        <input id="import-history-files" ref={field} type="file" accept=".csv,.scv,.json,.zip" multiple required disabled={!!working}
           onChange={event => {
             setFiles(Array.from(event.target.files ?? []));
             setErrors([]);

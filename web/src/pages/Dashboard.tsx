@@ -13,6 +13,9 @@ import { SearchResults, searchKinds } from "../components/LibrarySearch";
 import type { SearchKind } from "../components/LibrarySearch";
 import { AppearancePreferences, ArtworkPreferences, keep, NavigationPreferences, stored } from "../components/Preferences";
 import type { AppearanceSettings } from "../components/Preferences";
+import { PreferencesMenu } from "../components/PreferencesMenu";
+import { ProfilePrivacy } from "../components/ProfilePrivacy";
+import { People } from "../components/People";
 import { Icon, PageHeading, Shell } from "../components/Shell";
 import { NavidromeSettings } from "../components/NavidromeSettings";
 import { HistoryImportForm } from "../components/HistoryImport";
@@ -32,7 +35,7 @@ const pages = {
   overview: "Overview", history: "Listening history", artists: "Artists", albums: "Albums",
   calendar: "Listening calendar", labs: "Labs", settings: "Preferences", search: "Search",
   artist: "Artist", album: "Album", track: "Song", other: "Other artists",
-  profile: "View profile", "edit-profile": "Edit profile",
+  profile: "View profile", "edit-profile": "Edit profile", people: "People",
 } as const;
 type Page = keyof typeof pages;
 const emptyListens: Listen[] = [];
@@ -440,6 +443,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     { icon: "search", label: "Search", href: "#search", active: page === "search" || page === "track" },
     { icon: "calendar", label: "Calendar", href: "#calendar", active: page === "calendar" },
     { icon: "labs", label: "Labs", href: "#labs", active: isLabs },
+    { icon: "people", label: "People", href: "#people", active: page === "people" },
   ] as const;
 
   const timeAction = "Show listening time in " + (unit === "hours" ? "minutes" : "hours");
@@ -489,29 +493,36 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     pageClass={page + "-page"} footer={settingsLink}>
     {page === "settings" ? <>
       <PageHeading title="Preferences" />
-      <div className="preferences">
-        <NavidromeSettings receiverURL={settings.listenbrainz_url} />
-        <AppearancePreferences appearance={appearance} />
-        <HistoryImportForm onImported={refreshHistory} account={profile.username} />
-        <ArtworkPreferences appearance={appearance} />
-        <NavigationPreferences appearance={appearance} />
-        <section className="preference-section" aria-labelledby="labs-preferences">
-          <h2 id="labs-preferences">Labs</h2>
-          <label className="lab-remember"><input type="checkbox" checked={labPreferences.remember}
-            onChange={event => changeLabs({ remember: event.target.checked })} />Remember Labs choices</label>
-          <p>Save timeframes and display choices in this browser.</p>
-        </section>
-        <HistoryPreferences settings={settings} onSaved={next => {
-          onSaved(next);
-          setZone(next.timezone);
-          setZoneDraft(next.timezone);
-          setDateError("");
-          clearDay();
+      <PreferencesMenu section={params.get("section")} onSelect={section => updateParam("section", section)} isAdmin={profile.is_admin}
+        panels={{
+          navidrome: <NavidromeSettings receiverURL={settings.listenbrainz_url} />,
+          appearance: <AppearancePreferences appearance={appearance} />,
+          artwork: <ArtworkPreferences appearance={appearance} />,
+          navigation: <NavigationPreferences appearance={appearance} />,
+          history: <>
+            <HistoryPreferences settings={settings} onSaved={next => {
+              onSaved(next);
+              setZone(next.timezone);
+              setZoneDraft(next.timezone);
+              setDateError("");
+              clearDay();
+            }} />
+            <HistoryImportForm onImported={refreshHistory} account={profile.username} />
+          </>,
+          labs: <section className="preference-section" aria-labelledby="labs-preferences">
+            <h2 id="labs-preferences">Labs</h2>
+            <label className="lab-remember"><input id="labs-remember" type="checkbox" checked={labPreferences.remember}
+              onChange={event => changeLabs({ remember: event.target.checked })} />Remember Labs choices</label>
+            <p>Save timeframes and display choices in this browser.</p>
+          </section>,
+          profile: <ProfilePrivacy username={profile.username} />,
+          account: <>
+            <AccountSettings profile={profile} onSignOut={onSignOut} />
+            {profile.is_admin && <a id="account-admin" className="settings-button" href="/admin">Open administration</a>}
+          </>,
         }} />
-        <AccountSettings profile={profile} onSignOut={onSignOut} />
-        {profile.is_admin && <a className="settings-button" href="/admin">Open administration</a>}
-      </div>
     </> : isListenerProfile ? <ListenerProfile profile={profile} editing={page === "edit-profile"} onProfile={onProfile} season={appearance.season} />
+    : page === "people" ? <People username={profile.username} params={params} />
     : page === "missing" ? <>
       <PageHeading title="Page not found" />
       <EmptyState title="This page may have moved"><a className="settings-button" href="#overview">Back to overview</a></EmptyState>
@@ -521,7 +532,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
         {historyError ? listNotice(historyError, refreshHistory) : historyStatus
           ? <p>Connect Navidrome or import a listening history file to get started.</p>
           : <p role="status">Loading listening history…</p>}
-        <a className="text-link" href="#settings">Open Preferences</a>
+        <a className="text-link" href="#settings?section=navidrome">Open Preferences</a>
       </section>
     </> : <>
       {page === "overview" ? <ListenerHeader profile={profile} period={periodLabel} albums={bannerAlbums}
@@ -802,11 +813,11 @@ function HistoryPreferences({ settings, onSaved }: { settings: Settings; onSaved
     <h2 id="history-preferences">History settings</h2>
     <form className="source-form" onSubmit={save}>
       <label>Display timezone
-        <input value={timezone} onChange={event => { setTimezone(event.target.value); setSaved(false); }} required disabled={working} />
+        <input id="history-timezone" value={timezone} onChange={event => { setTimezone(event.target.value); setSaved(false); }} required disabled={working} />
         <small>Use UTC, an IANA timezone such as Europe/Helsinki, or an offset such as +02:00.</small>
       </label>
       <label className="artwork-toggle">
-        <input type="checkbox" checked={online} disabled={working}
+        <input id="history-artwork" type="checkbox" checked={online} disabled={working}
           onChange={event => { setOnline(event.target.checked); setSaved(false); }} />
         <span>Online artwork
           <small>Look up missing artwork using MusicBrainz, Cover Art Archive, Wikidata, and Wikimedia Commons.</small>

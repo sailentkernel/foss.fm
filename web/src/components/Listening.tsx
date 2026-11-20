@@ -23,16 +23,17 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   return <div className="empty-state"><h3>{title}</h3>{children}</div>;
 }
 
-export function SearchBox({ value, onChange, label, placeholder, inputRef }: {
+export function SearchBox({ value, onChange, label, placeholder, inputRef, maxLength = 100 }: {
   value: string;
   onChange: (value: string) => void;
   label: string;
   placeholder: string;
   inputRef?: Ref<HTMLInputElement>;
+  maxLength?: number;
 }) {
   return <form className="feed-search" role="search" onSubmit={(event) => event.preventDefault()}>
     <Icon name="search" />
-    <input aria-label={label} type="search" ref={inputRef} value={value} placeholder={placeholder} maxLength={100}
+    <input aria-label={label} type="search" ref={inputRef} value={value} placeholder={placeholder} maxLength={maxLength}
       onChange={(event) => onChange(event.target.value)} />
   </form>;
 }

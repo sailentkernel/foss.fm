@@ -5,6 +5,8 @@ import type { Season } from "../themes";
 import { SeasonalAvatar } from "./SeasonalDecor";
 import { PageHeading } from "./Shell";
 import { StudioMode } from "./Preferences";
+import { personLink } from "./People";
+import { useProfileVisibility } from "./ProfilePrivacy";
 
 export function useProfilePicture(profile: Profile) {
   const studio = useContext(StudioMode);
@@ -51,8 +53,8 @@ export function AccountSettings({ profile, onSignOut }: { profile: Profile; onSi
     <h2>Account</h2>
     <p>Signed in as <strong>{profile.username}</strong></p>
     <div className="settings-actions">
-      <a className="settings-button" href="#profile">View profile</a>
-      <button className="settings-button" disabled={working} onClick={() => void signOut()}>Sign out</button>
+      <a id="account-profile" className="settings-button" href="#profile">View profile</a>
+      <button id="account-sign-out" className="settings-button" disabled={working} onClick={() => void signOut()}>Sign out</button>
     </div>
     {error && <p className="settings-error" role="alert">{error}</p>}
   </section>;
@@ -63,6 +65,7 @@ export function ListenerProfile({ profile, editing, onProfile, season }: {
 }) {
   const studio = useContext(StudioMode);
   const picture = useProfilePicture(profile);
+  const { value: sharing } = useProfileVisibility();
   return <>
     <PageHeading title={editing ? "Edit profile" : "View profile"}>
       <a className="settings-button" href={editing ? "#profile" : "#edit-profile"}>{editing ? "Back to profile" : "Edit profile"}</a>
@@ -73,10 +76,19 @@ export function ListenerProfile({ profile, editing, onProfile, season }: {
           {picture ? <img className="profile-picture" src={picture} alt="Your profile picture" /> :
             <span className="profile-picture" aria-hidden="true">{profile.username.charAt(0).toUpperCase()}</span>}
         </SeasonalAvatar>}
-        <div><h2>{profile.username}</h2><p>Private profile</p></div>
+        <div><h2>{profile.username}</h2>
+          {sharing && <p>{sharing.public ? "Public profile" : "Private profile"}</p>}
+        </div>
       </div>
       {editing ? <ProfileEditor profile={profile} onProfile={onProfile} /> :
-        <div className="profile-about"><h3>About</h3><p>{profile.bio || "You haven’t added a bio yet."}</p></div>}
+        <>
+          <div className="profile-about"><h3>About</h3><p>{profile.bio || "You haven’t added a bio yet."}</p></div>
+          <div className="settings-actions profile-owner-actions">
+            <a className="settings-button" href="#settings?section=profile">Profile privacy</a>
+            <a className="settings-button" href="#people?network=followers">Your connections</a>
+            {sharing?.public && <a className="settings-button" href={personLink(profile.username)}>View public profile</a>}
+          </div>
+        </>}
     </section>
   </>;
 }

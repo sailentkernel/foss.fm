@@ -72,7 +72,7 @@ export function NavidromeSettings({ receiverURL }: { receiverURL: string }) {
       In your Navidrome user settings, enable <strong>Scrobble to ListenBrainz</strong> and paste your Viewer API key.</p>
     <div className="source-form">
       <label>ListenBrainz base URL
-        <input type="url" value={receiverURL} readOnly onFocus={event => event.currentTarget.select()} />
+        <input id="navidrome-url" type="url" value={receiverURL} readOnly onFocus={event => event.currentTarget.select()} />
       </label>
       {active === undefined ? error
         ? <div><button type="button" className="settings-button" onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
@@ -80,7 +80,7 @@ export function NavidromeSettings({ receiverURL }: { receiverURL: string }) {
         <small>{active
           ? "Your account has an active API key. Generate a new key to replace it, then update Navidrome."
           : "Generate an API key for your account."}</small>
-        <div className="settings-actions">
+        <div id="navidrome-key" className="settings-actions">
           <button type="button" className="settings-button primary" disabled={working} onClick={() => void change("generate")}>
             {active ? "Generate new API key" : "Generate API key"}
           </button>
