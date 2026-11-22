@@ -1,7 +1,8 @@
+import { Icon } from "./Shell";
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import type { Listen } from "../api/client";
-import { artists, duration, label, listeningTime, localDay } from "../model";
+import type { Activity, Listen } from "../api/client";
+import { coverageLabels, playCount, artists, duration, label, listeningTime, localDay } from "../model";
 import { fmt } from "./Listening";
 
 export const missingTime = (n: number) => `${fmt(n)} ${n === 1 ? "listen" : "listens"} without duration`;
@@ -28,7 +29,7 @@ export function Dialog({
         onClick={onClose}
         aria-label="Close detail"
       >
-        ×
+        <Icon name="close" />
       </button>
       <div className="dialog-content">
         <h2 id="detail-title">{title}</h2>
@@ -64,7 +65,7 @@ export function ArtistList({
             <span className="disclosure-name">
               <strong>{a.name}</strong>
             </span>
-            <span>{a.plays} plays</span>
+            <span>{playCount(a.plays)}</span>
           </summary>
           <div className="song-breakdown">
             {a.songs.map((s) => (
@@ -73,7 +74,7 @@ export function ArtistList({
                   <strong>{s.title}</strong>
                   <small>{s.artists.join(" · ")}</small>
                 </span>
-                <span>{s.plays} plays</span>
+                <span>{playCount(s.plays)}</span>
               </div>
             ))}
           </div>
@@ -94,7 +95,7 @@ export function Details({
 }: {
   day: string;
   rows: Listen[];
-  status: string;
+  status: Activity["days"][number]["scan_status"];
   onClose: () => void;
   unit: string;
   zone: string;
@@ -108,8 +109,8 @@ export function Details({
     <Dialog title={label(day) + " · listening"} onClose={onClose}>
       <p className="dialog-intro">
         {status === "unscanned"
-          ? "History has not been scanned for this day."
-          : `${list.length} observed plays · ${ranked.length} artists · ${status}`}
+          ? coverageLabels.unscanned
+          : `${playCount(list.length)} · ${ranked.length} ${ranked.length === 1 ? "artist" : "artists"} · ${coverageLabels[status]}`}
       </p>
       {children}
       {status !== "unscanned" && list.length > 0 && (
@@ -134,13 +135,13 @@ export function Details({
             {ranked.slice(3).map((a) => (
               <details className="artist-disclosure" key={a.name}>
                 <summary>
-                  {a.name} · {a.plays} plays
+                  {a.name} · {playCount(a.plays)}
                 </summary>
                 <div className="song-breakdown">
                   {a.songs.map((s) => (
                     <div key={JSON.stringify([s.title, s.artists])}>
                       <span>{s.title}</span>
-                      <span>{s.plays} plays</span>
+                      <span>{playCount(s.plays)}</span>
                     </div>
                   ))}
                 </div>

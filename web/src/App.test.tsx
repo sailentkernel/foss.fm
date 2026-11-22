@@ -219,6 +219,7 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
   render(<App />);
   const timeframe = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Timeframe" });
   expect(timeframe.value).toBe("lifetime");
+  expect(screen.queryByRole("button", { name: "Previous period" })).toBeNull();
   expect(await screen.findByText("≈ 3 min")).toBeTruthy();
   fireEvent.click(screen.getByLabelText("Listening time details"));
   expect(screen.getByText("1 estimated from track length")).toBeTruthy();
@@ -228,6 +229,8 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
   expect(chartRanges[0].get("start_date")).toBe("2026-02-08");
   expect(comparisons).not.toHaveBeenCalled();
   fireEvent.change(timeframe, { target: { value: "week" } });
+  const arrows = screen.getByRole("button", { name: "Previous period" }).parentElement;
+  expect(timeframe.previousElementSibling).toBe(arrows);
   await waitFor(() => expect(comparisons).toHaveBeenCalledOnce());
   const last = overviewRanges.at(-1)!;
   expect(Date.parse(last.get("end_date")!) - Date.parse(last.get("start_date")!)).toBe(7 * 86400000);
@@ -362,6 +365,28 @@ it("switches interface styles independently of the theme and remembers the choic
   expect(root.dataset.interfaceStyle).toBe("material");
   expect((screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement).value).toBe("christmas");
   expect(root.style.getPropertyValue("--bg")).toBe("#f3f8f6");
+});
+
+it("saves interface, album, and artist shapes independently", async () => {
+  history.replaceState(null, "", "/#settings");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  const app = render(<App />);
+  const buttons = await screen.findByRole("group", { name: "Buttons and menus" });
+  fireEvent.click(within(buttons).getByRole("button", { name: "Arch" }));
+  fireEvent.click(screen.getByRole("button", { name: "Artwork" }));
+  const albums = await screen.findByRole("group", { name: "Album covers" });
+  const artists = screen.getByRole("group", { name: "Artist and profile photos" });
+  fireEvent.click(within(albums).getByRole("button", { name: "Padded X" }));
+  fireEvent.click(within(artists).getByRole("button", { name: "Flower" }));
+  expect(within(albums).queryByRole("button", { name: "Diamond" })).toBeNull();
+
+  app.unmount();
+  render(<App />);
+  const restored = await screen.findByRole("group", { name: "Album covers" });
+  expect(within(restored).getByRole("button", { name: "Padded X" }).getAttribute("aria-pressed")).toBe("true");
+  expect(document.documentElement.dataset).toMatchObject({
+    interfaceShape: "arch", albumArtwork: "cross", artistArtwork: "flower",
+  });
 });
 
 it("remembers Studio and renders listening data without loading artwork", async () => {
@@ -855,6 +880,54 @@ it("keeps profile editing separate from preferences and displays the saved bio",
   await screen.findByText("Bio saved.");
   fireEvent.click(screen.getByRole("link", { name: "Back to profile" }));
   await screen.findByText("Synthetic listener bio");
+});
+
+it("finds public usernames in the main search and opens their profiles", async () => {
+  history.replaceState(null, "", "/#search?kind=profiles&q=Fixture-Pub");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    const query = new URL(url, "http://localhost").searchParams;
+    if (path === "profiles/directory") {
+      expect(query.get("prefix")).toBe("fixture-pub");
+      return json({ items: [{ username: "fixture-public", public: true }], next_after: null });
+    }
+    if (path === "profiles/view") return json({ username: query.get("username"), connections: [], bio: "Synthetic shared bio" });
+    if (path === "history/status") return json(emptyHistory);
+    return json(defaults[path]);
+  }));
+  render(<App />);
+  const result = await screen.findByRole("link", { name: "fixture-public" });
+  expect(screen.queryByRole("link", { name: "People" })).toBeNull();
+  fireEvent.click(result);
+  await screen.findByRole("heading", { name: "fixture-public" });
+  expect(screen.getByText("Synthetic shared bio")).toBeTruthy();
+});
+
+it("requires the exact username before deleting the signed-in account", async () => {
+  history.replaceState(null, "", "/#settings?section=account");
+  const remove = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+    const path = apiPath(url);
+    if (path === "auth/account") {
+      remove(options?.method, JSON.parse(String(options?.body)));
+      return new Response(null, { status: 204 });
+    }
+    return json(defaults[path]);
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete account" }));
+  const dialog = screen.getByRole("dialog", { name: "Delete your account?" });
+  const confirm = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Delete account" });
+  const username = within(dialog).getByRole("textbox", { name: /Type fixture-listener to confirm/ });
+  fireEvent.change(username, { target: { value: "fixture" } });
+  expect(confirm.disabled).toBe(true);
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.change(username, { target: { value: profile.username } });
+  expect(confirm.disabled).toBe(false);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(remove).toHaveBeenCalledWith("DELETE", { confirmation: profile.username }));
+  await screen.findByLabelText("Password");
+  expect(location.hash).toBe("");
 });
 
 it("finds an individual preference and saves only the sections the listener selects", async () => {

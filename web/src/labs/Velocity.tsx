@@ -1,10 +1,15 @@
 import { memo, useEffect, useMemo, useState } from "react";
+import type { CSSProperties } from "react";
 import { get } from "../api/client";
 import type { Velocity as VelocityResponse } from "../api/client";
-import { fmt } from "../components/Listening";
-import { label, shift } from "../model";
-import { artistURL, datesBetween, palette } from "./model";
+import { EmptyState, fmt } from "../components/Listening";
+import { artistColor, label, playCount, shift } from "../model";
+import { artistURL, datesBetween } from "./model";
 import type { VelocityPeriod } from "./preferences";
+
+export const velocityPresetsLabels = {
+  "7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days", "365": "Last 365 days", custom: "Custom dates",
+} satisfies Record<VelocityPeriod["preset"], string>;
 
 export function Velocity({ today, zone, revision, period, onPeriodChange }: {
   today: string; zone: string; revision?: number; period: VelocityPeriod; onPeriodChange: (patch: Partial<VelocityPeriod>) => void;
@@ -61,9 +66,7 @@ export function Velocity({ today, zone, revision, period, onPeriodChange }: {
           const next = event.target.value as VelocityPeriod["preset"];
           onPeriodChange(next === "custom" ? { preset: next, from: from || shift(today, -29), through: through || today } : { preset: next });
         }}>
-          <option value="7">Last 7 days</option><option value="30">Last 30 days</option>
-          <option value="90">Last 90 days</option><option value="365">Last 365 days</option>
-          <option value="custom">Custom dates</option>
+          {Object.entries(velocityPresetsLabels).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
         </select>
       </label>
       {preset === "custom" && <>
@@ -71,14 +74,14 @@ export function Velocity({ today, zone, revision, period, onPeriodChange }: {
         <label className="lab-field">Through<input type="date" max={today} value={through} onChange={(event) => onPeriodChange({ through: event.target.value })} /></label>
       </>}
     </div>
-    {!valid ? <p className="lab-empty">Choose a period of 1–366 calendar days.</p> : error ?
+    {!valid ? <p className="notice" role="status">Choose a period of 1–366 calendar days.</p> : error ?
       <p role="alert" className="notice">{error} <button className="text-link" onClick={() => {
         setBase(undefined);
         setResult(undefined);
         setRetry((value) => value + 1);
       }}>Retry</button></p> :
-      !choices ? <p role="status" className="scope-note">Loading artist totals…</p> :
-      !choices.length && !selection ? <p className="lab-empty">No imported plays in this period.</p> : <>
+      !choices ? <p role="status" className="notice">Loading artist totals…</p> :
+      !choices.length && !selection ? <EmptyState title="No imported plays in this period" /> : <>
         <div className="velocity-selectors">{[0, 1, 2].map(i => <label className="lab-field" key={i}>
           Artist {i + 1}
           <select value={names[i] ?? ""} onChange={event => {
@@ -98,15 +101,18 @@ function VelocityTrend({ dates, series, hasSelection }: {
   const [day, setDay] = useState<number>();
   const index = day ?? dates.length - 1;
 
-  if (!hasSelection) return <p className="lab-empty">Choose an artist to see their plays.</p>;
-  if (!series) return <p role="status" className="scope-note">Loading artist totals…</p>;
+  if (!hasSelection) return <EmptyState title="Choose an artist to see their plays" />;
+  if (!series) return <p role="status" className="notice">Loading artist totals…</p>;
   return <>
-    <div className="velocity-chart-frame">
+    <div className="velocity-chart-frame lab-panel">
       <div className="canvas-toolbar"><span>Cumulative plays</span><output>{label(dates[index], true)}</output></div>
-      <div className="velocity-readouts">{series.map((line, i) => <div className="velocity-readout" key={line.artist}>
-        <a href={artistURL(line.artist)}><i style={{ background: palette[i] }}/>{line.artist}</a>
-        <strong>{fmt(line.values[index] ?? 0)} <small>plays</small></strong>
-      </div>)}</div>
+      <div className="velocity-readouts">{series.map(line => {
+        const plays = line.values[index] ?? 0;
+        return <div className="velocity-readout" key={line.artist}>
+          <a href={artistURL(line.artist)}><i style={{ background: artistColor(line.artist) }}/>{line.artist}</a>
+          <strong aria-label={playCount(plays)}>{fmt(plays)} <small>{plays === 1 ? "play" : "plays"}</small></strong>
+        </div>;
+      })}</div>
       <Chart series={series} dates={dates} index={index} />
       <div className="velocity-scrubber">
         <label htmlFor="velocity-day">Inspect day</label>
@@ -128,17 +134,22 @@ const Chart = memo(function Chart({ series, dates, index }: {
     const paths = series.map(({ values }) => values.map((value, i) => x(i) + "," + y(value)).join(" "));
     return { max, x, y, paths };
   }, [series, dates.length]);
-  return <svg className="velocity-visual" viewBox="0 0 980 290" role="img" aria-label="Cumulative artist plays">
-    {[...new Set([0, Math.floor(max / 2), max])].map(value => <g key={value}>
-      <line className="lab-grid-line" x1="54" x2="940" y1={y(value)} y2={y(value)} />
-      <text className="lab-axis" x="46" y={y(value) + 4} textAnchor="end">{fmt(value)}</text>
-    </g>)}
-    {series.map((line, i) => <g key={line.artist}>
-      <polyline fill="none" stroke={palette[i]} strokeWidth="3" points={paths[i]} />
-      <circle cx={x(index)} cy={y(line.values[index] ?? 0)} r="5" fill={palette[i]} />
-    </g>)}
-    <line className="velocity-guide" x1={x(index)} x2={x(index)} y1="20" y2="250" />
-    <text className="lab-axis" x="54" y="280">{label(dates[0])}</text>
-    {dates.length > 1 && <text className="lab-axis" x="940" y="280" textAnchor="end">{label(dates.at(-1)!)}</text>}
-  </svg>;
+  const ticks = [...new Set([0, Math.floor(max / 2), max])];
+  return <div className="velocity-plot" role="img" aria-label="Cumulative artist plays">
+    <div className="velocity-ticks" aria-hidden="true" style={{ "--tick-width": `${fmt(max).length + 1}ch` } as CSSProperties}>
+      {ticks.map(value => <span key={value} style={{ top: (y(value) - 40) / 210 * 100 + "%" }}>{fmt(value)}</span>)}
+    </div>
+    <svg className="velocity-visual" viewBox="54 40 886 210" preserveAspectRatio="none" aria-hidden="true">
+      {ticks.map(value => <line key={value} className="lab-grid-line" x1="54" x2="940" y1={y(value)} y2={y(value)} />)}
+      {series.map((line, i) => <g key={line.artist} stroke={artistColor(line.artist)}>
+        <polyline fill="none" strokeWidth="3" vectorEffect="non-scaling-stroke" points={paths[i]} />
+        <line x1={x(index)} x2={x(index)} y1={y(line.values[index] ?? 0)} y2={y(line.values[index] ?? 0)}
+          strokeWidth="9" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      </g>)}
+      <line className="velocity-guide" x1={x(index)} x2={x(index)} y1="40" y2="250" />
+    </svg>
+    <div className="velocity-dates" aria-hidden="true">
+      <span>{label(dates[0])}</span>{dates.length > 1 && <span>{label(dates.at(-1)!)}</span>}
+    </div>
+  </div>;
 });

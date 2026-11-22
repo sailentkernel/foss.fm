@@ -38,6 +38,9 @@ var listenBrainzSchema string
 //go:embed 004_social_profiles.sql
 var socialProfileSchema string
 
+//go:embed 005_account_deletions.sql
+var accountDeletionSchema string
+
 const SessionLifetime = 30 * 24 * time.Hour
 const passwordIterations = 600_000
 
@@ -124,7 +127,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, socialProfileSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 4:
+		if _, err := tx.ExecContext(ctx, accountDeletionSchema); err != nil {
+			return err
+		}
+	case 5:
 	default:
 		return fmt.Errorf("unsupported account schema version %d", version)
 	}
@@ -154,7 +162,7 @@ func (s *Store) hash(password string, salt []byte) ([]byte, error) {
 }
 
 func (s *Store) Register(ctx context.Context, username, password, oldToken string, now time.Time) (Profile, string, error) {
-	if !validCredentials(username, password, 8) {
+	if !validCredentials(username, password) {
 		return Profile{}, "", ErrInvalid
 	}
 	profile := Profile{ID: hex.EncodeToString(random(16)), Username: username}
@@ -168,12 +176,16 @@ func (s *Store) Register(ctx context.Context, username, password, oldToken strin
 		return Profile{}, "", err
 	}
 	defer tx.Rollback()
+	var deletedAdmin string
 	var open bool
-	if err := tx.QueryRowContext(ctx, "SELECT registration_open FROM server_settings WHERE id = 1").Scan(&open); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT registration_open, deleted_admin_username FROM server_settings WHERE id = 1").Scan(&open, &deletedAdmin); err != nil {
 		return Profile{}, "", err
 	}
 	if !open {
 		return Profile{}, "", ErrClosed
+	}
+	if username == deletedAdmin {
+		return Profile{}, "", ErrTaken
 	}
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO accounts(id, username, salt, password_hash) VALUES (?, ?, ?, ?)
@@ -194,8 +206,8 @@ func (s *Store) Register(ctx context.Context, username, password, oldToken strin
 	return profile, token, tx.Commit()
 }
 
-func validCredentials(username, password string, minimumCharacters int) bool {
-	return usernamePattern.MatchString(username) && utf8.RuneCountInString(password) >= minimumCharacters && len(password) <= 512
+func validCredentials(username, password string) bool {
+	return ValidUsername(username) && utf8.RuneCountInString(password) >= 8 && len(password) <= 512
 }
 
 func (s *Store) Login(ctx context.Context, username, password, oldToken string, now time.Time) (Profile, string, error) {

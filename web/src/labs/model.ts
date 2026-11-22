@@ -1,5 +1,5 @@
 import type { Activity, Listen } from "../api/client";
-import { albumKey, binary, duration, shift } from "../model";
+import { albumKey, artistColor, binary, duration, shift } from "../model";
 import { albumLink, artistLink } from "../components/Listening";
 import type { BubbleMeasure, WallPreferences } from "./preferences";
 
@@ -42,7 +42,7 @@ export function rankLabArtists(totals: LabArtist[], sort: WallPreferences["sort"
 export function bubbleRanking(totals: LabArtist[], measure: BubbleMeasure) {
   const ranked = rankLabArtists(totals.filter(entry => entry[measure] > 0), measure);
   return { list: ranked.slice(0, 12), count: ranked.length, total: totals.reduce((sum, entry) => sum + entry[measure], 0),
-    colors: new Map(totals.map(({ name }, i) => [name, palette[i % palette.length]])) };
+    colors: new Map(totals.map(({ name }) => [name, artistColor(name)])) };
 }
 
 export function datesBetween(start: string, end: string) {
@@ -69,7 +69,6 @@ export function observedStreak(days: Activity["days"]) {
   return { current, longest };
 }
 export type LabColors = { bg: string; ink: string; accent: string };
-export const colors = (value: LabColors) => value;
 export function mix(a: string, b: string, weight: number) {
   return "#" + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * weight + parseInt(b.slice(i, i + 2), 16) * (1 - weight)).toString(16).padStart(2, "0")).join("");
 }

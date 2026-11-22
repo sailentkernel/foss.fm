@@ -126,12 +126,12 @@ export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sou
       </div>
       {progress
         ? <div className="genre-lookup"><span role="status">Looking up genres ({progress.lookedUp}/{progress.total})</span>
-          <button className="lab-secondary" onClick={() => request.current?.abort()}>Stop</button></div>
+          <button className="settings-button" onClick={() => request.current?.abort()}>Stop</button></div>
         : missing.length > 0 && <div className="genre-lookup"><span>Sends artist names to MusicBrainz.</span>
-          <button className="lab-secondary" onClick={lookUpGenres}>Look up genres</button></div>}
+          <button className="settings-button" onClick={lookUpGenres}>Look up genres</button></div>}
     </div>
     {error && <p className="notice" role="alert">{error}</p>}
-    <div className="atlas-layout">
+    <div className="atlas-layout lab-panel">
       <section ref={canvas} className="atlas-canvas" aria-label="Artist genre map" tabIndex={0}>
         <div className="genre-web-frame" style={{ width: Math.floor(graph.width * scale), height: Math.ceil(graph.height * scale) }}>
           <div className="genre-web" style={{ width: graph.width, height: graph.height, transform: `scale(${scale})` }}>
@@ -164,8 +164,8 @@ export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sou
           <details key={active}>
             <summary>Edit genres</summary>
             <form onSubmit={saveArtistGenres}>
-              <label>Genres, separated by commas<input name="genres" maxLength={505} defaultValue={assigned.join(", ")} /></label>
-              <button className="lab-secondary" disabled={!!progress}>Save genres</button>
+              <label className="lab-field">Genres, separated by commas<input name="genres" maxLength={505} defaultValue={assigned.join(", ")} /></label>
+              <button className="settings-button" disabled={!!progress}>Save genres</button>
             </form>
           </details>
         </div>

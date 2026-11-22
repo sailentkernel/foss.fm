@@ -21,13 +21,21 @@
   border-block-end: 1px solid var(--nav-line);
 }
 
+[data-studio] .brand-record { display:none; }
+[data-studio] .brand-terminal { display:inline; }
+
 [data-studio] .brand-mark {
   width: 26px;
   height: 26px;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-text,var(--accent));
   font-size: 16px;
   font-weight: 600;
+}
+
+[data-studio] .sidebar .brand-mark {
+  background:transparent;
+  color:var(--nav-ink);
 }
 
 [data-studio] .brand-name {

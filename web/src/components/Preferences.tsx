@@ -1,5 +1,6 @@
 import { createContext, useEffect, useLayoutEffect, useState } from "react";
 import { legacyThemes, seasonalThemes } from "../themes";
+import type { CSSProperties } from "react";
 import type { Season } from "../themes";
 
 const palettes = {
@@ -24,11 +25,22 @@ const fonts = {
 type Mode = "system" | "light" | "dark";
 type Palette = keyof typeof allPalettes;
 type Font = keyof typeof fonts;
-const artworkShapes = { rounded: "Padded square", circle: "Circle", square: "Square", cross: "Padded X" } as const;
+const interfaceShapes = {
+  default: "Style default", capsule: "Capsule", rounded: "Rounded", square: "Square",
+  arch: "Arch", diagonal: "Diagonal corners", skew: "Soft slant",
+} as const;
+const artworkShapes = {
+  rounded: "Padded square", circle: "Circle", square: "Square", skew: "Soft slant", arch: "Arch",
+  dome: "Dome", diagonal: "Diagonal corners", oval: "Tilted oval", triangle: "Rounded triangle",
+  fan: "Quarter circle", hexagon: "Soft hexagon", pentagon: "Soft pentagon", cross: "Padded X",
+  flower: "Flower", scallop: "Scalloped circle",
+} as const;
+type InterfaceShape = keyof typeof interfaceShapes;
 type ArtworkShape = keyof typeof artworkShapes;
 const artworkShape = (value?: ArtworkShape) => value && Object.hasOwn(artworkShapes, value) ? value : "rounded";
 
 type Appearance = {
+  interfaceShape: InterfaceShape;
   artistShape: ArtworkShape;
   albumShape: ArtworkShape;
   interfaceStyle: keyof typeof interfaceStyles;
@@ -43,7 +55,7 @@ type Appearance = {
 };
 const defaults: Appearance = {
   interfaceStyle: "material", mode: "system", palette: "default", font: "default", layout: "sidebar", nav: "",
-  background: "", foreground: "", accent: "", artistShape: "rounded", albumShape: "rounded",
+  background: "", foreground: "", accent: "", interfaceShape: "default", artistShape: "rounded", albumShape: "rounded",
 };
 const modes: Mode[] = ["system", "light", "dark"];
 const isHex = (value: unknown): value is string => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
@@ -64,6 +76,7 @@ function load(key: string): Appearance {
     const value = JSON.parse(stored(key + "appearance", "{}")) as Partial<Appearance>;
     return {
       ...defaults,
+      interfaceShape: value.interfaceShape && Object.hasOwn(interfaceShapes, value.interfaceShape) ? value.interfaceShape : defaults.interfaceShape,
       artistShape: artworkShape(value.artistShape),
       albumShape: artworkShape(value.albumShape),
       interfaceStyle: interfaceStyle(value.interfaceStyle),
@@ -141,14 +154,21 @@ export function useAppearance(username?: string) {
   const studio = value.interfaceStyle === "studio";
   const palette = Object.hasOwn(allPalettes, value.palette) ? allPalettes[value.palette as Palette] : palettes.default;
   const defaultPalette = classic ? classicDefault : studio ? studioDefault : palettes.default;
-  const [bg, ink, accent] = legacy
-    ? [legacy.colors.bg, legacy.colors.ink, legacy.colors.accent]
-    : (palette === palettes.default ? defaultPalette : palette)[mode];
-  const colors = {
-    background: value.background || bg,
-    foreground: value.foreground || ink,
-    accent: value.accent || accent,
-  };
+  const paletteForMode = palette === palettes.default ? defaultPalette : palette;
+  function previewColors(themeMode: "light" | "dark") {
+    const [bg, ink, accent] = legacy?.mode === themeMode
+      ? [legacy.colors.bg, legacy.colors.ink, legacy.colors.accent]
+      : paletteForMode[themeMode];
+    return { background: value.background || bg, foreground: value.foreground || ink, accent: value.accent || accent };
+  }
+  const colors = previewColors(mode);
+  const surface = mix(colors.background, classic ? colors.foreground : colors.accent, classic ? .97 : .93);
+  const strongerSurface = mix(colors.background, classic ? colors.foreground : colors.accent, classic ? .92 : .80);
+  const usableOnSurfaces = (ink: string) => [colors.background, surface, strongerSurface].every(bg => contrast(bg, ink) >= 4.5);
+  const lowAccentContrast = !usableOnSurfaces(colors.accent);
+  const accentText = lowAccentContrast
+    ? usableOnSurfaces(colors.foreground) ? colors.foreground : contrastingInk(surface)
+    : colors.accent;
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -156,15 +176,24 @@ export function useAppearance(username?: string) {
     // Studio shares the Material layout primitives and overrides their presentation.
     root.dataset.interfaceStyle = classic ? "classic" : "material";
     root.toggleAttribute("data-studio", studio);
+    root.dataset.interfaceShape = value.interfaceShape;
     root.dataset.artistArtwork = value.artistShape;
     root.dataset.albumArtwork = value.albumShape;
+    root.style.setProperty("--artist-artwork-mask", `var(--shape-${value.artistShape})`);
+    root.style.setProperty("--album-artwork-mask", `var(--shape-${value.albumShape})`);
     root.style.setProperty("--bg", colors.background);
     root.style.setProperty("--ink", colors.foreground);
     root.style.setProperty("--accent", colors.accent);
-    root.style.setProperty("--accent-ink", contrastingInk(colors.accent));
+    const accentInk = contrastingInk(colors.accent);
+    root.style.setProperty("--accent-ink", accentInk);
+    const hover = mix(colors.accent, accentInk, .9);
+    root.style.setProperty("--accent-hover", contrast(hover, accentInk) >= 4.5
+      ? hover : mix(colors.accent, contrastingInk(accentInk), .9));
+    root.style.setProperty("--accent-text", accentText);
     root.style.setProperty("--ui-font", fonts[value.font][1]);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors.background);
-  }, [mode, colors.background, colors.foreground, colors.accent, value.font, classic, studio, value.artistShape, value.albumShape]);
+  }, [mode, colors.background, colors.foreground, colors.accent, accentText, value.font, classic, studio,
+    value.interfaceShape, value.artistShape, value.albumShape]);
 
   function change(next: Partial<Appearance>) {
     const updated = { ...value, ...next };
@@ -173,9 +202,10 @@ export function useAppearance(username?: string) {
     // The signed-out screens have their own device appearance.
     keep("viewer:appearance", JSON.stringify(updated));
   }
-  const navigationColor = value.nav || (classic ? "#000000" : mix(colors.background, colors.accent, .93));
-  return { value, change, colors, season, navigationColor,
-    navigationColors: classic || value.nav ? navigationColors(navigationColor) : undefined };
+  const navigationColor = value.nav || surface;
+  return { value, change, colors, season, navigationColor, previewColors, lowAccentContrast,
+    selectedMode: legacy?.mode ?? value.mode,
+    navigationColors: value.nav ? navigationColors(navigationColor) : undefined };
 }
 
 export type AppearanceSettings = ReturnType<typeof useAppearance>;
@@ -198,7 +228,18 @@ function ColorField({ label, color, onChange }: { label: string; color: string; 
 }
 
 export function AppearancePreferences({ appearance }: { appearance: AppearanceSettings }) {
-  const { value, change, colors } = appearance;
+  const { value, change, colors, previewColors, selectedMode, lowAccentContrast } = appearance;
+  const light = previewColors("light");
+  const dark = previewColors("dark");
+  const swatchStyle = (mode: Mode): CSSProperties => {
+    const first = mode === "dark" ? dark : light;
+    const second = mode === "system" ? dark : first;
+    const nav = ({ background, foreground, accent }: typeof light) => value.nav || (value.interfaceStyle === "classic"
+      ? mix(background, foreground, .97) : mix(background, accent, .93));
+    return { "--swatch-bg-light": first.background, "--swatch-bg-dark": second.background,
+      "--swatch-nav-light": nav(first), "--swatch-nav-dark": nav(second), "--swatch-text-light": first.foreground,
+      "--swatch-text-dark": second.foreground, "--swatch-accent-light": first.accent, "--swatch-accent-dark": second.accent } as CSSProperties;
+  };
   return <section className="preference-section" aria-labelledby="appearance-preferences">
       <h2 id="appearance-preferences">Appearance</h2>
       <p>Changes are saved on this device.</p>
@@ -210,9 +251,9 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
       <div className="mode-control">
         <span id="theme-mode-label">Mode</span>
         <div id="theme-mode" className="theme-choices" role="group" aria-labelledby="theme-mode-label">
-          {modes.map((mode) => <button className="theme-choice" aria-pressed={value.mode === mode} key={mode}
-            onClick={() => change({ mode, palette: Object.hasOwn(allPalettes, value.palette) ? value.palette : "default" })}>
-            <span className={"theme-swatch " + mode} aria-hidden="true"><i/><b/><em/></span>{mode[0].toUpperCase() + mode.slice(1)}
+          {modes.map((mode) => <button className="theme-choice" aria-pressed={selectedMode === mode} key={mode}
+            onClick={() => change({ mode, palette: Object.hasOwn(allPalettes, value.palette) || mode === selectedMode ? value.palette : "default" })}>
+            <span className="theme-swatch" style={swatchStyle(mode)} aria-hidden="true"><i/><b/><em/></span>{mode[0].toUpperCase() + mode.slice(1)}
           </button>)}
         </div>
       </div>
@@ -240,11 +281,14 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
             color={colors[name]} onChange={(color) => change({ [name]: color })} />
         </div>)}
         {contrast(colors.background, colors.foreground) < 4.5 && <p role="status">Text and background have low contrast.</p>}
+        {lowAccentContrast && <p role="status">The accent has low contrast on some surfaces. Links and focus outlines use a stronger color.</p>}
       </details>
+      <ShapePicker id="interface-shape" label="Buttons and menus" shapes={interfaceShapes} selected={value.interfaceShape}
+        onSelect={interfaceShape => change({ interfaceShape })} controls />
       <button id="appearance-reset" className="text-link" onClick={() => change({
         interfaceStyle: defaults.interfaceStyle, mode: defaults.mode, palette: defaults.palette,
         font: defaults.font, accent: "", background: "", foreground: "",
-        artistShape: defaults.artistShape, albumShape: defaults.albumShape,
+        interfaceShape: defaults.interfaceShape, artistShape: defaults.artistShape, albumShape: defaults.albumShape,
       })}>Reset appearance</button>
   </section>;
 }
@@ -253,18 +297,27 @@ export function ArtworkPreferences({ appearance }: { appearance: AppearanceSetti
   const { value, change } = appearance;
   return <section className="preference-section" aria-labelledby="artwork-preferences">
     <h2 id="artwork-preferences">Artwork shapes</h2>
-    {([["artistShape", "Artist photos"], ["albumShape", "Album covers"]] as const).map(([field, label]) =>
-      <fieldset id={field === "artistShape" ? "artist-artwork-shape" : "album-artwork-shape"} className="artwork-shape-picker" key={field}>
-        <legend>{label}</legend>
-        <div className="artwork-shape-choices">
-          {Object.entries(artworkShapes).map(([shape, name]) =>
-            <button type="button" className="theme-choice" key={shape} aria-pressed={value[field] === shape}
-              onClick={() => change({ [field]: shape })}>
-              <span className="artwork-shape-swatch" data-shape={shape} aria-hidden="true" />{name}
-            </button>)}
-        </div>
-      </fieldset>)}
+    <ShapePicker id="album-artwork-shape" label="Album covers" shapes={artworkShapes} selected={value.albumShape}
+      onSelect={albumShape => change({ albumShape })} />
+    <ShapePicker id="artist-artwork-shape" label="Artist and profile photos" shapes={artworkShapes} selected={value.artistShape}
+      onSelect={artistShape => change({ artistShape })} />
   </section>;
+}
+
+function ShapePicker<T extends string>({ id, label, shapes, selected, onSelect, controls = false }: {
+  id: string; label: string; shapes: Record<T, string>; selected: T; onSelect: (shape: T) => void; controls?: boolean;
+}) {
+  return <fieldset id={id} className="artwork-shape-picker">
+    <legend>{label}</legend>
+    <div className="artwork-shape-choices">
+      {(Object.keys(shapes) as T[]).map(shape =>
+        <button type="button" className="theme-choice" key={shape} aria-pressed={selected === shape} onClick={() => onSelect(shape)}>
+          {controls ? <span className="interface-shape-swatch" data-shape={shape} aria-hidden="true" />
+            : <span className="artwork-shape-swatch" style={{ clipPath: `var(--shape-${shape})` }} aria-hidden="true" />}
+          {shapes[shape]}
+        </button>)}
+    </div>
+  </fieldset>;
 }
 
 export function NavigationPreferences({ appearance }: { appearance: AppearanceSettings }) {

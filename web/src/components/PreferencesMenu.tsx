@@ -12,6 +12,7 @@ const groups = [
     { label: "Light or dark mode", id: "theme-mode", keywords: "system automatic" },
     { label: "Theme", id: "appearance-theme", keywords: "palette seasonal" },
     { label: "Font", id: "appearance-font", keywords: "text typeface" },
+    { label: "Interface shape", id: "interface-shape", keywords: "buttons menus controls corners" },
     { label: "Custom colors", id: "appearance-colors", keywords: "accent background text foreground contrast" },
     { label: "Reset appearance", id: "appearance-reset", keywords: "defaults" },
   ] },
@@ -20,13 +21,13 @@ const groups = [
     { label: "Navigation color", id: "navigation-color", keywords: "theme color" },
   ] },
   { key: "artwork", title: "Artwork", settings: [
-    { label: "Artist photo shape", id: "artist-artwork-shape", keywords: "picture circle square" },
+    { label: "Artist and profile photo shape", id: "artist-artwork-shape", keywords: "avatar pfp picture circle square" },
     { label: "Album cover shape", id: "album-artwork-shape", keywords: "artwork circle square" },
   ] },
   { key: "history", title: "Listening history", settings: [
     { label: "Display timezone", id: "history-timezone", keywords: "time zone utc offset" },
     { label: "Online artwork", id: "history-artwork", keywords: "lookup musicbrainz covers" },
-    { label: "Import listening history", id: "import-history-files", keywords: "spotify last.fm lastfm csv json zip" },
+    { label: "Import listening history", id: "import-history-files", keywords: "maloja spotify last.fm lastfm csv json zip" },
   ] },
   { key: "navidrome", title: "Navidrome", settings: [
     { label: "ListenBrainz base URL", id: "navidrome-url", keywords: "scrobble receiver" },
@@ -39,6 +40,7 @@ const groups = [
   { key: "account", title: "Account", settings: [
     { label: "View or edit profile", id: "account-profile", keywords: "change bio avatar picture" },
     { label: "Sign out", id: "account-sign-out", keywords: "logout log out" },
+    { label: "Delete account", id: "account-delete", keywords: "remove erase" },
   ] },
 ] as const satisfies readonly Group[];
 

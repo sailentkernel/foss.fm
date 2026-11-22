@@ -16,7 +16,7 @@ import (
 func (a api) importHistory(w http.ResponseWriter, r *http.Request, query url.Values) {
 	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if media != "application/octet-stream" {
-		invalidQuery(w, "Send a Last.fm CSV or Spotify streaming history file.")
+		invalidQuery(w, "Send a Maloja SQLite backup or JSON export, Last.fm CSV, or Spotify streaming history file.")
 		return
 	}
 	tooLarge := func() {
@@ -40,7 +40,7 @@ func (a api) importHistory(w http.ResponseWriter, r *http.Request, query url.Val
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
 	body := http.MaxBytesReader(w, r.Body, historyimport.MaxBytes)
-	batch, err := historyimport.Parse(query.Get("format"), body)
+	batch, err := historyimport.ParseContext(ctx, query.Get("format"), body)
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {

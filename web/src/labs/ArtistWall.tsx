@@ -2,9 +2,9 @@ import { useContext, useState } from "react";
 import type { ReactNode } from "react";
 import type { ArtworkBatch, Listen } from "../api/client";
 import { ArtworkImage, PhotoCredit } from "../components/Artwork";
-import { fmt } from "../components/Listening";
+import { EmptyState, fmt } from "../components/Listening";
 import { StudioMode } from "../components/Preferences";
-import { localTimestamp } from "../model";
+import { localTimestamp, playCount } from "../model";
 import type { Album } from "../model";
 import { artistURL } from "./model";
 import type { LabArtist } from "./model";
@@ -16,8 +16,8 @@ export type WallArtist = LabArtist & { cover: Album | null };
 const sorts = { plays: "Plays", seconds: "Listening time", recent: "Recently played" } as const;
 const artworkChoices = { album: "Most-played album cover", photo: "Artist photo", fallback: "Photo, then album cover" } as const;
 
-function Poster({ artist, rank, preferences, artwork, value }: {
-  artist: WallArtist; rank: number; preferences: WallPreferences; artwork: ArtworkBatch; value: ReactNode;
+export function WallPoster({ artist, rank, preferences, artwork, value, preview = false }: {
+  artist: WallArtist; rank: number; preferences: WallPreferences; artwork: ArtworkBatch; value?: ReactNode; preview?: boolean;
 }) {
   const [failedPhoto, setFailedPhoto] = useState<string>();
   const photo = artwork.artists[artist.name];
@@ -25,14 +25,15 @@ function Poster({ artist, rank, preferences, artwork, value }: {
   const useCover = preferences.artwork === "album" || preferences.artwork === "fallback" && !!album &&
     (!photo?.image_url || failedPhoto === photo.image_url);
   const credit = !useCover && failedPhoto !== photo?.image_url ? photo : undefined;
+  const Tile = preview ? "div" : "a";
   return <article className="wall-entry">
-    <a className="artist-poster" href={artistURL(artist.name)}>
+    <Tile className="artist-poster" href={preview ? undefined : artistURL(artist.name)}>
       <ArtworkImage kind={useCover ? "album" : "artist"} title={useCover ? album?.title ?? artist.name : artist.name}
         item={useCover && album ? artwork.albums[album.listenID] : useCover ? undefined : photo}
         onImageError={useCover ? undefined : setFailedPhoto} />
-      <div><span className="wall-rank">{rank}</span><span><strong>{artist.name}</strong><small>{value}</small></span></div>
-    </a>
-    <PhotoCredit item={credit} />
+      <div><span className="wall-rank">{rank}</span><span><strong>{artist.name}</strong>{value !== undefined && <small>{value}</small>}</span></div>
+    </Tile>
+    {!preview && <PhotoCredit item={credit} />}
   </article>;
 }
 
@@ -77,13 +78,13 @@ export function ArtistWall({ wallArtists, count, wallPreferences, onWallChange, 
           <option value="crop">Fill tile</option><option value="whole">Show full image</option>
         </select></label>
       </div>
-      <p className="wall-artwork-note">Use Online artwork in <a href="#settings">Preferences</a> to look up missing images.</p>
+      <p className="wall-artwork-note">Use Online artwork in <a href="#settings?section=history">Preferences</a> to look up missing images.</p>
     </details>}
-    {wallArtists.length ? <section className={`artist-poster-wall${studio || layout === "list" ? " wall-list-mode" : ""}`}
+    {wallArtists.length ? <section className={`artist-poster-wall lab-panel${studio || layout === "list" ? " wall-list-mode" : ""}`}
       data-density={density} data-fit={fit} aria-label={rankLabel}>
-      {wallArtists.map((artist, index) => <Poster key={artist.name} artist={artist} rank={index + 1}
+      {wallArtists.map((artist, index) => <WallPoster key={artist.name} artist={artist} rank={index + 1}
         preferences={wallPreferences} artwork={artwork} value={sort === "seconds" ? time(artist.items) : sort === "recent"
-          ? localTimestamp(new Date(artist.recent).toISOString(), zone) : `${fmt(artist.plays)} plays`} />)}
-    </section> : <p className="lab-empty">No artists played in this timeframe.</p>}
+          ? localTimestamp(new Date(artist.recent).toISOString(), zone) : `${playCount(artist.plays)}`} />)}
+    </section> : <EmptyState title="No artists played in this timeframe" />}
   </>;
 }

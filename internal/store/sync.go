@@ -129,8 +129,18 @@ func insertListenRows(ctx context.Context, tx *sql.Tx, rows []ListenInput, servi
 	statement := `
 		INSERT INTO listens (id, played_at_epoch, title, artists_json, album, duration_seconds, album_artists_json, release_mbid, track_length_seconds)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	var match *sql.Stmt
+	var remaining map[importEvent]int
 	if service != "" {
 		statement += " ON CONFLICT (id) DO NOTHING"
+		var err error
+		match, err = tx.PrepareContext(ctx, `
+			SELECT artists_json FROM listens WHERE played_at_epoch = ? AND viewer_lower(CAST(title AS BLOB)) = ?`)
+		if err != nil {
+			return 0, err
+		}
+		defer match.Close()
+		remaining = make(map[importEvent]int, len(rows))
 	}
 	listen, err := tx.PrepareContext(ctx, statement)
 	if err != nil {
@@ -145,9 +155,25 @@ func insertListenRows(ctx context.Context, tx *sql.Tx, rows []ListenInput, servi
 	occurrences := make(map[string]int, len(rows))
 	added := 0
 	for _, row := range rows {
-		key := row.Identity()
-		if service != "" {
-			key = fmt.Sprintf("%x", sha256.Sum256([]byte(service+"\x00"+key)))
+		var key string
+		if match != nil {
+			event := eventForImport(row)
+			saved, known := remaining[event]
+			if !known {
+				saved, err = event.countSaved(ctx, match)
+				if err != nil {
+					return 0, err
+				}
+				remaining[event] = saved
+			}
+			key = fmt.Sprintf("%x", sha256.Sum256(jsonTuple([]any{"history-import", event.at, event.title, event.artists})))
+			if saved > 0 {
+				remaining[event] = saved - 1
+				occurrences[key]++
+				continue
+			}
+		} else {
+			key = row.Identity()
 		}
 		occurrences[key]++
 		id := fmt.Sprintf("%s.%d", key, occurrences[key])

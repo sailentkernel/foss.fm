@@ -1,7 +1,7 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
 import type { Listen } from "../api/client";
-import { artists, connections, localDay, shift } from "../model";
-import { contrast, datesBetween, palette } from "./model";
+import { artistColor, artists, calendarLabel, connections, localDay, shift } from "../model";
+import { contrast, datesBetween } from "./model";
 
 const weekday = (day: string) => (new Date(day + "T12:00:00Z").getUTCDay() + 6) % 7;
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("");
@@ -26,13 +26,14 @@ export function previewData(rows: Listen[], zone: string) {
   const ranked = artists(rows).slice(0, 8);
   const names = new Set(ranked.map(({ name }) => name));
   const edges = connections(rows.filter(row => row.artists.filter(name => names.has(name)).length > 1));
-  return { first, last, byDay, ranked, edges };
+  const velocityStart = [...byDay.keys()].sort()[0] ?? last;
+  return { first, last, byDay, ranked, edges, velocityStart };
 }
 
 type PreviewData = NonNullable<ReturnType<typeof previewData>>;
 
-export function ExperimentPreview({ experiment, data, artistArt }: {
-  experiment: string; data: PreviewData; artistArt: (name: string) => ReactNode;
+export function ExperimentPreview({ experiment, data }: {
+  experiment: string; data: PreviewData;
 }) {
   switch (experiment) {
     case "activity": return <ActivityPreview {...data} />;
@@ -40,13 +41,6 @@ export function ExperimentPreview({ experiment, data, artistArt }: {
     case "velocity": return <VelocityPreview {...data} />;
     case "atlas": return <MapPreview {...data} />;
     case "bubbles": return <BubblesPreview ranked={data.ranked} />;
-    case "wall": return <div className="experiment-wall">{data.ranked.slice(0, 3).map(({ name }, index) => (
-      <div className="experiment-wall-print" key={name} style={{
-        "--print-color": palette[index], "--print-ink": inkOn(palette[index]),
-      } as CSSProperties}>
-        {artistArt(name)}<span>{name}</span>
-      </div>
-    ))}</div>;
     default: return null;
   }
 }
@@ -68,7 +62,7 @@ function MonthPreview({ last, byDay }: PreviewData) {
   const next = shift(month, 31).slice(0, 7) + "-01";
   const dates = datesBetween(month, next);
   const peak = Math.max(1, ...dates.map(date => byDay.get(date)?.length ?? 0));
-  const title = new Date(month + "T12:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  const title = calendarLabel(month, { month: "long", year: "numeric" });
   return <div className="experiment-month">
     <p>{title}</p>
     <div className="experiment-month-grid">
@@ -82,8 +76,8 @@ function MonthPreview({ last, byDay }: PreviewData) {
   </div>;
 }
 
-function VelocityPreview({ byDay, last }: PreviewData) {
-  const dates = datesBetween([...byDay.keys()].sort()[0] ?? last, shift(last, 1));
+function VelocityPreview({ byDay, last, velocityStart }: PreviewData) {
+  const dates = datesBetween(velocityStart, shift(last, 1));
   const recent = artists([...byDay.values()].flat()).slice(0, 3);
   const series = recent.map(({ name }) => {
     let total = 0;
@@ -101,16 +95,16 @@ function VelocityPreview({ byDay, last }: PreviewData) {
       {[0, .25, .5, .75, 1].map(level => <line className="lab-grid-line" key={level}
         x1="20" x2="360" y1={y(peak * level)} y2={y(peak * level)} />)}
       <line className="experiment-playhead" x1="20" x2="20" y1="18" y2="138" />
-      {series.map(({ name, total, values }, index) => (
-        <g key={name} stroke={palette[index]}>
+      {series.map(({ name, total, values }) => (
+        <g key={name} stroke={artistColor(name)}>
           <polyline fill="none" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
             points={values.map((value, i) => `${x(i)},${y(value)}`).join(" ")} />
-          <circle cx={x(dates.length)} cy={y(total)} r="4" fill={palette[index]} />
+          <circle cx={x(dates.length)} cy={y(total)} r="4" fill={artistColor(name)} />
         </g>
       ))}
     </svg>
     <div className="experiment-velocity-legend">
-      {series.map(({ name }, index) => <span key={name}><i style={{ background: palette[index] }} />{name}</span>)}
+      {series.map(({ name }) => <span key={name}><i style={{ background: artistColor(name) }} />{name}</span>)}
     </div>
   </div>;
 }
@@ -120,7 +114,7 @@ function BubblesPreview({ ranked }: Pick<PreviewData, "ranked">) {
   const drift = [0, -6, 6, -9, 9];
   return <div className="experiment-bubbles">{ranked.slice(0, 5).map(({ name, plays }, index) => (
     <span key={name} style={{
-      background: palette[index], color: inkOn(palette[index]), order: order[index],
+      background: artistColor(name), color: inkOn(artistColor(name)), order: order[index],
       "--bubble-size": `${17 + Math.sqrt(plays / ranked[0].plays) * 12}%`,
       "--bubble-drift": `${drift[index]}px`, "--bubble-rise": index % 2 ? "12px" : "-12px",
       "--bubble-rest": index % 2 ? "8px" : "-5px",
@@ -145,8 +139,8 @@ function MapPreview({ ranked, edges }: PreviewData) {
         return from && to && a !== b && <line key={JSON.stringify([a, b])}
           x1={from.x} y1={from.y} x2={to.x} y2={to.y} strokeWidth={Math.min(3.5, 1 + Math.log2(plays + 1))} />;
       })}
-      {points.map(({ name, radius, x, y }, index) => {
-        const fill = palette[index % palette.length];
+      {points.map(({ name, radius, x, y }) => {
+        const fill = artistColor(name);
         return <g key={name}>
           <circle cx={x} cy={y} r={radius} fill={fill} />
           <text x={x} y={y} dominantBaseline="central" textAnchor="middle" fill={inkOn(fill)}>{initials(name)}</text>

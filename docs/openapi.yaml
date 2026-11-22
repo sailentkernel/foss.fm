@@ -257,6 +257,33 @@ paths:
           $ref: '#/components/responses/OwnProfile'
         '401':
           $ref: '#/components/responses/SignInRequired'
+  /api/v1/auth/account:
+    delete:
+      operationId: deleteOwnAccount
+      summary: Delete the signed-in account and its listening history
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirmation]
+              properties:
+                confirmation:
+                  type: string
+                  description: Exact username of the signed-in account.
+      responses:
+        '204':
+          description: Account deleted, sessions and receiver token revoked, and browser cookie cleared. History cleanup follows.
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '404':
+          description: The account no longer exists.
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
   /api/v1/auth/logout:
     post:
       operationId: logout
@@ -507,6 +534,37 @@ paths:
           $ref: '#/components/responses/SignInRequired'
         '403':
           $ref: '#/components/responses/AdminRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+    delete:
+      operationId: deleteAccountAsAdmin
+      summary: Delete a member account and its listening history
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, confirmation]
+              properties:
+                username: {type: string}
+                confirmation:
+                  type: string
+                  description: Exact username of the target account.
+      responses:
+        '204':
+          description: Account deleted and access revoked. History cleanup follows.
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '403':
+          $ref: '#/components/responses/AdminRequired'
+        '404':
+          description: The account was not found.
+        '409':
+          description: The account is managed by the deployment.
         '503':
           $ref: '#/components/responses/StoreUnavailable'
     put:
@@ -1005,14 +1063,15 @@ paths:
   /api/v1/history/import:
     post:
       operationId: importHistory
-      summary: Import a file into the signed-in account's separate file history
+      summary: Import a file into the signed-in account's local listening history
       parameters:
         - in: query
           name: format
           required: true
+          description: Use maloja_sqlite for the malojadb.sqlite file from a Maloja backup. Use json to detect a native Maloja export or Spotify JSON automatically.
           schema:
             type: string
-            enum: [lastfm, spotify, spotify_zip]
+            enum: [json, maloja, maloja_sqlite, lastfm, spotify, spotify_zip]
       requestBody:
         required: true
         content:
@@ -1020,7 +1079,7 @@ paths:
             schema: {type: string, format: binary}
       responses:
         '200':
-          description: Counts for a committed file. A repeated import does not add the same occurrences again.
+          description: Counts for a committed file. Existing plays are matched by timestamp, title, and artist credits across sources.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/HistoryImport'}
