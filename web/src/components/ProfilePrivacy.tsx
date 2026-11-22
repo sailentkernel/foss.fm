@@ -77,7 +77,7 @@ export function ProfilePrivacy({ username }: { username: string }) {
 
   return <section className="settings-panel" aria-labelledby="privacy-preferences">
     <h2 id="privacy-preferences">Profile privacy</h2>
-    <p>Profiles start private. A public profile appears in People and can be opened by anyone with its link.</p>
+    <p>Profiles start private. Search can find public profiles by username, and anyone with the link can open them.</p>
     <form className="source-form profile-privacy-form" onSubmit={save}>
       <label className="artwork-toggle">
         <input id="profile-public" type="checkbox" checked={!!current?.public} disabled={!current || working}

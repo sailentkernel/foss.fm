@@ -1,4 +1,4 @@
-import type { components } from "./schema";
+import type { components, paths } from "./schema";
 export type Profile = components["schemas"]["Profile"];
 export type ProfileVisibility = components["schemas"]["ProfileVisibility"];
 export type PublicProfile = components["schemas"]["PublicProfile"];
@@ -101,7 +101,7 @@ export async function avatarImage(signal: AbortSignal) {
   return response.blob();
 }
 
-export async function importHistory(file: File, format: "lastfm" | "spotify" | "spotify_zip", account: string, signal: AbortSignal) {
+export async function importHistory(file: File, format: paths["/api/v1/history/import"]["post"]["parameters"]["query"]["format"], account: string, signal: AbortSignal) {
   const headers = requestHeaders(account);
   headers.set("Content-Type", "application/octet-stream");
   const query = new URLSearchParams({ format });

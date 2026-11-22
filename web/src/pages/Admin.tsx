@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import { get, send } from "../api/client";
 import type { Profile } from "../api/client";
 import type { components } from "../api/schema";
+import { DeleteAccountDialog } from "../components/DeleteAccountDialog";
 
 type Account = components["schemas"]["AdminAccount"];
 type Log = components["schemas"]["AdminLog"];
@@ -58,7 +59,7 @@ export default function Admin({ profile, onSignOut, appearance }: { profile: Pro
       }))}
       footer={<button className="nav-link" disabled={signingOut} onClick={() => void signOut()}>Sign out</button>}>
       <PageHeading title="Administration" subtitle={`Signed in as ${profile.username}`}>
-        <a className="settings-button" href="/">Open Viewer <span aria-hidden="true">↗</span></a>
+        <a className="settings-button" href="/">Open Viewer</a>
       </PageHeading>
       {error && <p className="settings-error notice" role="alert">{error}</p>}
       {section === "accounts" && <Accounts />}
@@ -134,6 +135,7 @@ function Accounts() {
   const [search, setSearch] = useState("");
   const [prefix, setPrefix] = useState("");
   const [target, setTarget] = useState<Account | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Account | null>(null);
   const [message, setMessage] = useState("");
   const page = usePage<Account>("admin/accounts", "after", prefix);
 
@@ -174,9 +176,12 @@ function Accounts() {
                       {account.banned ? (account.is_admin ? "Disabled" : "Banned") : "Active"}
                     </span></td>
                     <td className="admin-action">
-                      {account.is_admin ? <span className="admin-managed">Environment</span> :
+                      {account.is_admin ? <span className="admin-managed">Environment</span> : <div className="admin-account-actions">
                         <button className="settings-button" aria-label={`${account.banned ? "Unban" : "Ban"} ${account.username}`}
-                          onClick={() => { setMessage(""); setTarget(account); }}>{account.banned ? "Unban" : "Ban"}</button>}
+                          onClick={() => { setMessage(""); setTarget(account); }}>{account.banned ? "Unban" : "Ban"}</button>
+                        <button className="settings-button danger" aria-label={`Delete ${account.username}`}
+                          onClick={() => { setMessage(""); setDeleteTarget(account); }}>Delete</button>
+                      </div>}
                     </td>
                   </tr>
                 ))}
@@ -190,6 +195,11 @@ function Accounts() {
       {target && <BanDialog account={target} onClose={() => setTarget(null)} onSaved={(account) => {
         setTarget(null);
         setMessage(account.banned ? `${account.username} was banned and signed out.` : `${account.username} can sign in again.`);
+        page.refresh();
+      }} />}
+      {deleteTarget && <DeleteAccountDialog username={deleteTarget.username} onClose={() => setDeleteTarget(null)} onDeleted={() => {
+        setMessage(`${deleteTarget.username} was deleted.`);
+        setDeleteTarget(null);
         page.refresh();
       }} />}
     </section>
@@ -243,6 +253,7 @@ function BanDialog({ account, onClose, onSaved }: {
 const logLabels: Record<string, string> = {
   account_banned: "Account banned",
   account_unbanned: "Account unbanned",
+  account_deleted: "Account deleted",
   server_settings_changed: "Server settings changed",
   server_started: "Viewer started",
   server_stopped: "Viewer stopped",

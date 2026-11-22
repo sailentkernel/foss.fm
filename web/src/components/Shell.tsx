@@ -9,7 +9,6 @@ const glyphs = {
   overview: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
   history: <><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></>,
   artists: <><circle cx="9" cy="7" r="3"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 4 5v2"/></>,
-  people: <><circle cx="7" cy="8" r="3"/><circle cx="17" cy="8" r="3"/><path d="M2 20v-2a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4v2m1-5a4 4 0 0 1 3-1h2a4 4 0 0 1 4 4v2"/></>,
   albums: <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="5"/><path d="M12 12h.01"/></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4m-8 7h1m6 0h1m-8 3h1"/></>,
   atlas: <><circle cx="5" cy="6" r="3"/><circle cx="19" cy="9" r="3"/><circle cx="10" cy="19" r="3"/><path d="m8 7 8 1m-10 1 3 7m3 1 5-6"/></>,
@@ -19,6 +18,14 @@ const glyphs = {
   search: <><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></>,
   left: <path d="m14 6-6 6 6 6"/>,
   right: <path d="m10 6 6 6-6 6"/>,
+  close: <path d="m6 6 12 12M18 6 6 18"/>,
+  info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></>,
+  eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></>,
+  eyeOff: <><path d="M10 5.2c.65-.13 1.32-.2 2-.2 6.5 0 10 7 10 7a18 18 0 0 1-3 3.8M6.5 6.5A19 19 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4.6-1.1M3 3l18 18"/></>,
+  lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
+  play: <path d="m9 5 11 7-11 7z"/>,
+  pause: <path d="M9 5v14m6-14v14"/>,
+  check: <path d="m5 12 4 4L19 6"/>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof glyphs;
@@ -29,8 +36,9 @@ export function Icon({ name }: { name: IconName }) {
 }
 
 export function Brand({ href }: { href?: string }) {
-  const studio = useContext(StudioMode);
-  const wordmark = <><span className="brand-mark" aria-hidden="true">{studio ? ">_" : <Icon name="record" />}</span><span className="brand-name">Viewer</span></>;
+  const wordmark = <><span className="brand-mark" aria-hidden="true">
+    <span className="brand-record"><Icon name="record" /></span><span className="brand-terminal">{">_"}</span>
+  </span><span className="brand-name">Viewer</span></>;
   return href
     ? <a className="brand" href={href} aria-label="Viewer home">{wordmark}</a>
     : <div className="brand" aria-label="Viewer">{wordmark}</div>;

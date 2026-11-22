@@ -141,10 +141,7 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
               <button type="button" className="auth-password-toggle" aria-controls="auth-password"
                 aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}
                 disabled={working} onClick={() => setShowPassword((value) => !value)}>
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />
-                  {showPassword && <path d="m3 3 18 18" />}
-                </svg>
+                <Icon name={showPassword ? "eyeOff" : "eye"} />
               </button>
             </div>
             {creating ? <PasswordMeter password={password} /> : passwordError &&
@@ -161,9 +158,7 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
           <a href={creating ? "#login" : "#register"}>{creating ? "Sign in" : "Create an account"}</a>
         </>}</p>
         <div className="auth-form-note">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-            <rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" />
-          </svg>
+          <Icon name="lock" />
           <p>{admin ? "Use the administrator account configured on your server." : "Your account lives on this Viewer instance. Connect Navidrome in Preferences after signing in."}</p>
         </div>
       </section>
@@ -180,7 +175,7 @@ function PasswordMeter({ password }: { password: string }) {
   const state = tooLong ? "too-long" : valid ? "ready" : !characters ? "empty" : characters < minimumCharacters / 2 ? "short" : "almost";
   return <div className="auth-password-meter" data-state={state}>
     <div className="auth-meter-label" id="auth-password-status" aria-live="polite" aria-atomic="true">
-      <span>{valid && <span aria-hidden="true">✓ </span>}{status}</span>
+      <span>{valid && <Icon name="check" />}{status}</span>
       <span className="auth-character-count" aria-hidden="true">{valid ? `${characters} characters` : `${characters} / ${minimumCharacters}`}</span>
     </div>
     <div className="auth-meter-track" role="meter" aria-label="Password requirements" aria-valuemin={0}
@@ -230,7 +225,7 @@ function ListeningPanel() {
       </svg>
       <button className="auth-motion-toggle" type="button" aria-label={paused ? "Play record animation" : "Pause record animation"}
         onClick={() => setPaused((value) => !value)}>
-        <span aria-hidden="true">{paused ? "▷" : "Ⅱ"}</span> {paused ? "Play animation" : "Pause animation"}
+        <Icon name={paused ? "play" : "pause"} /> {paused ? "Play animation" : "Pause animation"}
       </button>
     </div>
     <div className="auth-features">

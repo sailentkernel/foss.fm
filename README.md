@@ -19,8 +19,9 @@ Classic restores the original Viewer look.
 
 Choose light, dark, or system mode, try a built-in or seasonal theme, or set
 your own accent, background, and text colors. Preferences also lets you change
-the font, navigation layout and color, and the shapes of artist photos and
-album covers. Your choices are saved on this device for your Viewer account.
+the font and navigation layout and color. Choose shapes separately for buttons
+and menus, album covers, and artist and profile photos. Your choices are saved
+on this device for your Viewer account.
 
 ## Set up Viewer
 
@@ -77,31 +78,41 @@ neither duration still count and are listed as missing time in the duration
 details. Click the time-unit control to switch between hours and minutes where
 available. [Navidrome payload source](https://github.com/navidrome/navidrome/blob/master/adapters/listenbrainz/agent.go)
 
-To add previously saved data, use **Import listening history** in Preferences
-for Last.fm CSV and Spotify JSON or ZIP exports, up to 48 MiB per file. A
-ListenBrainz client can also submit dated batches as `import`. These plays
-appear in the same local history as Navidrome. A given file can be re-uploaded
-without adding its plays again. Overlapping histories from different services
-can contain duplicates.
+To add previously saved data, go to **Preferences → Listening history** and
+choose **Import listening history**. Each upload can be up to 48 MiB. Viewer
+accepts `state/malojadb.sqlite` from an extracted Maloja backup, the JSON file
+produced by `maloja export`, Last.fm CSV, and Spotify streaming history JSON or
+ZIP. A ListenBrainz client can also submit dated
+batches as `import`. These plays appear in the same local history as Navidrome.
+File imports skip existing occurrences with the same timestamp to the second,
+title, and artist credits. Title and artist matching is case-insensitive, and
+album and duration differences are ignored. Different timestamps can still
+produce separate entries for a play.
+[Maloja export command](https://github.com/krateng/maloja/blob/master/maloja/__main__.py)
 
 [Receiver compatibility, duration fields, and retry behavior](docs/listenbrainz.md)
 
 ### Administration
 
-Set an unused username and a unique password of at least 15 characters in the
-server's `.env` file. Replace the example password before starting Viewer.
+Set `VIEWER_ADMIN_USERNAME` in the server’s `.env` file to promote an existing
+active account in that deployment. Leave `VIEWER_ADMIN_PASSWORD` unset to keep
+its current password. Set both variables to create an administrator or assign a
+new password to an existing account. Administrator and member passwords must
+be at least 8 characters and at most 512 bytes. Replace the example password
+with your own before starting Viewer.
 
 ```dotenv
-VIEWER_ADMIN_USERNAME=operator
-VIEWER_ADMIN_PASSWORD='replace with your own long password'
+VIEWER_ADMIN_USERNAME=veepine
+VIEWER_ADMIN_PASSWORD='replace-with-your-own-password'
 ```
 
 Run `docker compose up -d --build` to apply the configuration. When running Go
 directly, export those variables in the shell before starting the server. You
-can load a shell-compatible `.env` with `set -a; . ./.env; set +a`.
+can load a shell-compatible `.env` with `set -a; . ./.env; set +a`. Start Viewer
+with the same `DATABASE_PATH` as the existing account.
 
 Sign in through Viewer to open Administration, or go directly to `/admin`.
-Accounts lists users and lets you ban or unban members. A ban revokes active sessions and receiver tokens, and prevents new artwork
+Accounts lists users and lets you ban, unban, or delete members. A ban revokes active sessions and receiver tokens, and prevents new artwork
 jobs for that account. Server settings can close public sign-ups or pause
 new artwork jobs across the instance. Jobs in progress can finish. These settings persist in SQLite.
 
@@ -110,10 +121,18 @@ administrative changes, and server errors. It omits passwords, session tokens,
 receiver tokens, request bodies, and query strings. Regular accounts use the website's
 registration form and receive HTTP 403 if they try to access administration.
 
+Promotion preserves the existing account and history and revokes its sessions.
 Update the password in `.env` and recreate the container to rotate it and revoke
-the administrator's sessions. Removing both variables disables the administrator
-on the next start. Administrator usernames remain reserved, and Viewer rejects
-configuration that would take over a username registered through the website.
+the administrator’s sessions. Removing both variables disables the administrator
+on the next start.
+
+To delete your own account, open **Preferences → Account → Delete account**.
+Both deletion flows require typing the account username. Deletion removes the
+profile and local listening history and revokes the account’s sessions and
+receiver key. Activity log entries can retain usernames until they expire.
+If you delete your deployment-managed administrator from Account preferences,
+Viewer leaves that username reserved while it is still configured. To use it
+again, restart once with both variables unset, then configure it again.
 
 ### HTTPS and reverse proxies
 
@@ -244,7 +263,7 @@ can open the public view. Turn off the same setting to make the profile private
 again. You can use the buttons at the top of Preferences to switch sections or
 search for a specific setting.
 
-Find public profiles in **People**. Sign in to follow someone. When two
+Find public profiles by username in **Search → Profiles**. Sign in to follow someone. When two
 listeners follow each other, they appear in each other's **Friends** lists.
-You can view your own connections from People even with a private profile.
+You can view your own connections from **View profile → Your connections**.
 Shared connection lists only include public accounts.

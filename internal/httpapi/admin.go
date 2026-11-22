@@ -59,6 +59,46 @@ func (a api) adminBan(w http.ResponseWriter, r *http.Request, _ url.Values) {
 	}
 }
 
+func (a api) adminDeleteAccount(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	var input struct {
+		Confirmation string `json:"confirmation"`
+		Username     string `json:"username"`
+	}
+	if readJSON(w, r, 1024, &input) {
+		a.deleteAccount(w, r, accounts.NormalizeUsername(input.Username), input.Confirmation, "")
+	}
+}
+
+func (a api) deleteOwnAccount(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	var input struct {
+		Confirmation string `json:"confirmation"`
+	}
+	if readJSON(w, r, 1024, &input) {
+		a.deleteAccount(w, r, a.profile.Username, input.Confirmation, a.profile.ID)
+	}
+}
+
+func (a api) deleteAccount(w http.ResponseWriter, r *http.Request, name, confirmation, selfID string) {
+	if !accounts.ValidUsername(name) || confirmation != name {
+		invalidQuery(w, "Type the account username to confirm deletion.")
+		return
+	}
+	err := a.accounts.DeleteAccount(r.Context(), a.profile.Username, name, selfID, a.now())
+	switch {
+	case errors.Is(err, accounts.ErrNoAccount):
+		writeError(w, http.StatusNotFound, "not_found", "The account was not found.")
+	case errors.Is(err, accounts.ErrProtectedAdmin):
+		writeError(w, http.StatusConflict, "protected_account", "Administrator accounts are managed through the server environment.")
+	case err != nil:
+		unavailable(w)
+	default:
+		if selfID != "" {
+			a.sessionCookie(w, "", a.now())
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 func (a api) adminLogs(w http.ResponseWriter, r *http.Request, query url.Values) {
 	before := int64(math.MaxInt64)
 	if raw := query.Get("before"); raw != "" {

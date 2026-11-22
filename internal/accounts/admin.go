@@ -16,11 +16,11 @@ var (
 )
 
 // ConfigureAdmin reconciles the deployment-managed account before serving requests.
-// Website accounts are never promoted, even if the configured name matches one.
+// An existing account keeps its ID and can retain its current password.
 func (s *Store) ConfigureAdmin(ctx context.Context, name, password string) error {
 	name = NormalizeUsername(name)
-	if (name != "" || password != "") && !validCredentials(name, password, 15) {
-		return errors.New("VIEWER_ADMIN_USERNAME and VIEWER_ADMIN_PASSWORD must specify a valid username and a password of 15 or more characters up to 512 bytes")
+	if (name != "" && !ValidUsername(name)) || (password != "" && !validCredentials(name, password)) {
+		return errors.New("set a valid VIEWER_ADMIN_USERNAME and, when setting VIEWER_ADMIN_PASSWORD, use at least 8 characters and at most 512 bytes")
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -28,6 +28,18 @@ func (s *Store) ConfigureAdmin(ctx context.Context, name, password string) error
 		return err
 	}
 	defer tx.Rollback()
+	var deletedAdmin string
+	if err := tx.QueryRowContext(ctx, "SELECT deleted_admin_username FROM server_settings WHERE id = 1").Scan(&deletedAdmin); err != nil {
+		return err
+	}
+	if name != "" && name == deletedAdmin {
+		return tx.Commit()
+	}
+	if deletedAdmin != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE server_settings SET deleted_admin_username = '' WHERE id = 1"); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM sessions WHERE account_id IN (SELECT id FROM accounts WHERE is_admin = 1 AND username <> ?)`, name); err != nil {
 		return err
@@ -46,29 +58,33 @@ func (s *Store) ConfigureAdmin(ctx context.Context, name, password string) error
 		SELECT id, is_admin, banned, salt, password_hash FROM accounts WHERE username = ?`, name).
 		Scan(&id, &admin, &banned, &salt, &expected)
 	switch {
+	case errors.Is(err, sql.ErrNoRows) && password == "":
+		return errors.New("VIEWER_ADMIN_PASSWORD is required to create a new administrator")
 	case errors.Is(err, sql.ErrNoRows):
 		id, salt = hex.EncodeToString(random(16)), random(16)
 	case err != nil:
 		return err
-	case !admin:
-		return errors.New("VIEWER_ADMIN_USERNAME is already used by a website account; choose a different username")
+	case banned && password == "":
+		return errors.New("VIEWER_ADMIN_PASSWORD is required to enable a disabled or banned account as administrator")
 	}
-	hash, err := s.hash(password, salt)
-	if err != nil {
-		return err
-	}
-	if subtle.ConstantTimeCompare(hash, expected) != 1 || banned {
-		if expected != nil {
-			// Change the salt and revoke all sessions when rotating credentials.
+	hash := expected
+	if password != "" {
+		hash, err = s.hash(password, salt)
+		if err != nil {
+			return err
+		}
+		if expected != nil && subtle.ConstantTimeCompare(hash, expected) != 1 {
 			salt = random(16)
 			hash, err = s.hash(password, salt)
 			if err != nil {
 				return err
 			}
 		}
+	}
+	if !admin || banned || subtle.ConstantTimeCompare(hash, expected) != 1 {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO accounts (id, username, salt, password_hash, is_admin) VALUES (?, ?, ?, ?, 1)
-			ON CONFLICT(id) DO UPDATE SET salt = excluded.salt, password_hash = excluded.password_hash, banned = 0`,
+			ON CONFLICT(id) DO UPDATE SET salt = excluded.salt, password_hash = excluded.password_hash, is_admin = 1, banned = 0`,
 			id, name, salt, hash); err != nil {
 			return err
 		}

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,44 @@ type Batch struct {
 }
 
 func Parse(format string, input io.Reader) (Batch, error) {
+	return ParseContext(context.Background(), format, input)
+}
+
+func ParseContext(ctx context.Context, format string, input io.Reader) (Batch, error) {
 	var batch Batch
+	if format == "json" {
+		reader := withoutBOM(input)
+		for {
+			first, err := reader.ReadByte()
+			if err != nil {
+				return Batch{}, fmt.Errorf("The history JSON could not be read: %w", err)
+			}
+			switch first {
+			case ' ', '\t', '\r', '\n':
+				continue
+			case '{':
+				format = "maloja"
+			case '[':
+				format = "spotify"
+			default:
+				return Batch{}, errors.New("Choose a Maloja or Spotify history JSON file.")
+			}
+			_ = reader.UnreadByte()
+			input = reader
+			break
+		}
+	}
 	switch format {
+	case "maloja":
+		batch.Service = "maloja"
+		if err := batch.maloja(withoutBOM(input)); err != nil {
+			return Batch{}, err
+		}
+	case "maloja_sqlite":
+		batch.Service = "maloja"
+		if err := batch.malojaSQLite(ctx, input); err != nil {
+			return Batch{}, err
+		}
 	case "lastfm":
 		batch.Service = "lastfm"
 		if err := batch.lastFM(withoutBOM(input)); err != nil {
@@ -48,7 +85,7 @@ func Parse(format string, input io.Reader) (Batch, error) {
 			return Batch{}, err
 		}
 	default:
-		return Batch{}, errors.New("Choose a Last.fm CSV or Spotify streaming history file.")
+		return Batch{}, errors.New("Choose a Maloja SQLite backup or JSON export, Last.fm CSV, or Spotify streaming history file.")
 	}
 	if batch.count == batch.Skipped {
 		return Batch{}, errors.New("This file contains no dated music plays to import.")
@@ -286,7 +323,7 @@ func musicListen(at time.Time, title, artist, album string) (store.ListenInput, 
 		return store.ListenInput{}, false
 	}
 	for _, value := range []string{title, artist, album} {
-		if len(value) > 4096 || !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+		if !validText(value) {
 			return store.ListenInput{}, false
 		}
 	}
@@ -295,4 +332,8 @@ func musicListen(at time.Time, title, artist, album string) (store.ListenInput, 
 		listen.Album = &album
 	}
 	return listen, true
+}
+
+func validText(value string) bool {
+	return len(value) <= 4096 && utf8.ValidString(value) && !strings.ContainsRune(value, 0)
 }

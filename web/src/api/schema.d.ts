@@ -142,6 +142,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete the signed-in account and its listening history */
+        delete: operations["deleteOwnAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -332,7 +349,8 @@ export interface paths {
          */
         put: operations["setAccountBan"];
         post?: never;
-        delete?: never;
+        /** Delete a member account and its listening history */
+        delete: operations["deleteAccountAsAdmin"];
         options?: never;
         head?: never;
         patch?: never;
@@ -596,7 +614,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import a file into the signed-in account's separate file history */
+        /** Import a file into the signed-in account's local listening history */
         post: operations["importHistory"];
         delete?: never;
         options?: never;
@@ -1544,6 +1562,41 @@ export interface operations {
             401: components["responses"]["SignInRequired"];
         };
     };
+    deleteOwnAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Exact username of the signed-in account. */
+                    confirmation: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Account deleted, sessions and receiver token revoked, and browser cookie cleared. History cleanup follows. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            /** @description The account no longer exists. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
     logout: {
         parameters: {
             query?: never;
@@ -1861,6 +1914,50 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AdminAccount"];
                 };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            403: components["responses"]["AdminRequired"];
+            /** @description The account was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The account is managed by the deployment. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    deleteAccountAsAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    username: string;
+                    /** @description Exact username of the target account. */
+                    confirmation: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Account deleted and access revoked. History cleanup follows. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["InvalidQuery"];
             401: components["responses"]["SignInRequired"];
@@ -2344,7 +2441,8 @@ export interface operations {
     importHistory: {
         parameters: {
             query: {
-                format: "lastfm" | "spotify" | "spotify_zip";
+                /** @description Use maloja_sqlite for the malojadb.sqlite file from a Maloja backup. Use json to detect a native Maloja export or Spotify JSON automatically. */
+                format: "json" | "maloja" | "maloja_sqlite" | "lastfm" | "spotify" | "spotify_zip";
             };
             header?: never;
             path?: never;
@@ -2356,7 +2454,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Counts for a committed file. A repeated import does not add the same occurrences again. */
+            /** @description Counts for a committed file. Existing plays are matched by timestamp, title, and artist credits across sources. */
             200: {
                 headers: {
                     [name: string]: unknown;

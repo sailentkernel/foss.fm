@@ -6,8 +6,9 @@ const maxBytes = 48 * 1024 * 1024;
 
 function formatOf(file: File) {
   const name = file.name.toLowerCase();
+  if (name.endsWith(".sqlite") || name.endsWith(".sqlite3") || name.endsWith(".db")) return "maloja_sqlite";
   if (name.endsWith(".csv") || name.endsWith(".scv")) return "lastfm";
-  if (name.endsWith(".json")) return "spotify";
+  if (name.endsWith(".json")) return "json";
   if (name.endsWith(".zip")) return "spotify_zip";
 }
 
@@ -34,7 +35,7 @@ export function HistoryImportForm({ onImported, account }: { onImported: () => v
       setProgress(`Importing file ${index + 1} of ${files.length}…`);
       const format = formatOf(file);
       try {
-        if (!format) throw new Error("Choose a Last.fm CSV or a Spotify JSON or ZIP.");
+        if (!format) throw new Error("Choose a Maloja SQLite backup or JSON export, Last.fm CSV, or Spotify JSON or ZIP.");
         if (file.size > maxBytes) throw new Error("The file exceeds 48 MiB.");
         const result = await importHistory(file, format, account, controller.signal);
         if (controller.signal.aborted) return;
@@ -54,7 +55,7 @@ export function HistoryImportForm({ onImported, account }: { onImported: () => v
     if (imported) {
       setMessage([
         `Added ${fmt(added)} ${added === 1 ? "play" : "plays"}.`,
-        duplicates ? `${fmt(duplicates)} already imported.` : "",
+        duplicates ? `${fmt(duplicates)} already in your history.` : "",
         skipped ? `Skipped ${fmt(skipped)} ${skipped === 1 ? "row" : "rows"} without a dated music play.` : "",
       ].filter(Boolean).join(" "));
       onImported();
@@ -67,10 +68,10 @@ export function HistoryImportForm({ onImported, account }: { onImported: () => v
 
   return <section className="settings-panel" aria-labelledby="import-history-heading">
     <h2 id="import-history-heading">Import listening history</h2>
-    <p>Choose a Last.fm scrobbles CSV or a Spotify streaming history JSON or ZIP. Imported plays belong to this Viewer account.</p>
+    <p>Upload <code>malojadb.sqlite</code> from a Maloja backup, a Maloja JSON export, a Last.fm CSV, or a Spotify streaming history JSON or ZIP.</p>
     <form className="source-form" onSubmit={(event) => { event.preventDefault(); void upload(); }}>
       <label>Listening history files
-        <input id="import-history-files" ref={field} type="file" accept=".csv,.scv,.json,.zip" multiple required disabled={!!working}
+        <input id="import-history-files" ref={field} type="file" accept=".sqlite,.sqlite3,.db,.csv,.scv,.json,.zip" multiple required disabled={!!working}
           onChange={event => {
             setFiles(Array.from(event.target.files ?? []));
             setErrors([]);

@@ -1,4 +1,4 @@
-import type { Listen } from "./api/client";
+import type { Activity, Listen } from "./api/client";
 export const shift = (key: string, n: number) => {
   const d = new Date(key + "T12:00:00Z");
   d.setUTCDate(d.getUTCDate() + n);
@@ -39,16 +39,36 @@ function dateFormat(
 }
 
 export function localTimestamp(instant: string, zone: string) {
-  return dateFormat(instant, zone, { dateStyle: "medium", timeStyle: "short" })
+  return dateFormat(instant, zone, { dateStyle: "medium", timeStyle: "short" }, "en-GB")
     .map((part) => part.value).join("");
 }
+export const calendarLabel = (date: string, options: Intl.DateTimeFormatOptions) =>
+  new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { ...options, timeZone: "UTC" });
 export const label = (date: string, withYear = false) =>
-  new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", {
-    timeZone: "UTC",
+  calendarLabel(date, {
     day: "numeric",
     month: "short",
     year: withYear ? "numeric" : undefined,
   });
+export const playCount = (plays: number) => plays.toLocaleString() + (plays === 1 ? " play" : " plays");
+
+export const coverageLabels = {
+  unscanned: "Unscanned",
+  partial: "Partially scanned",
+  scanned: "Scanned",
+} satisfies Record<Activity["days"][number]["scan_status"], string>;
+
+const artistColors = [
+  "#6f8777", "#8c7e9b", "#ae8856", "#72929d", "#a07e74", "#837a5e",
+  "#a86e86", "#65899c", "#8d8658", "#668a8a", "#9d7567", "#7286b4",
+];
+
+export function artistColor(name: string) {
+  let hash = 2166136261;
+  for (const character of name) hash = Math.imul(hash ^ character.codePointAt(0)!, 16777619);
+  return artistColors[(hash >>> 0) % artistColors.length];
+}
+
 export function binary(a: string, b: string) {
   const x = new TextEncoder().encode(a),
     y = new TextEncoder().encode(b);
@@ -155,8 +175,8 @@ export function rankedTracks(rows: Listen[]) {
 }
 
 export function listeningTime(seconds: number, unit: string) {
-  if (unit === "minutes") return recordedTime(seconds, unit) + " min";
   if (seconds > 0 && seconds < 60) return "<1 min";
+  if (unit === "minutes" || seconds < 3600) return recordedTime(seconds, "minutes") + " min";
   const minutes = Math.round(seconds / 60);
   return `${Math.floor(minutes / 60).toLocaleString()} h ${minutes % 60} min`;
 }

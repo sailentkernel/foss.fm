@@ -17,10 +17,11 @@ export function isPageError(status: number): status is PageErrorStatus {
   return Object.hasOwn(errors, status);
 }
 
-export function ErrorPage({ status, message, onRetry }: {
+export function ErrorPage({ status, message, onRetry, embedded = false }: {
   status: PageErrorStatus;
   message?: string;
   onRetry?: () => void;
+  embedded?: boolean;
 }) {
   const [heading, description] = errors[status];
   useEffect(() => {
@@ -29,19 +30,20 @@ export function ErrorPage({ status, message, onRetry }: {
     return () => { document.title = previous; };
   }, [heading]);
 
+  const Container = embedded ? "div" : "main";
   return (
-    <main className="auth-page">
+    <Container className={embedded ? "auth-page embedded-error" : "auth-page"}>
       <section className="auth-card error-card" aria-labelledby="error-title">
-        <Brand href="/" />
+        {!embedded && <Brand href="/" />}
         <span className="error-code">{status}</span>
         <h1 id="error-title">{heading}</h1>
         <p role={status >= 500 ? "alert" : undefined}>{message || description}</p>
         <div className="settings-actions error-actions">
           {onRetry && <button className="settings-button primary" onClick={onRetry}>Try again</button>}
-          <a className={`settings-button${onRetry ? "" : " primary"}`} href="/">Back to Viewer</a>
+          <a className={`settings-button${onRetry ? "" : " primary"}`} href={embedded ? "#overview" : "/"}>{embedded ? "Back to overview" : "Back to Viewer"}</a>
         </div>
       </section>
-    </main>
+    </Container>
   );
 }
 

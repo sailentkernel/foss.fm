@@ -1,8 +1,8 @@
 import { useContext, useEffect, useState } from "react";
 import { APIError, get, send } from "../api/client";
 import type { ConnectionKind, ProfilePage, PublicProfile } from "../api/client";
-import { listeningTime } from "../model";
-import { EmptyState, fmt, SearchBox } from "./Listening";
+import { coverageLabels, label, listeningTime, localTimestamp, playCount } from "../model";
+import { CoverageKey, EmptyState, fmt, SectionHeading } from "./Listening";
 import { StudioMode } from "./Preferences";
 import { PageHeading } from "./Shell";
 
@@ -34,32 +34,33 @@ function ConnectionLinks({ kinds, selected, href }: {
   </nav>;
 }
 
-export function People({ username, params }: { username: string; params: URLSearchParams }) {
-  const [search, setSearch] = useState("");
-  const prefix = search.trim().toLowerCase();
+export function People({ username, params, zone }: { username: string; params: URLSearchParams; zone: string }) {
   const person = params.get("username");
-  const network = connectionKind(params.get("network"));
-  if (person) return <PublicProfilePage key={person} username={person} viewer={username} params={params} />;
+  const network = connectionKind(params.get("network")) ?? "followers";
+  if (person) return <PublicProfilePage key={person} username={person} viewer={username} params={params} zone={zone} />;
 
   return <>
-    <PageHeading title={network ? "Your connections" : "People"}>
-      <a className="settings-button" href={network ? "#people" : "#profile"}>{network ? "Find people" : "My profile"}</a>
+    <PageHeading title="Your connections">
+      <a className="settings-button" href="#search?kind=profiles">Find profiles</a>
     </PageHeading>
     <div className="people-content">
       <ConnectionLinks kinds={connectionKinds} selected={network} href={networkLink} />
-      {network ? <section className="listener-profile-card people-card" aria-labelledby="your-connections">
+      <section className="listener-profile-card people-card" aria-labelledby="your-connections">
         <h2 id="your-connections">{connectionLabels[network]}</h2>
         {network === "friends" && <p>Friends are listeners who follow each other.</p>}
         <ProfileList key={network} kind={network} ownNetwork />
-      </section> : <>
-        <SearchBox value={search} onChange={setSearch} label="Find people by username" placeholder="Search usernames" maxLength={32} />
-        <section className="listener-profile-card people-card" aria-labelledby="people-directory">
-          <h2 id="people-directory">Public profiles</h2>
-          <ProfileList key={prefix} prefix={prefix} />
-        </section>
-      </>}
+      </section>
     </div>
   </>;
+}
+
+export function PublicProfileResults({ query }: { query: string }) {
+  const prefix = query.trim().toLowerCase();
+  return <section className="search-section" aria-label="Search results for public profiles">
+    <SectionHeading title="Public profiles" />
+    {/^[a-z0-9][a-z0-9_.-]{0,31}$/.test(prefix) ? <ProfileList key={prefix} prefix={prefix} /> :
+      <p>No public profiles match that username.</p>}
+  </section>;
 }
 
 function ProfileList({ username, kind, prefix, ownNetwork }: {
@@ -81,20 +82,24 @@ function ProfileList({ username, kind, prefix, ownNetwork }: {
     setWorking(true);
     setError("");
     const path = ownNetwork ? "profiles/network" : kind ? "profiles/connections" : "profiles/directory";
-    get<ProfilePage>(path, query, controller.signal).then(next => {
-      if (controller.signal.aborted) return;
-      setPage(current => ({
-        ...next,
-        items: after && current ? [...current.items, ...next.items] : next.items,
-      }));
-    }).catch((error: Error) => {
-      if (controller.signal.aborted) return;
-      if (error instanceof APIError && error.status === 404) setPage(undefined);
-      setError(error.message);
-    }).finally(() => {
-      if (!controller.signal.aborted) setWorking(false);
-    });
-    return () => controller.abort();
+    async function load() {
+      try {
+        const next = await get<ProfilePage>(path, query, controller.signal);
+        if (controller.signal.aborted) return;
+        setPage(current => ({
+          ...next,
+          items: after && current ? [...current.items, ...next.items] : next.items,
+        }));
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof APIError && error.status === 404) setPage(undefined);
+        setError((error as Error).message);
+      } finally {
+        if (!controller.signal.aborted) setWorking(false);
+      }
+    }
+    const timer = setTimeout(() => { void load(); }, prefix && !after ? 180 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
   }, [username, kind, prefix, ownNetwork, after, attempt]);
 
   async function unfollow(target: string) {
@@ -136,7 +141,7 @@ function ProfileList({ username, kind, prefix, ownNetwork }: {
   </>;
 }
 
-export function PublicProfilePage({ username, viewer, params }: { username: string; viewer?: string; params: URLSearchParams }) {
+export function PublicProfilePage({ username, viewer, params, zone = "UTC" }: { username: string; viewer?: string; params: URLSearchParams; zone?: string }) {
   const studio = useContext(StudioMode);
   const [profile, setProfile] = useState<PublicProfile>();
   const [status, setStatus] = useState<"loading" | "unavailable" | "failed" | "ready">("loading");
@@ -182,7 +187,7 @@ export function PublicProfilePage({ username, viewer, params }: { username: stri
   }
 
   if (!profile || status !== "ready") return <>
-    <PageHeading title="Profile">{viewer && <a className="settings-button" href="#people">Back to people</a>}</PageHeading>
+    <PageHeading title="Profile">{viewer && <a className="settings-button" href="#search?kind=profiles">Find profiles</a>}</PageHeading>
     {status === "loading" ? <p role="status">Loading profile…</p> : status === "unavailable" ?
       <EmptyState title="Profile unavailable"><p>This profile may be private or no longer available.</p></EmptyState> :
       <EmptyState title="Couldn’t load profile"><button type="button" className="settings-button"
@@ -195,7 +200,7 @@ export function PublicProfilePage({ username, viewer, params }: { username: stri
   const avatarURL = avatarVersion !== undefined && failedAvatar !== avatarVersion
     ? "/api/v1/profiles/avatar?" + new URLSearchParams({ username: profile.username, version: String(avatarVersion) }) : "";
   return <>
-    <PageHeading title={profile.username}>{viewer && <a className="settings-button" href="#people">Back to people</a>}</PageHeading>
+    <PageHeading title={profile.username}>{viewer && <a className="settings-button" href="#search?kind=profiles">Find profiles</a>}</PageHeading>
     <div className="people-content">
       <section className="listener-profile-card people-card" aria-label="Public profile">
         {(!studio || relationship || viewer === profile.username) && <div className="public-profile-header">
@@ -223,12 +228,12 @@ export function PublicProfilePage({ username, viewer, params }: { username: stri
         <h2 id="public-connections">{connectionLabels[selected]}</h2>
         <ProfileList key={`${selected}:${networkRevision}`} username={profile.username} kind={selected} />
       </section>}
-      <SharedStats profile={profile} />
+      <SharedStats profile={profile} zone={zone} />
     </div>
   </>;
 }
 
-function SharedStats({ profile }: { profile: PublicProfile }) {
+function SharedStats({ profile, zone }: { profile: PublicProfile; zone: string }) {
   const { overview, top_artists, top_albums, top_tracks, recent_listens, activity } = profile;
   const activityMax = Math.max(1, ...(activity ?? []).map(day => day.plays ?? 0));
   return <>
@@ -249,12 +254,14 @@ function SharedStats({ profile }: { profile: PublicProfile }) {
       <p>Last 30 days · UTC</p>
       <ul className="public-profile-activity" aria-label="Daily plays">
         {activity.map(day => {
-          const label = `${day.date} · ${day.plays === null ? "No data" : `${fmt(day.plays)} plays`}`;
-          return <li key={day.date} title={label} aria-label={label}>
-            <span style={{ height: Math.max(4, (day.plays ?? 0) / activityMax * 100) + "%" }} />
+          const status = day.plays === null ? "unscanned" : "scanned";
+          const description = `${label(day.date, true)} · ${day.plays === null ? coverageLabels.unscanned : playCount(day.plays)}`;
+          return <li key={day.date} title={description} aria-label={description} data-coverage={status}>
+            {day.plays !== null && <span style={{ height: Math.max(4, day.plays / activityMax * 100) + "%" }} />}
           </li>;
         })}
       </ul>
+      <CoverageKey days={activity.map(day => ({ scan_status: day.plays === null ? "unscanned" : "scanned" }))} />
     </section>}
     {top_artists && <RankedProfileList title="Top artists" entries={top_artists.map(item => ({
       title: item.artist, plays: item.plays,
@@ -266,7 +273,7 @@ function SharedStats({ profile }: { profile: PublicProfile }) {
       {recent_listens.length ? <ol className="people-list">
         {recent_listens.map((item, index) => <li key={index}>
           <div>{item.title}<small>{item.artists.join(", ")}</small></div>
-          <time dateTime={item.played_at}>{new Date(item.played_at).toLocaleString()}</time>
+          <time dateTime={item.played_at} title={zone}>{localTimestamp(item.played_at, zone)}</time>
         </li>)}
       </ol> : <p>No recent listens.</p>}
     </section>}

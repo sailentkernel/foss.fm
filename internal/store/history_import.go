@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -12,10 +15,51 @@ type ImportResult struct {
 	Duplicates int `json:"duplicates"`
 }
 
-// ImportHistory stores each file as a multiset. A retry adds only occurrences
-// missing from the library, while repeated plays inside a file remain distinct.
+// ImportHistory stores each file as a multiset against the account's existing
+// listens, including those submitted by Navidrome or imported from other services.
 func (s *Store) ImportHistory(ctx context.Context, id SourceIdentity, service string, files [][]ListenInput, now time.Time) (ImportResult, error) {
 	return s.importHistory(ctx, &id, service, files, now)
+}
+
+type importEvent struct {
+	at             int64
+	title, artists string
+}
+
+func eventForImport(row ListenInput) importEvent {
+	return importEvent{row.PlayedAtUnix, strings.ToLower(row.Title), importArtistKey(row.Artists)}
+}
+
+func importArtistKey(artists []string) string {
+	names := make([]string, len(artists))
+	for i, artist := range artists {
+		names[i] = strings.ToLower(strings.TrimSpace(artist))
+	}
+	slices.Sort(names)
+	return string(jsonTuple(slices.Compact(names)))
+}
+
+func (e importEvent) countSaved(ctx context.Context, query *sql.Stmt) (int, error) {
+	rows, err := query.QueryContext(ctx, e.at, []byte(e.title))
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var encoded string
+		var artists []string
+		if err := rows.Scan(&encoded); err != nil {
+			return 0, err
+		}
+		if err := json.Unmarshal([]byte(encoded), &artists); err != nil {
+			return 0, err
+		}
+		if importArtistKey(artists) == e.artists {
+			count++
+		}
+	}
+	return count, rows.Err()
 }
 
 func (s *Store) ImportLocalHistory(ctx context.Context, service string, files [][]ListenInput, now time.Time) (ImportResult, error) {

@@ -42,22 +42,33 @@ func TestAdminBootstrapPreservesExistingAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := s.ConfigureAdmin(ctx, "listener", adminPassphrase); err == nil {
-		t.Fatal("promoted a preexisting website user")
-	}
-	p, _, err := s.Login(ctx, "listener", adminPassphrase, "", now)
+	p, priorSession, err := s.Login(ctx, "listener", adminPassphrase, "", now)
 	if err != nil || p.IsAdmin || p.ID != "legacy" {
 		t.Fatalf("legacy website account changed: %+v, %v", p, err)
 	}
-
-	if err := s.ConfigureAdmin(ctx, "operator", adminPassphrase); err != nil {
+	if err := s.ConfigureAdmin(ctx, "listener", ""); err != nil {
 		t.Fatal(err)
 	}
-	p, old, err := s.Login(ctx, "operator", adminPassphrase, "", now)
+	if _, err := s.Session(ctx, priorSession, now); !errors.Is(err, ErrSession) {
+		t.Fatalf("promotion retained a previous session: %v", err)
+	}
+	p, _, err = s.Login(ctx, "listener", adminPassphrase, "", now)
+	if err != nil || !p.IsAdmin || p.ID != "legacy" {
+		t.Fatalf("promotion did not preserve the website account: %+v, %v", p, err)
+	}
+
+	if err := s.ConfigureAdmin(ctx, "operator", "1234567"); err == nil {
+		t.Fatal("provisioned an administrator with a seven-character password")
+	}
+	const shortPassword = "sample82"
+	if err := s.ConfigureAdmin(ctx, "operator", shortPassword); err != nil {
+		t.Fatal(err)
+	}
+	p, old, err := s.Login(ctx, "operator", shortPassword, "", now)
 	if err != nil || !p.IsAdmin {
 		t.Fatalf("administrator was not provisioned: %+v, %v", p, err)
 	}
-	if err := s.ConfigureAdmin(ctx, "operator", adminPassphrase); err != nil {
+	if err := s.ConfigureAdmin(ctx, "operator", shortPassword); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Session(ctx, old, now); err != nil {
@@ -70,7 +81,7 @@ func TestAdminBootstrapPreservesExistingAccounts(t *testing.T) {
 	if _, err := s.Session(ctx, old, now); !errors.Is(err, ErrSession) {
 		t.Fatalf("password rotation retained old session: %v", err)
 	}
-	if _, _, err := s.Login(ctx, "operator", adminPassphrase, "", now); !errors.Is(err, ErrInvalid) {
+	if _, _, err := s.Login(ctx, "operator", shortPassword, "", now); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("old password after rotation: %v", err)
 	}
 	p, token, err := s.Login(ctx, "operator", rotated, "", now)

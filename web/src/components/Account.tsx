@@ -7,6 +7,7 @@ import { PageHeading } from "./Shell";
 import { StudioMode } from "./Preferences";
 import { personLink } from "./People";
 import { useProfileVisibility } from "./ProfilePrivacy";
+import { DeleteAccountDialog } from "./DeleteAccountDialog";
 
 export function useProfilePicture(profile: Profile) {
   const studio = useContext(StudioMode);
@@ -36,6 +37,7 @@ export function useProfilePicture(profile: Profile) {
 export function AccountSettings({ profile, onSignOut }: { profile: Profile; onSignOut: () => void }) {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   async function signOut() {
     setWorking(true);
@@ -55,7 +57,13 @@ export function AccountSettings({ profile, onSignOut }: { profile: Profile; onSi
     <div className="settings-actions">
       <a id="account-profile" className="settings-button" href="#profile">View profile</a>
       <button id="account-sign-out" className="settings-button" disabled={working} onClick={() => void signOut()}>Sign out</button>
+      <button id="account-delete" className="settings-button danger" disabled={working}
+        onClick={() => setDeleting(true)}>Delete account</button>
     </div>
+    {deleting && <DeleteAccountDialog username={profile.username} own onClose={() => setDeleting(false)} onDeleted={() => {
+      history.replaceState(null, "", "/");
+      onSignOut();
+    }} />}
     {error && <p className="settings-error" role="alert">{error}</p>}
   </section>;
 }

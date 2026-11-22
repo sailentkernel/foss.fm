@@ -1,7 +1,7 @@
 import { useContext, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Listen } from "../api/client";
-import { fmt } from "../components/Listening";
+import { EmptyState, fmt } from "../components/Listening";
 import { StudioMode } from "../components/Preferences";
 import { packBubbles } from "./artist-graph";
 import { artistURL, contrast } from "./model";
@@ -33,11 +33,11 @@ export function ArtistBubbles({ rows, artistArt, artistCredit, time, bubbleData,
       </div>
       {list.length > 0 && <p>Showing {fmt(list.length)} of {fmt(count)} artists</p>}
     </div>
-    {!active ? <p className="notice" role="status">
-      {rows.length ? "No listening durations in this timeframe. Choose Plays to compare artists." : "No artists played in this timeframe."}
-    </p> : <>
+    {!active ? <EmptyState title={rows.length ? "No listening durations in this timeframe" : "No artists played in this timeframe"}>
+      {rows.length > 0 && <p>Choose Plays to compare artists.</p>}
+    </EmptyState> : <>
       <div className="bubble-studio">
-        <section className="bubble-field" aria-label="Artist bubble chart">
+        <section className="bubble-field lab-panel" aria-label="Artist bubble chart">
           <div className="bubble-pack" style={{ aspectRatio: `${graph.width} / ${graph.height}`, maxWidth: graph.width * 1.18 }}>
             {list.map((artist, index) => {
               const point = graph.placed[index];

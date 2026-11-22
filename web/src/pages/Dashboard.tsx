@@ -4,9 +4,10 @@ import { allListens, get, send } from "../api/client";
 import type { Activity, Comparison, Listen, Overview, Rankings, Settings, HistoryStatus, SettingsInput } from "../api/client";
 import { AccountSettings, ListenerProfile } from "../components/Account";
 import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "../components/Artwork";
+import { ErrorPage } from "../components/ErrorPage";
 import { ArtistList, Details, Dialog, missingTime } from "../components/Details";
 import {
-  AlbumCollection, ArtistCards, ArtistLinks, DailyChart, EmptyState, ListenTable, SearchBox, SectionHeading, TrackRanks,
+  AlbumCollection, ArtistCards, ArtistLinks, CoverageKey, DailyChart, EmptyState, ListenTable, SearchBox, SectionHeading, TrackRanks,
   albumLink, artistLink, fmt, historyLink,
 } from "../components/Listening";
 import { SearchResults, searchKinds } from "../components/LibrarySearch";
@@ -15,17 +16,17 @@ import { AppearancePreferences, ArtworkPreferences, keep, NavigationPreferences,
 import type { AppearanceSettings } from "../components/Preferences";
 import { PreferencesMenu } from "../components/PreferencesMenu";
 import { ProfilePrivacy } from "../components/ProfilePrivacy";
-import { People } from "../components/People";
+import { People, PublicProfileResults } from "../components/People";
 import { Icon, PageHeading, Shell } from "../components/Shell";
 import { NavidromeSettings } from "../components/NavidromeSettings";
 import { HistoryImportForm } from "../components/HistoryImport";
-import { albums, artists, duration, label, listeningTime, localDay, rankedTracks, shift, topAlbum, topAlbumsByArtist, validZone } from "../model";
+import { albums, artists, calendarLabel, coverageLabels, duration, label, listeningTime, localDay, playCount, rankedTracks, shift, topAlbum, topAlbumsByArtist, validZone } from "../model";
 import { useHistory } from "./useHistory";
 import { Labs, labDefinitions } from "../labs/Labs";
 import { ArtistMap } from "../labs/ArtistMap";
 import { ArtistBubbles } from "../labs/ArtistBubbles";
-import { ArtistWall } from "../labs/ArtistWall";
-import { Velocity } from "../labs/Velocity";
+import { ArtistWall, WallPoster } from "../labs/ArtistWall";
+import { Velocity, velocityPresetsLabels } from "../labs/Velocity";
 import { albums as labAlbums, bubbleRanking, labArtistTotals, monthsBefore, observedStreak, rankLabArtists } from "../labs/model";
 import { defaultPeriod, useLabsPreferences } from "../labs/preferences";
 import type { Period } from "../labs/preferences";
@@ -51,11 +52,9 @@ function readRoute() {
 }
 
 function rangeLabel(start: string, end: string) {
-  const format = (date: string, options: Intl.DateTimeFormatOptions) =>
-    new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { timeZone: "UTC", ...options });
   const last = shift(end, -1);
   return start.slice(0, 7) === last.slice(0, 7)
-    ? `${Number(start.slice(-2)) === Number(last.slice(-2)) ? "" : Number(start.slice(-2)) + "–"}${format(last, { day: "numeric", month: "long", year: "numeric" })}`
+    ? `${Number(start.slice(-2)) === Number(last.slice(-2)) ? "" : Number(start.slice(-2)) + "–"}${calendarLabel(last, { day: "numeric", month: "long", year: "numeric" })}`
     : `${label(start, start.slice(0, 4) !== last.slice(0, 4))} – ${label(last, true)}`;
 }
 
@@ -168,7 +167,8 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
   const scopedHistory = page === "history" && !!(scopedArtist || scopedAlbum || scopedTrack);
   const query = Array.from(params.get("q") ?? "").slice(0, 100).join("");
   const requestedCategory = params.get("kind");
-  const category = requestedCategory && Object.hasOwn(searchKinds, requestedCategory) ? requestedCategory as SearchKind : "all";
+  const category = requestedCategory === "profiles" ? "profiles"
+    : requestedCategory && Object.hasOwn(searchKinds, requestedCategory) ? requestedCategory as SearchKind : "all";
   const sort = params.get("sort") === "name" ? "name" : "plays";
   const maxWeekOffset = validDates ? Math.floor((Date.parse(end) - Date.parse(start) - 1) / 604800000) : 0;
   const chartEnd = validDates ? shift(end, -Math.min(weekOffset, maxWeekOffset) * 7) : today;
@@ -323,11 +323,12 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
   const atlasNodes = useMemo(() => isAtlas && rows ? artists(rows).slice(0, mapPreferences.count) : [], [isAtlas, rows, mapPreferences.count]);
   const activeArtist = atlasNodes.find((artist) => artist.name === selectedArtist) ?? atlasNodes[0];
   const labRecords = useMemo(() => isLabs && (!experiment || experiment === "quilt") ? labAlbums(rows ?? []) : [], [isLabs, experiment, rows]);
-  const previewArtists = useMemo(() => isLabs && !experiment ? artists(rows ?? []).slice(0, 3) : [], [isLabs, experiment, rows]);
-  const labTotals = useMemo(() => isWall || isBubbles ? labArtistTotals(rows ?? []) : [], [isWall, isBubbles, rows]);
-  const wallCovers = useMemo(() => isWall && wall.artwork !== "photo" ? topAlbumsByArtist(rows ?? []) : undefined, [isWall, wall.artwork, rows]);
-  const wallArtists = useMemo(() => isWall ? rankLabArtists(labTotals, wall.sort).slice(0, wall.count)
-    .map(artist => ({ ...artist, cover: wallCovers?.get(artist.name) ?? null })) : [], [isWall, labTotals, wall.sort, wall.count, wallCovers]);
+  const isGallery = isLabs && !experiment && !studio;
+  const labTotals = useMemo(() => isWall || isGallery || isBubbles ? labArtistTotals(rows ?? []) : [], [isWall, isGallery, isBubbles, rows]);
+  const wallLimit = isWall ? wall.count : isGallery ? 3 : 0;
+  const wallCovers = useMemo(() => wallLimit && wall.artwork !== "photo" ? topAlbumsByArtist(rows ?? []) : undefined, [wallLimit, wall.artwork, rows]);
+  const wallArtists = useMemo(() => wallLimit ? rankLabArtists(labTotals, wall.sort).slice(0, wallLimit)
+    .map(artist => ({ ...artist, cover: wallCovers?.get(artist.name) ?? null })) : [], [wallLimit, labTotals, wall.sort, wallCovers]);
   const bubbleData = useMemo(() => bubbleRanking(isBubbles ? labTotals : [], labPreferences.bubbles), [isBubbles, labTotals, labPreferences.bubbles]);
 
   const shelf = useMemo(() => page === "overview" ? albums(rows ?? []).slice(0, 5) : [], [page, rows]);
@@ -370,7 +371,6 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     ...rankings.map((artist) => artist.artist),
     ...otherArtists.slice(0, limit).map((artist) => artist.name),
     ...(activeArtist ? [activeArtist.name] : []), ...(page === "artist" && scopedArtist ? [scopedArtist] : []),
-    ...previewArtists.map(artist => artist.name),
     ...bubbleData.list.map(artist => artist.name),
     ...(wall.artwork !== "album" ? wallArtists.map(artist => artist.name) : []),
   ])];
@@ -440,26 +440,26 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     { icon: "history", label: "History", href: "#history", active: page === "history" },
     { icon: "artists", label: "Artists", href: "#artists", active: page === "artists" || page === "artist" },
     { icon: "albums", label: "Albums", href: "#albums", active: page === "albums" || page === "album" },
-    { icon: "search", label: "Search", href: "#search", active: page === "search" || page === "track" },
+    { icon: "search", label: "Search", href: "#search", active: page === "search" || page === "track" || page === "people" },
     { icon: "calendar", label: "Calendar", href: "#calendar", active: page === "calendar" },
     { icon: "labs", label: "Labs", href: "#labs", active: isLabs },
-    { icon: "people", label: "People", href: "#people", active: page === "people" },
   ] as const;
 
   const timeAction = "Show listening time in " + (unit === "hours" ? "minutes" : "hours");
   const toggleTime = () => setUnit(unit === "hours" ? "minutes" : "hours");
   const title = page === "artist" ? scopedArtist : page === "album" ? heroAlbum?.title ?? scopedTitle : page === "track" ? scopedRows?.[0]?.title ?? "Song" : page === "missing" ? "Page not found"
     : isLabs && experiment ? labDefinitions[experiment].name : pages[page];
+  const canStepPeriod = preset === "week" || preset === "month";
   const periodControls = <div className="period-controls">
-    <select aria-label="Timeframe" className="period-select" value={preset} onChange={(event) => choosePreset(event.target.value as Period["preset"])}>
-      <option value="lifetime">Lifetime</option><option value="week">Last 7 days</option>
-      <option value="month">This month</option><option value="year">This year</option><option value="custom">Custom dates</option>
-    </select>
-    {(preset === "week" || preset === "month") && <div className="date-arrows">
+    {canStepPeriod && <div className="date-arrows">
       <button className="icon-button" aria-label="Previous period" disabled={start <= importedStart}
         onClick={() => changePeriod(1)}><Icon name="left" /></button>
       <button className="icon-button" aria-label="Next period" disabled={!periodOffset} onClick={() => changePeriod(-1)}><Icon name="right" /></button>
     </div>}
+    <select aria-label="Timeframe" className="period-select timeframe-select" value={preset} onChange={(event) => choosePreset(event.target.value as Period["preset"])}>
+      <option value="lifetime">Lifetime</option><option value="week">Last 7 days</option>
+      <option value="month">This month</option><option value="year">This year</option><option value="custom">Custom dates</option>
+    </select>
   </div>;
   const searchBox = (name: string, placeholder: string) => <SearchBox value={query} label={name}
     placeholder={placeholder} inputRef={page === "search" ? searchRef : undefined} onChange={(value) => updateParam("q", value)} />;
@@ -483,8 +483,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     for (const name of topNames) selection.append("exclude", name);
     return "#other?" + selection;
   }
-  const hasPartialDays = activity?.days.some((item) => item.scan_status !== "scanned");
-  const monthLabel = new Date(monthStart + "T12:00:00Z").toLocaleDateString(undefined, { timeZone: "UTC", month: "long", year: "numeric" });
+  const monthLabel = calendarLabel(monthStart, { month: "long", year: "numeric" });
   const artistArt = (name: string) => <ArtworkImage kind="artist" title={name} item={artwork.batch.artists[name]} />;
   const artistCredit = (name: string) => <PhotoCredit item={artwork.batch.artists[name]} />;
   const labTime = (items: Listen[]) => <span>{timeForRows(items, unit)}</span>;
@@ -522,17 +521,17 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
           </>,
         }} />
     </> : isListenerProfile ? <ListenerProfile profile={profile} editing={page === "edit-profile"} onProfile={onProfile} season={appearance.season} />
-    : page === "people" ? <People username={profile.username} params={params} />
-    : page === "missing" ? <>
-      <PageHeading title="Page not found" />
-      <EmptyState title="This page may have moved"><a className="settings-button" href="#overview">Back to overview</a></EmptyState>
-    </> : !ready ? <>
+    : page === "people" ? <People username={profile.username} params={params} zone={zone} />
+    : page === "missing" ? <ErrorPage status={404} embedded /> : !ready && page !== "search" ? <>
       <PageHeading title={historyStatus ? "No listens yet" : "Listening history"} />
       <section className="import-panel" aria-label="Listening history">
         {historyError ? listNotice(historyError, refreshHistory) : historyStatus
           ? <p>Connect Navidrome or import a listening history file to get started.</p>
           : <p role="status">Loading listening history…</p>}
-        <a className="text-link" href="#settings?section=navidrome">Open Preferences</a>
+        <div className="settings-actions">
+          <a className="text-link" href="#settings?section=navidrome">Open Preferences</a>
+          <a className="text-link" href="#settings?section=history">Import listening history</a>
+        </div>
       </section>
     </> : <>
       {page === "overview" ? <ListenerHeader profile={profile} period={periodLabel} albums={bannerAlbums}
@@ -543,8 +542,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
         </nav>
         {periodControls}
       </header> : <PageHeading title={title} subtitle={isLabActivity || isLabGrid || isVelocity ? labDefinitions[experiment].description
-        : isLabs && validDates ? rangeLabel(labRange.start_date, labRange.end_date) : page === "calendar" ? monthLabel : page === "search"
-        ? "Search all listening history" : isOther ? outsideWindow ? rangeLabel(outsideWindow.start_date, outsideWindow.end_date) : undefined : periodLabel}>
+        : isLabs && validDates ? rangeLabel(labRange.start_date, labRange.end_date) : page === "calendar" || page === "search" ? undefined : isOther ? outsideWindow ? rangeLabel(outsideWindow.start_date, outsideWindow.end_date) : undefined : periodLabel}>
         {showPeriod && periodControls}
       </PageHeading>}
       {showPeriod && preset === "custom" && timeZoneForm(true)}
@@ -578,7 +576,6 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
               ? <p role="status" className="notice">Loading daily listening…</p>
               : activity && rows && summary && <DailyChart activity={activity} byDay={byDay} names={topNames} selected={day}
                 select={(date) => setDay((previous) => previous === date ? null : date)} otherLink={otherLink} />}
-            {hasPartialDays && <p className="chart-range">* History outside the saved date range is marked with a dash.</p>}
             {comparison && <p className="chart-range">Previous period {comparison.play_delta === null
               ? "comparison unavailable outside the saved date range"
               : `${comparison.play_delta >= 0 ? "+" : ""}${comparison.play_delta} plays${comparison.play_delta_pct === null ? "" : ` (${comparison.play_delta_pct}%)`}`}</p>}
@@ -595,25 +592,33 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
 
       {page === "search" && <section className="feed-panel">
         <div className="search-toolbar">
-          {searchBox("Search artists, albums and songs", "Search artists, albums and songs")}
-          <label>Sort by
+          {searchBox("Search artists, albums, songs and profiles", "Search artists, albums, songs and profiles")}
+          {category !== "profiles" && <label>Sort by
             <select className="period-select" value={sort} onChange={(event) => updateParam("sort", event.target.value)}>
               <option value="plays">Most played</option><option value="name">Name (A–Z)</option>
             </select>
-          </label>
+          </label>}
         </div>
         <div className="search-filters" role="group" aria-label="Result type">
           <button aria-pressed={category === "all"} onClick={() => updateParam("kind", "")}>All</button>
           {Object.entries(searchKinds).map(([kind, label]) => <button key={kind} aria-pressed={kind === category}
             onClick={() => updateParam("kind", kind)}>{label}</button>)}
+          <button aria-pressed={category === "profiles"} onClick={() => updateParam("kind", "profiles")}>Profiles</button>
         </div>
-        {query.trim() ? (category === "all" ? Object.keys(searchKinds) as SearchKind[] : [category]).map(kind => searchResults(kind)) :
-          <EmptyState title="Search your library"><p>Find an artist, album or song across your imported history.</p></EmptyState>}
+        {query.trim() ? <>
+          {(category === "all" || category === "profiles") && <PublicProfileResults query={query} />}
+          {category !== "profiles" && (category === "all" ? Object.keys(searchKinds) as SearchKind[] : [category]).map(kind => searchResults(kind))}
+        </> : <EmptyState title={category === "profiles" ? "Search public profiles" : "Search your library and public profiles"}>
+          <p>{category === "profiles" ? "Enter the start of a username." : "Enter an artist, album, song or username."}</p>
+        </EmptyState>}
       </section>}
 
       {(page === "overview" || page === "history") && <section className="feed-panel">
         <SectionHeading title={page === "overview" ? "Recently played" : scopedTitle || scopedArtist || "All tracks"}>
-          {page === "history" && searchBox("Search listening history", "Filter these plays")}
+          {page === "history" && <div className="settings-actions">
+            {searchBox("Search listening history", "Filter these plays")}
+            {!scopedHistory && <a className="settings-button" href="#settings?section=history">Import listening history</a>}
+          </div>}
         </SectionHeading>
         {day && <div className="filter-message">
           <span>{label(day, true)}</span>
@@ -717,7 +722,16 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
           error={rowsError || activityError ? listNotice(rowsError || activityError!) : undefined}
           prefs={{ bg: appearance.colors.background, ink: appearance.colors.foreground, accent: appearance.colors.accent }}
           art={album => <ArtworkImage title={album.title} item={artwork.batch.albums[album.reference]} />}
-          artistArt={artistArt} artistCredit={artistCredit}
+          velocityPreviewRange={labPreferences.velocity.preset === "custom" && labPreferences.velocity.from && labPreferences.velocity.through
+            ? rangeLabel(labPreferences.velocity.from, shift(labPreferences.velocity.through, 1))
+            : velocityPresetsLabels[labPreferences.velocity.preset].toLowerCase()}
+          wallPreview={<div className="experiment-wall artist-poster-wall" data-fit={wall.fit}>
+            {wallArtists.map((artist, index) => <WallPoster key={artist.name} artist={artist} rank={index + 1}
+              preferences={wall} artwork={artwork.batch} preview />)}
+          </div>}
+          wallPreviewCredits={wall.artwork !== "album" && <div className="experiment-credits">
+            {wallArtists.map(({ name }) => <div key={name}>{artistCredit(name)}</div>)}
+          </div>}
           bubbles={<ArtistBubbles rows={rows ?? []} artistArt={artistArt} artistCredit={artistCredit} time={labTime} bubbleData={bubbleData}
             measure={labPreferences.bubbles} onMeasure={bubbles => changeLabs({ bubbles })} />}
           wall={<ArtistWall wallArtists={wallArtists} count={labTotals.length} wallPreferences={wall} artwork={artwork.batch} zone={zone}
@@ -733,7 +747,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
               <div className="genre-profile">
                 {editableArtwork("artist", activeArtist.name, activeArtist.name)}
                 <div><h2><a href={artistLink(activeArtist.name)}>{activeArtist.name}</a></h2>
-                  <p>{fmt(activeArtist.plays)} credited plays</p></div>
+                  <p>{playCount(activeArtist.plays)}</p></div>
               </div>
             </ArtistMap> : <EmptyState title="No imported artists in this timeframe" />)}
           </>} />
@@ -754,17 +768,21 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
           {Array.from({ length: (new Date(monthStart + "T12:00:00Z").getUTCDay() + 6) % 7 }, (_, i) => <div className="blank-day" key={i} />)}
           {activity.days.map((date) => {
             const album = topByDay.get(date.date);
+            const description = [label(date.date, true), date.plays === null ? coverageLabels.unscanned : playCount(date.plays),
+              date.scan_status === "partial" ? coverageLabels.partial : null, album?.title].filter(Boolean).join(" · ");
             return <button key={date.date} className={"calendar-day" + (date.date === today ? " is-today" : "")}
-              disabled={date.scan_status === "unscanned" || !rows} onClick={() => setDetail(date.date)}
-              aria-label={`${date.date}: ${album?.title || "Album unavailable"}, ${date.plays ?? "unknown"} plays, ${date.scan_status}`}>
+              data-coverage={date.scan_status} disabled={date.scan_status === "unscanned" || !rows} onClick={() => setDetail(date.date)}
+              title={description} aria-label={description}>
               <b>{Number(date.date.slice(-2))}</b>
               {album && <ArtworkImage title={album.title} item={artwork.batch.albums[album.listenID]} />}
-              {date.plays !== null && <small>{date.plays} plays{date.scan_status === "partial" && "*"}</small>}
+              {date.plays !== null && <small>{playCount(date.plays)}</small>}
             </button>;
           })}
         </div>}
-        {activity && <p className="chart-range">Select a day to see its listening history.{!studio && " Covers show the most played album."}
-          {hasPartialDays && " * Dates outside the saved range may have missing history."}</p>}
+        {activity && <>
+          <CoverageKey days={activity.days} />
+          <p className="chart-range">Select a day to see its listening history.{!studio && " Covers show the most played album."}</p>
+        </>}
       </section>}
     </>}
 
@@ -773,7 +791,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
       {dayAlbum && <div className="calendar-album">
         {editableArtwork("album", dayAlbum.title, dayAlbum.listenID)}
         <div><a href={albumLink(dayAlbum.key, dayAlbum.title)}>{dayAlbum.title}</a>
-          <small><ArtistLinks names={dayAlbum.artists} /> · {dayAlbum.plays} plays</small></div>
+          <small><ArtistLinks names={dayAlbum.artists} /> · {playCount(dayAlbum.plays)}</small></div>
       </div>}
       {!!byDay.get(detail)?.length && <>{table((byDay.get(detail) ?? []).slice(0, 8))}</>}
     </Details>}
@@ -851,7 +869,7 @@ function OverviewSummary({ totals, unit, timeAction, onToggleTime }: {
       <div className="overview-metric-label">
         <span>Listening time</span>
         {(estimates > 0 || missing > 0) && <details className="overview-duration-details">
-          <summary aria-label="Listening time details"><span aria-hidden="true">i</span></summary>
+          <summary aria-label="Listening time details"><Icon name="info" /></summary>
           <div className="overview-duration-note">
             {estimates > 0 && <p>{fmt(estimates)} estimated from track length</p>}
             {missing > 0 && <p>{missingTime(missing)}</p>}

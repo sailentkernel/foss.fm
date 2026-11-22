@@ -2,7 +2,7 @@ import { useContext } from "react";
 import type { CSSProperties, ReactNode, Ref } from "react";
 import type { Activity, ArtworkBatch, Listen } from "../api/client";
 import type { Album } from "../model";
-import { albumKey, label, localTimestamp, segments } from "../model";
+import { albumKey, artistColor, calendarLabel, coverageLabels, label, localTimestamp, playCount, segments } from "../model";
 import { ArtworkImage, PhotoCredit } from "./Artwork";
 import { Icon } from "./Shell";
 import { StudioMode } from "./Preferences";
@@ -141,8 +141,16 @@ export function TrackRanks({ entries, artwork }: { entries: { row: Pick<Listen, 
   </div>;
 }
 
-const artistColors = ["#6f8777", "#8c7e9b", "#ae8856", "#72929d"];
 const otherColor = "#93968f";
+
+export function CoverageKey({ days }: { days: ReadonlyArray<Pick<Activity["days"][number], "scan_status">> }) {
+  const statuses = (["unscanned", "partial"] as const).filter(status => days.some(day => day.scan_status === status));
+  if (!statuses.length) return null;
+  return <ul className="coverage-key" aria-label="Listening history coverage">
+    {statuses.map(status => <li key={status}><span className="coverage-swatch" data-coverage={status} aria-hidden="true" />
+      {coverageLabels[status]}</li>)}
+  </ul>;
+}
 
 export function DailyChart({ activity, byDay, names, selected, select, otherLink }: {
   activity: Activity;
@@ -154,7 +162,7 @@ export function DailyChart({ activity, byDay, names, selected, select, otherLink
 }) {
   const max = Math.max(20, Math.ceil(Math.max(0, ...activity.days.map((day) => day.plays ?? 0)) / 20) * 20);
   const days = activity.days.map((day) => ({ ...day, parts: segments(byDay.get(day.date) ?? [], names) }));
-  const groups = names.map((name, i) => ({ name, rank: i + 1, color: artistColors[i] }));
+  const groups = names.map((name, i) => ({ name, rank: i + 1, color: artistColor(name) }));
   const otherRank = names.length + 1;
   if (days.some((day) => day.parts.some((part) => part.rank === otherRank)))
     groups.push({ name: "Other", rank: otherRank, color: otherColor });
@@ -172,22 +180,22 @@ export function DailyChart({ activity, byDay, names, selected, select, otherLink
         <div className="stack-days">
           {days.map((day) => <div className="stack-day" key={day.date}>
             <div className="stack-area">
-              {day.scan_status === "unscanned" ? <span className="unscanned" title="Not scanned">–</span> :
+              {day.scan_status === "unscanned" ? <span className="stack-unscanned" data-coverage="unscanned" title={coverageLabels.unscanned} /> :
                 <div className="day-stack" style={{ height: ((day.plays ?? 0) / max * 100) + "%" }}>
                   {day.parts.map(({ rank, name, count }) => <div key={rank} className="stack-part" style={{ flexGrow: count }}>
                     {destination(rank, name, <span className="stack-segment-tip" aria-hidden="true">
-                        <strong>{rank === otherRank ? "Other" : name}</strong><span>{count} plays</span>
+                        <strong>{rank === otherRank ? "Other" : name}</strong><span>{playCount(count)}</span>
                       </span>, day.date, "stack-segment",
-                      { background: groups[rank - 1]?.color }, `${rank === otherRank ? "Other" : name}, ${count} plays, ${label(day.date)}`)}
+                      { background: groups[rank - 1]?.color }, `${rank === otherRank ? "Other" : name}, ${playCount(count)}, ${label(day.date)}`)}
                   </div>)}
                 </div>}
             </div>
             <button className="chart-day" aria-pressed={selected === day.date} disabled={day.scan_status === "unscanned"}
-              aria-label={`${label(day.date)}, ${day.plays ?? "unknown"} plays, ${day.scan_status}. Filter recent plays.`}
+              data-coverage={day.scan_status}
+              aria-label={`${label(day.date)}, ${day.plays === null ? coverageLabels.unscanned : playCount(day.plays) + ", " + coverageLabels[day.scan_status]}`}
               onClick={() => select(day.date)}>
               {days.length > 7 ? Number(day.date.slice(-2)) :
-                new Date(day.date + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })}
-              {day.scan_status === "partial" && <span aria-hidden="true">*</span>}
+                calendarLabel(day.date, { weekday: "short" })}
             </button>
           </div>)}
         </div>
@@ -198,6 +206,7 @@ export function DailyChart({ activity, byDay, names, selected, select, otherLink
         {destination(rank, name, <><i style={{ background: color }} />{name}</>)}
       </span>)}
     </div>
+    <CoverageKey days={days} />
     {groups.length > 0 && <details className="daily-breakdown">
       <summary>Daily breakdown</summary>
       <div className="scroll-table"><table>
@@ -207,7 +216,7 @@ export function DailyChart({ activity, byDay, names, selected, select, otherLink
           {groups.map(({ rank, name }) => {
             const count = day.parts.find((part) => part.rank === rank)?.count ?? 0;
             return <td key={rank}>{count ? destination(rank, name, count, day.date, "text-link", undefined,
-              `${count} plays, ${name}, ${label(day.date)}`) : day.scan_status === "unscanned" ? "—" : "0"}</td>;
+              `${playCount(count)}, ${name}, ${label(day.date)}`) : day.scan_status === "unscanned" ? "—" : "0"}</td>;
           })}
         </tr>)}</tbody>
       </table></div>

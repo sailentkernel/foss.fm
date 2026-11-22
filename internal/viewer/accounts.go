@@ -92,6 +92,11 @@ func (a *Accounts) Acquire(ctx context.Context, id string) (*Viewer, func(), err
 		a.mu.Unlock()
 		return nil, nil, errors.New("Viewer is shutting down")
 	}
+	// A request or job authenticated before deletion must not reopen its history.
+	if _, err := a.Store.Username(ctx, id); err != nil {
+		a.mu.Unlock()
+		return nil, nil, err
+	}
 	if item := a.cache[id]; item != nil {
 		item.refs++
 		a.leases.Add(1)
@@ -152,6 +157,32 @@ func (a *Accounts) release(id string, item *entry) {
 	item.lastUsed = time.Now()
 	if item.refs == 0 && item.err != nil {
 		delete(a.cache, id)
+	}
+}
+
+func (a *Accounts) DeleteAccount(ctx context.Context, actor, name, selfID string, now time.Time) error {
+	id, err := a.Store.DeleteAccount(ctx, actor, name, selfID, now)
+	if err != nil {
+		return err
+	}
+	a.removeDeletedHistory(ctx, id)
+	return nil
+}
+
+func (a *Accounts) removeDeletedHistory(ctx context.Context, id string) {
+	a.mu.Lock()
+	item := a.cache[id]
+	if item != nil && item.refs != 0 {
+		a.mu.Unlock()
+		return
+	}
+	delete(a.cache, id)
+	if item != nil {
+		item.viewer.Close()
+	}
+	a.mu.Unlock()
+	if err := a.Store.RemoveDeletedHistory(ctx, id); err != nil && ctx.Err() == nil {
+		slog.Error("could not remove deleted Viewer history", "error", err)
 	}
 }
 
@@ -241,6 +272,13 @@ func (a *Accounts) cleanup() {
 	for a.ctx.Err() == nil {
 		if err := a.Store.Clean(a.ctx, time.Now()); err != nil && a.ctx.Err() == nil {
 			slog.Error("could not clean Viewer account store")
+		}
+		ids, err := a.Store.PendingHistoryDeletions(a.ctx)
+		if err != nil && a.ctx.Err() == nil {
+			slog.Error("could not read pending Viewer account deletions", "error", err)
+		}
+		for _, id := range ids {
+			a.removeDeletedHistory(a.ctx, id)
 		}
 		select {
 		case <-a.ctx.Done():

@@ -75,6 +75,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 		routes["/api/v1/auth/login"] = map[string]endpoint{"POST": {"", api.login, false}}
 		routes["/api/v1/auth/register"] = map[string]endpoint{"POST": {"", api.register, false}}
 		routes["/api/v1/auth/session"] = map[string]endpoint{"GET": {"", api.me, false}}
+		routes["/api/v1/auth/account"] = map[string]endpoint{"DELETE": {"", api.deleteOwnAccount, false}}
 		routes["/api/v1/auth/logout"] = map[string]endpoint{"POST": {"", api.logout, false}}
 		routes["/api/v1/auth/profile"] = map[string]endpoint{"PUT": {"", api.saveBio, false}}
 		routes["/api/v1/auth/avatar"] = map[string]endpoint{"GET": {"", api.avatar, false}, "PUT": {"", api.saveAvatar, false}}
@@ -85,7 +86,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 		routes["/api/v1/profiles/connections"] = map[string]endpoint{"GET": {"username kind after", api.profileConnections, false}}
 		routes["/api/v1/profiles/network"] = map[string]endpoint{"GET": {"kind after", api.ownConnections, false}}
 		routes["/api/v1/profiles/follow"] = map[string]endpoint{"PUT": {"", api.followProfile, false}}
-		routes["/api/v1/admin/accounts"] = map[string]endpoint{"GET": {"after prefix", api.adminAccounts, false}, "PUT": {"", api.adminBan, false}}
+		routes["/api/v1/admin/accounts"] = map[string]endpoint{"GET": {"after prefix", api.adminAccounts, false}, "PUT": {"", api.adminBan, false}, "DELETE": {"", api.adminDeleteAccount, false}}
 		routes["/api/v1/admin/logs"] = map[string]endpoint{"GET": {"before", api.adminLogs, false}}
 		routes["/api/v1/admin/settings"] = map[string]endpoint{"GET": {"", api.adminSettings, false}, "PUT": {"", api.saveAdminSettings, false}}
 	}

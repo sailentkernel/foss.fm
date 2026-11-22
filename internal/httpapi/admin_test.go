@@ -109,3 +109,55 @@ func TestAdminAndErrorDocuments(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountDeletionRevokesAccessAndRemovesHistory(t *testing.T) {
+	now := time.Now().UTC()
+	app, h := accountHandler(t, &now)
+	ctx := t.Context()
+	if err := app.Store.ConfigureAdmin(ctx, "operator", testPassword); err != nil {
+		t.Fatal(err)
+	}
+	admin := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentialsFor("operator"), nil, nil, 200))
+	member := cookieFrom(t, accountRequest(t, h, "POST", "/auth/register", credentialsFor("listener"), nil, nil, 201))
+	profile, err := app.Store.Profile(ctx, "listener")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := app.Store.HistoryPath(profile.ID)
+	token := issueListenBrainzToken(t, h, member)
+	accountRequest(t, h, "GET", "/listens/recent", nil, member, nil, 200)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+
+	body := map[string]string{"username": "listener", "confirmation": "listener"}
+	accountRequest(t, h, "DELETE", "/admin/accounts", body, member, nil, 403)
+	accountRequest(t, h, "DELETE", "/auth/account", map[string]string{"confirmation": "wrong"}, member, nil, 400)
+	accountRequest(t, h, "DELETE", "/admin/accounts", body, admin, nil, 204)
+	accountRequest(t, h, "GET", "/auth/session", nil, member, nil, 401)
+	validation := listenBrainzRequest(t, h, "GET", "/1/validate-token", token, nil, 200)
+	if !strings.Contains(validation.Body.String(), `"valid":false`) {
+		t.Fatal("deleted account receiver token still validates")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("deleted account history is still on disk: %v", err)
+	}
+	if _, release, err := app.Acquire(ctx, profile.ID); err == nil {
+		release()
+		t.Fatal("acquired history after account deletion")
+	}
+
+	self := cookieFrom(t, accountRequest(t, h, "POST", "/auth/register", credentialsFor("listener"), nil, nil, 201))
+	removed := accountRequest(t, h, "DELETE", "/auth/account", map[string]string{"confirmation": "listener"}, self, nil, 204)
+	if cookie := cookieFrom(t, removed); cookie.MaxAge >= 0 {
+		t.Fatal("self-deletion did not clear the browser cookie")
+	}
+	accountRequest(t, h, "GET", "/auth/session", nil, self, nil, 401)
+
+	accountRequest(t, h, "DELETE", "/auth/account", map[string]string{"confirmation": "operator"}, admin, nil, 204)
+	if err := app.Store.ConfigureAdmin(ctx, "operator", testPassword); err != nil {
+		t.Fatal(err)
+	}
+	accountRequest(t, h, "POST", "/auth/login", credentialsFor("operator"), nil, nil, 401)
+	accountRequest(t, h, "POST", "/auth/register", credentialsFor("operator"), nil, nil, 409)
+}
