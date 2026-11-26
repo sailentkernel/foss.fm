@@ -13,7 +13,7 @@ func TestConfigDefaultsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DatabasePath != "/data/dashboard.db" || cfg.ListenAddr != ":8080" ||
+	if cfg.DatabasePath != "/data/dashboard.db" || cfg.ListenAddr != "127.0.0.1:8080" ||
 		cfg.PublicOrigin != "https://viewer.fixture" || cfg.AdminUsername != "operator" ||
 		len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0].String() != "10.0.0.0/24" {
 		t.Fatalf("unexpected configuration: %+v", cfg)

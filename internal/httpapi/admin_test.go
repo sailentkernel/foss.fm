@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,23 @@ import (
 	"testing"
 	"time"
 )
+
+func TestActivityLogSamplesAnonymousRequestErrors(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	app, h := accountHandler(t, &now)
+	accountRequest(t, h, "GET", "/missing", nil, nil, nil, 404)
+	accountRequest(t, h, "GET", "/also-missing", nil, nil, nil, 404)
+	logs, err := app.Store.Logs(t.Context(), math.MaxInt64)
+	if err != nil || len(logs) != 1 || logs[0].Event != "not_found" {
+		t.Fatalf("anonymous errors in first window: %+v, %v", logs, err)
+	}
+	now = now.Add(time.Minute)
+	accountRequest(t, h, "GET", "/missing", nil, nil, nil, 404)
+	logs, err = app.Store.Logs(t.Context(), math.MaxInt64)
+	if err != nil || len(logs) != 2 || logs[0].Event != "not_found" {
+		t.Fatalf("anonymous errors after next window opens: %+v, %v", logs, err)
+	}
+}
 
 func TestAdminModerationAndSettings(t *testing.T) {
 	now := time.Now().UTC()

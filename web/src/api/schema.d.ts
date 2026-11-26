@@ -1369,6 +1369,18 @@ export interface operations {
             401: components["responses"]["ListenBrainzError"];
             413: components["responses"]["ListenBrainzError"];
             503: components["responses"]["ListenBrainzError"];
+            /** @description The account or data volume has insufficient storage for this submission. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        error: string;
+                    };
+                };
+            };
         };
     };
     getListenBrainzPlayingNow: {
@@ -2464,7 +2476,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["InvalidQuery"];
-            /** @description The upload exceeds 48 MiB. */
+            /** @description The upload exceeds 48 MiB or a Maloja SQLite backup exceeds its decoded data or artist credit limits. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -2474,6 +2486,15 @@ export interface operations {
                 };
             };
             503: components["responses"]["StoreUnavailable"];
+            /** @description The account or data volume has insufficient storage for this import. No plays were added. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getSettings: {

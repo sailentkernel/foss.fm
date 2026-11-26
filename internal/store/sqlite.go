@@ -18,8 +18,10 @@ import (
 )
 
 type Store struct {
-	db      *sql.DB
-	writeMu sync.Mutex
+	db       *sql.DB
+	path     string
+	capacity int
+	writeMu  sync.Mutex
 }
 
 func init() {
@@ -59,7 +61,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate SQLite: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, path: absolute, capacity: historyCapacity}, nil
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -67,18 +69,31 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer conn.Close()
 	var version int
-	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
 	if version < 0 || version > len(files) {
 		return fmt.Errorf("unsupported SQLite schema version %d", version)
 	}
+	hasCredentials := version >= 4 && version < 7
+	if hasCredentials {
+		// Eliminate unused pages before the secure-delete migration rewrites
+		// live rows that still contain the retired credentials.
+		if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
+			return err
+		}
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for i, name := range files[version:] {
 		next := version + i + 1
 		if !strings.HasPrefix(name, fmt.Sprintf("%05d_", next)) {
@@ -95,7 +110,13 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if hasCredentials {
+		return truncateWAL(ctx, conn)
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -106,24 +127,33 @@ func (s *Store) CheckReady(ctx context.Context) error {
 }
 
 func (s *Store) read(ctx context.Context, query func(*sql.Tx) error) error {
-	return s.transaction(ctx, &sql.TxOptions{ReadOnly: true}, query)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	return runTransaction(tx, err, query)
 }
 
 func (s *Store) write(ctx context.Context, query func(*sql.Tx) error) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.transaction(ctx, nil, query)
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := s.prepareWrite(ctx, conn); err != nil {
+		return storageError(err)
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	return storageError(runTransaction(tx, err, query))
 }
 
 func (s *Store) exec(ctx context.Context, query string, args ...any) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err := s.db.ExecContext(ctx, query, args...)
-	return err
+	return s.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, query, args...)
+		return err
+	})
 }
 
-func (s *Store) transaction(ctx context.Context, options *sql.TxOptions, query func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, options)
+func runTransaction(tx *sql.Tx, err error, query func(*sql.Tx) error) error {
 	if err != nil {
 		return err
 	}

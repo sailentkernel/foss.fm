@@ -50,11 +50,15 @@ func open(ctx context.Context, cfg config.Config, providers *artwork.Providers, 
 
 func (v *Viewer) initialize(ctx context.Context, cfg config.Config, dir string) error {
 	db := v.source.DB
-	legacy, err := legacySettings(ctx, db, cfg.DatabasePath)
-	if err != nil {
-		return err
-	}
-	if err := db.InitializeLocalHistory(ctx, legacy); err != nil {
+	if _, err := db.LocalSettings(ctx); err == sql.ErrNoRows {
+		legacy, err := legacySettings(ctx, db, cfg.DatabasePath)
+		if err != nil {
+			return err
+		}
+		if err := db.InitializeLocalHistory(ctx, legacy); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(dir)
@@ -71,8 +75,12 @@ func (v *Viewer) initialize(ctx context.Context, cfg config.Config, dir string) 
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		if err := db.MergeLegacyHistory(ctx, filepath.Join(dir, filename), filename); err != nil {
+		path := filepath.Join(dir, filename)
+		if err := db.MergeLegacyHistory(ctx, path, filename); err != nil {
 			return fmt.Errorf("migrate local archive: %w", err)
+		}
+		if err := store.ScrubLegacyArchive(ctx, path); err != nil {
+			return fmt.Errorf("remove legacy archive credentials: %w", err)
 		}
 	}
 	local, err := db.LocalSettings(ctx)
@@ -84,11 +92,6 @@ func (v *Viewer) initialize(ctx context.Context, cfg config.Config, dir string) 
 }
 
 func legacySettings(ctx context.Context, db *store.Store, path string) (store.LocalSettings, error) {
-	if settings, err := db.LocalSettings(ctx); err == nil {
-		return settings, nil
-	} else if err != sql.ErrNoRows {
-		return store.LocalSettings{}, err
-	}
 	result := store.LocalSettings{Timezone: "UTC"}
 	base, err := db.SourceIdentity(ctx)
 	if err != nil {

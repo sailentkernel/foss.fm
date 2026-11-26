@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
@@ -39,6 +40,24 @@ func setRequestActor(w http.ResponseWriter, actor string) {
 }
 
 func (a api) logRequests(next http.Handler, routes map[string]map[string]endpoint, assets http.Handler) http.Handler {
+	// Event names are fixed by the logger. Rejected anonymous requests share
+	// one sample per event type, regardless of client address or request URL.
+	var mu sync.Mutex
+	lastAnonymous := make(map[string]time.Time)
+	record := func(r *http.Request, event accounts.Event) {
+		if event.Status >= 400 && event.Actor == "" {
+			now := a.now()
+			mu.Lock()
+			last, recorded := lastAnonymous[event.Event]
+			if recorded && now.Sub(last) < time.Minute && !now.Before(last) {
+				mu.Unlock()
+				return
+			}
+			lastAnonymous[event.Event] = now
+			mu.Unlock()
+		}
+		a.recordRequest(r, event)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		response := &requestResponse{ResponseWriter: w}
 		path := r.URL.Path
@@ -61,7 +80,7 @@ func (a api) logRequests(next http.Handler, routes map[string]map[string]endpoin
 				if recovered == http.ErrAbortHandler {
 					panic(recovered)
 				}
-				a.recordRequest(r, accounts.Event{Event: "server_error", Actor: response.actor, Detail: route + " internal_error", Status: http.StatusInternalServerError})
+				record(r, accounts.Event{Event: "server_error", Actor: response.actor, Detail: route + " internal_error", Status: http.StatusInternalServerError})
 				if response.status != 0 {
 					panic(http.ErrAbortHandler)
 				}
@@ -97,7 +116,7 @@ func (a api) logRequests(next http.Handler, routes map[string]map[string]endpoin
 				if response.code != "" {
 					detail += " " + response.code
 				}
-				a.recordRequest(r, accounts.Event{Event: event, Actor: response.actor, Detail: detail, Status: response.status})
+				record(r, accounts.Event{Event: event, Actor: response.actor, Detail: detail, Status: response.status})
 			}
 		}()
 		next.ServeHTTP(response, r)

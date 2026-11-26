@@ -84,6 +84,9 @@ accepts `state/malojadb.sqlite` from an extracted Maloja backup, the JSON file
 produced by `maloja export`, Last.fm CSV, and Spotify streaming history JSON or
 ZIP. A ListenBrainz client can also submit dated
 batches as `import`. These plays appear in the same local history as Navidrome.
+Maloja SQLite imports allow up to 64 credits per track or album and limit
+decoded history and credit data. For large Maloja libraries, split a JSON
+export into smaller files.
 File imports skip existing occurrences with the same timestamp to the second,
 title, and artist credits. Title and artist matching is case-insensitive, and
 album and duration differences are ignored. Different timestamps can still
@@ -91,6 +94,12 @@ produce separate entries for a play.
 [Maloja export command](https://github.com/krateng/maloja/blob/master/maloja/__main__.py)
 
 [Receiver compatibility, duration fields, and retry behavior](docs/listenbrainz.md)
+
+Each account has a 512 MiB SQLite history limit, including cached artwork.
+Larger existing histories remain readable and can reuse their allocated pages.
+On Linux, macOS, FreeBSD, and Windows, Viewer checks the data volume before each
+history write and limits growth using a 256 MiB free-space buffer. Imports and
+receiver submissions report HTTP 507 when a storage limit prevents a write.
 
 ### Administration
 
@@ -116,8 +125,9 @@ Accounts lists users and lets you ban, unban, or delete members. A ban revokes a
 jobs for that account. Server settings can close public sign-ups or pause
 new artwork jobs across the instance. Jobs in progress can finish. These settings persist in SQLite.
 
-Activity log keeps the latest 2,000 entries, including sign-ins,
-administrative changes, and server errors. It omits passwords, session tokens,
+Activity log keeps up to 2,000 administrative changes and 2,000 operational
+events, including sign-ins and server errors. It samples repeated anonymous
+request errors once per minute per event type. It omits passwords, session tokens,
 receiver tokens, request bodies, and query strings. Regular accounts use the website's
 registration form and receive HTTP 403 if they try to access administration.
 
@@ -148,8 +158,10 @@ per 15-minute window, with a shared per-minute budget. IPv6 clients share
 budgets by /64. Viewer uses one process per local SQLite volume.
 
 Forward `/1/` requests and the `Authorization` header to Viewer. Use HTTPS
-between Navidrome and the Viewer proxy. Keep the default loopback bind for local
-use. [Environment example](.env.example)
+between Navidrome and the Viewer proxy. The standalone server defaults to
+`127.0.0.1:8080`. Compose listens on the container interface and publishes the
+port on host loopback. Reserve the container network for trusted services.
+[Environment example](.env.example)
 
 ### Upgrade from an earlier Viewer release
 
@@ -158,8 +170,12 @@ Stop Viewer and back up the data volume before upgrading. Keep the same
 first opens. It brings together the main history, prior source databases, and
 file history in that account's directory. It keeps existing listen IDs,
 timestamps, durations, and cached artwork. Identical legacy IDs are copied once.
-Viewer opens the original archive files read-only. Navidrome submissions and file
-imports both write to the account’s main history after the upgrade.
+Viewer removes retired upstream Basic Auth fields from the main history and
+sanitizes any legacy archive copies in the account directory after importing
+them. Give Viewer write access to those copies and enough temporary disk space
+for SQLite to rebuild them during the upgrade. Navidrome
+submissions and file imports both write to the account’s main history.
+Rotate any still-valid upstream credentials because older backups can retain them.
 
 For an older single-account installation with history directly at
 `DATABASE_PATH`, first create a fresh Viewer account. Stop Viewer. Use a SQLite

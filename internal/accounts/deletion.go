@@ -42,7 +42,7 @@ func (s *Store) DeleteAccount(ctx context.Context, actor, name, selfID string, n
 	if _, err := tx.ExecContext(ctx, "DELETE FROM accounts WHERE id = ?", id); err != nil {
 		return "", err
 	}
-	if err := recordEvent(ctx, tx, Event{Event: "account_deleted", Actor: actor, Detail: name}, now); err != nil {
+	if err := recordEvent(ctx, tx, Event{Event: "account_deleted", Actor: actor, Detail: name}, now, selfID == "" || admin); err != nil {
 		return "", err
 	}
 	return id, tx.Commit()

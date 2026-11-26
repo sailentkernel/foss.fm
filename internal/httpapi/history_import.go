@@ -13,6 +13,8 @@ import (
 	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
+const historyStorageMessage = "Viewer does not have enough storage for this history write."
+
 func (a api) importHistory(w http.ResponseWriter, r *http.Request, query url.Values) {
 	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if media != "application/octet-stream" {
@@ -45,12 +47,18 @@ func (a api) importHistory(w http.ResponseWriter, r *http.Request, query url.Val
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
 			tooLarge()
+		} else if errors.Is(err, historyimport.ErrSQLiteImportSize) {
+			writeError(w, http.StatusRequestEntityTooLarge, "file_too_large", err.Error())
 		} else {
 			invalidQuery(w, err.Error())
 		}
 		return
 	}
 	result, err := a.viewer.ImportHistory(ctx, batch.Service, batch.Files, a.now())
+	if errors.Is(err, store.ErrStorageLimit) {
+		writeError(w, http.StatusInsufficientStorage, "storage_limit", historyStorageMessage)
+		return
+	}
 	if err != nil {
 		unavailable(w)
 		return

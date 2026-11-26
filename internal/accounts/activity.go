@@ -31,7 +31,7 @@ func (s *Store) Record(ctx context.Context, event Event, now time.Time) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err == nil {
 		defer tx.Rollback()
-		err = recordEvent(ctx, tx, event, now)
+		err = recordEvent(ctx, tx, event, now, false)
 		if err == nil {
 			err = tx.Commit()
 		}
@@ -41,20 +41,17 @@ func (s *Store) Record(ctx context.Context, event Event, now time.Time) {
 	}
 }
 
-func recordEvent(ctx context.Context, tx *sql.Tx, event Event, now time.Time) error {
-	result, err := tx.ExecContext(ctx, `
-		INSERT INTO activity_log (created_at, event, actor, detail, status) VALUES (?, ?, ?, ?, ?)`,
-		now.Unix(), event.Event, event.Actor, event.Detail, event.Status)
+func recordEvent(ctx context.Context, tx *sql.Tx, event Event, now time.Time, audit bool) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO activity_log (created_at, event, actor, detail, status, audit) VALUES (?, ?, ?, ?, ?, ?)`,
+		now.Unix(), event.Event, event.Actor, event.Detail, event.Status, audit)
 	if err != nil {
 		return err
 	}
-	id, err := result.LastInsertId()
-	if err != nil {
-		return err
-	}
-	if id > logCapacity {
-		_, err = tx.ExecContext(ctx, "DELETE FROM activity_log WHERE id <= ?", id-logCapacity)
-	}
+	_, err = tx.ExecContext(ctx, `
+		DELETE FROM activity_log WHERE audit = ?1 AND id < (
+			SELECT id FROM activity_log WHERE audit = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2
+		)`, audit, logCapacity-1)
 	return err
 }
 
