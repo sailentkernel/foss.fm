@@ -41,6 +41,9 @@ var socialProfileSchema string
 //go:embed 005_account_deletions.sql
 var accountDeletionSchema string
 
+//go:embed 006_activity_retention.sql
+var activityRetentionSchema string
+
 const SessionLifetime = 30 * 24 * time.Hour
 const passwordIterations = 600_000
 
@@ -132,7 +135,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, accountDeletionSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 5:
+		if _, err := tx.ExecContext(ctx, activityRetentionSchema); err != nil {
+			return err
+		}
+	case 6:
 	default:
 		return fmt.Errorf("unsupported account schema version %d", version)
 	}

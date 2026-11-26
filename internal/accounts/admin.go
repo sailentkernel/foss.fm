@@ -163,7 +163,7 @@ func (s *Store) SetBan(ctx context.Context, actor, name string, banned bool, now
 			return AccountSummary{}, err
 		}
 	}
-	if err := recordEvent(ctx, tx, Event{Event: action, Actor: actor, Detail: name}, now); err != nil {
+	if err := recordEvent(ctx, tx, Event{Event: action, Actor: actor, Detail: name}, now, true); err != nil {
 		return AccountSummary{}, err
 	}
 	account.Banned = banned
@@ -200,7 +200,7 @@ func (s *Store) SaveServerSettings(ctx context.Context, actor string, settings S
 	}
 	event := Event{Event: "server_settings_changed", Actor: actor,
 		Detail: fmt.Sprintf("registration_open=%t background_paused=%t", settings.RegistrationOpen, settings.BackgroundPaused)}
-	if err := recordEvent(ctx, tx, event, now); err != nil {
+	if err := recordEvent(ctx, tx, event, now, true); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -113,6 +113,16 @@ paths:
           $ref: '#/components/responses/ListenBrainzError'
         '503':
           $ref: '#/components/responses/ListenBrainzError'
+        '507':
+          description: The account or data volume has insufficient storage for this submission.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, error]
+                properties:
+                  code: {type: integer}
+                  error: {type: string}
   /1/user/{username}/playing-now:
     get:
       operationId: getListenBrainzPlayingNow
@@ -1086,12 +1096,17 @@ paths:
         '400':
           $ref: '#/components/responses/InvalidQuery'
         '413':
-          description: The upload exceeds 48 MiB.
+          description: The upload exceeds 48 MiB or a Maloja SQLite backup exceeds its decoded data or artist credit limits.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '503':
           $ref: '#/components/responses/StoreUnavailable'
+        '507':
+          description: The account or data volume has insufficient storage for this import. No plays were added.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /api/v1/settings:
     get:
       operationId: getSettings

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/url"
 	"time"
+
+	"github.com/sailentkernel/navidrome-viewer/migrations"
 )
 
 type LocalSettings struct {
@@ -77,6 +79,49 @@ func legacyArtworkEnabled(ctx context.Context, db *sql.DB) (bool, error) {
 func archiveURI(path string) string {
 	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
 	return uri.String()
+}
+
+// ScrubLegacyArchive removes retired credentials from an archive in an account's
+// data directory after its history has been copied. External backups are separate.
+func ScrubLegacyArchive(ctx context.Context, path string) error {
+	read, err := sql.Open("sqlite", archiveURI(path))
+	if err != nil {
+		return err
+	}
+	var columns int
+	err = read.QueryRowContext(ctx, `
+		SELECT count(*) FROM pragma_table_info('source_settings')
+		WHERE name IN ('basic_username', 'basic_password')`).Scan(&columns)
+	read.Close()
+	if err != nil || columns == 0 {
+		return err
+	}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw"}
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
+		return err
+	}
+	body, err := migrations.Files.ReadFile("00007_drop_legacy_credentials.sql")
+	if err != nil {
+		return err
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err := runTransaction(tx, err, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, string(body))
+		return err
+	}); err != nil {
+		return err
+	}
+	return truncateWAL(ctx, conn)
 }
 
 // updateLocalCoverage keeps the existing API's bounds and revision meaningful
@@ -151,7 +196,7 @@ func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) e
 	if err := tx.QueryRowContext(ctx, "PRAGMA legacy_history.user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 1 || version > 6 {
+	if version < 1 || version > 7 {
 		return fmt.Errorf("unsupported archive schema version %d", version)
 	}
 	fields := "id, played_at_epoch, title, artists_json, album, duration_seconds"

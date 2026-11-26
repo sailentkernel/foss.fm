@@ -25,6 +25,7 @@ RUN apk add --no-cache ca-certificates \
 WORKDIR /app
 COPY --from=build /out/ /app/
 USER dashboard
+ENV LISTEN_ADDR=:8080
 EXPOSE 8080
 VOLUME ["/data"]
 ENTRYPOINT ["/app/dashboard"]

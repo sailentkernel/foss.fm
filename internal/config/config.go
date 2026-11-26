@@ -32,7 +32,7 @@ func load(get func(string) string) (Config, error) {
 	}
 	var err error
 	if config.ListenAddr == "" {
-		config.ListenAddr = ":8080"
+		config.ListenAddr = "127.0.0.1:8080"
 	}
 	if config.DatabasePath == "" {
 		config.DatabasePath = "/data/dashboard.db"

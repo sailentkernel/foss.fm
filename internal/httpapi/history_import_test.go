@@ -167,6 +167,18 @@ func TestMalojaSQLiteBackupImportsOnlyMissingScrobbles(t *testing.T) {
 		original.TrackLengthSeconds == nil || *original.TrackLengthSeconds != 180 {
 		t.Fatalf("the duplicate changed the original play: %+v", original)
 	}
+
+	if _, err := db.ExecContext(t.Context(), `
+		WITH RECURSIVE seq(id) AS (SELECT 10 UNION ALL SELECT id + 1 FROM seq WHERE id < 75)
+		INSERT INTO artists (id, name) SELECT id, 'Fixture Artist ' || id FROM seq;
+		INSERT INTO trackartists (track_id, artist_id) SELECT 2, id FROM artists WHERE id >= 10;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	upload(http.StatusRequestEntityTooLarge)
+	if got := decode[listenPage](t, accountRequest(t, handler, "GET", "/listens/recent", nil, session, nil, 200)); len(got.Items) != 3 {
+		t.Fatalf("backup beyond the credit limit changed history: %+v", got)
+	}
 }
 
 func uploadHistory(t *testing.T, handler http.Handler, format string, body io.Reader, session *http.Cookie, status int) *httptest.ResponseRecorder {

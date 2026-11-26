@@ -11,10 +11,9 @@ type SourceIdentity struct {
 }
 
 type SourceSettings struct {
-	ImportStartDate          *string
-	OnlineArtwork            bool
-	SyncIntervalSeconds      int
-	BasicUser, BasicPassword string
+	ImportStartDate     *string
+	OnlineArtwork       bool
+	SyncIntervalSeconds int
 }
 
 func (s *Store) SourceIdentity(ctx context.Context) (*SourceIdentity, error) {
@@ -65,11 +64,10 @@ func (s *Store) SaveSource(ctx context.Context, id SourceIdentity, settings Sour
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `
-			INSERT INTO source_settings (id, import_start_date, online_artwork, sync_interval_seconds, basic_username, basic_password) VALUES (1, ?, ?, ?, ?, ?)
+			INSERT INTO source_settings (id, import_start_date, online_artwork, sync_interval_seconds) VALUES (1, ?, ?, ?)
 			ON CONFLICT (id) DO UPDATE SET import_start_date = excluded.import_start_date,
-				online_artwork = excluded.online_artwork, sync_interval_seconds = excluded.sync_interval_seconds,
-				basic_username = excluded.basic_username, basic_password = excluded.basic_password`, settings.ImportStartDate, settings.OnlineArtwork,
-			settings.SyncIntervalSeconds, settings.BasicUser, settings.BasicPassword)
+				online_artwork = excluded.online_artwork, sync_interval_seconds = excluded.sync_interval_seconds`,
+			settings.ImportStartDate, settings.OnlineArtwork, settings.SyncIntervalSeconds)
 		return err
 	})
 }

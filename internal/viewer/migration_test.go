@@ -1,6 +1,7 @@
 package viewer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -44,6 +45,22 @@ func TestHistoryMigrationPreservesOldAndImportedListens(t *testing.T) {
 		PRAGMA user_version = 1;`, old, old+3600, legacyID); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"00002_settings_and_artwork.sql", "00003_track_lengths_and_artwork_retry.sql", "00004_source_account_settings.sql"} {
+		body, err := migrations.Files.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.ExecContext(ctx, string(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := raw.ExecContext(ctx, `
+		INSERT INTO source_settings (id, online_artwork, basic_username, basic_password)
+		VALUES (1, 0, 'old-synthetic-user', 'synthetic-active-credential');
+		PRAGMA user_version = 4;
+	`); err != nil {
+		t.Fatal(err)
+	}
 	if err := raw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +82,7 @@ func TestHistoryMigrationPreservesOldAndImportedListens(t *testing.T) {
 	}
 	seed(path+".imports.db", store.SourceIdentity{URL: "viewer:imports", Timezone: "UTC"}, "Imported Track", old-86400)
 	seed(archivePath, archive, "Archived Track", old+86400)
-	// Simulate the previous archive schema, which must remain untouched.
+	// Simulate an archive with obsolete credentials and the previous listen schema.
 	archiveDB, err := sql.Open("sqlite", archivePath)
 	if err != nil {
 		t.Fatal(err)
@@ -74,13 +91,18 @@ func TestHistoryMigrationPreservesOldAndImportedListens(t *testing.T) {
 		ALTER TABLE listens DROP COLUMN duration_played_ms;
 		ALTER TABLE listens DROP COLUMN track_length_ms;
 		ALTER TABLE listens DROP COLUMN listenbrainz_metadata;
+		ALTER TABLE source_settings ADD COLUMN basic_username TEXT NOT NULL DEFAULT '';
+		ALTER TABLE source_settings ADD COLUMN basic_password TEXT NOT NULL DEFAULT '';
+		INSERT INTO source_settings (id, online_artwork, basic_username, basic_password)
+		VALUES (1, 0, 'old-synthetic-user', 'synthetic-archive-credential');
 		PRAGMA user_version = 5;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := archiveDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	diskBefore, err := os.ReadFile(archivePath)
+	cleanArchive := path + ".imports.db"
+	diskBefore, err := os.ReadFile(cleanArchive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,11 +156,27 @@ func TestHistoryMigrationPreservesOldAndImportedListens(t *testing.T) {
 	if reopenedID := verify(ctx, openHistory(), 4); reopenedID != id {
 		t.Fatal("history ID changed after restart")
 	}
-	diskAfter, err := os.ReadFile(archivePath)
+	diskAfter, err := os.ReadFile(cleanArchive)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sha256.Sum256(diskBefore) != sha256.Sum256(diskAfter) {
-		t.Fatal("the original archive was changed")
+		t.Fatal("the archive without obsolete credential fields was changed")
+	}
+	for file, secret := range map[string]string{
+		path: "synthetic-active-credential", archivePath: "synthetic-archive-credential",
+	} {
+		for _, suffix := range []string{"", "-wal"} {
+			data, err := os.ReadFile(file + suffix)
+			if suffix == "-wal" && os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(data, []byte(secret)) {
+				t.Fatalf("retired credential remained in %s", filepath.Base(file+suffix))
+			}
+		}
 	}
 }

@@ -25,6 +25,9 @@ request may finish.
   and `artist_name`. Additional track metadata is saved with each listen.
   The request limit is 10,240,000 bytes, and each listen is limited to
   10,240 bytes. Successful submissions return `{"status":"ok"}`.
+  Viewer processes two submissions at a time and returns HTTP 503 with
+  `Retry-After` if a submission slot stays busy. It returns HTTP 507 when
+  the account or data volume lacks storage for the write.
 - `playing_now` accepts one track without `listened_at`. It sets a separate
   temporary status for the account and cannot change play counts, duration
   totals, coverage, or the history revision. It expires after the track

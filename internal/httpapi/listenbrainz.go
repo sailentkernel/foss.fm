@@ -64,8 +64,8 @@ func (a api) serveListenBrainz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	select {
-	case a.protection.requests <- struct{}{}:
-		defer func() { <-a.protection.requests }()
+	case a.protection.receiverRequests <- struct{}{}:
+		defer func() { <-a.protection.receiverRequests }()
 	default:
 		w.Header().Set("Retry-After", "2")
 		listenBrainzError(w, http.StatusServiceUnavailable, "Viewer is busy.")
@@ -120,8 +120,34 @@ func (a api) submitListens(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	returnMSID := strings.EqualFold(query.Get("return_msid"), "true")
-	var submission listenbrainz.Submission
-	if !readListenBrainzJSON(w, r, listenbrainz.MaxPayloadBytes, &submission, false) {
+	if !listenBrainzJSONType(w, r) {
+		return
+	}
+	if r.ContentLength > listenbrainz.MaxPayloadBytes {
+		listenBrainzError(w, http.StatusRequestEntityTooLarge, "The request body is too large.")
+		return
+	}
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case a.protection.receiverSubmits <- struct{}{}:
+		defer func() { <-a.protection.receiverSubmits }()
+	case <-r.Context().Done():
+		return
+	case <-timer.C:
+		w.Header().Set("Retry-After", "2")
+		listenBrainzError(w, http.StatusServiceUnavailable, "Viewer is busy.")
+		return
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, listenbrainz.MaxPayloadBytes))
+	submission, err := listenbrainz.DecodeSubmission(decoder)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			listenBrainzError(w, http.StatusRequestEntityTooLarge, "The request body is too large.")
+		} else {
+			listenBrainzError(w, http.StatusBadRequest, "The submission has invalid JSON or exceeds the per-listen or batch limit.")
+		}
 		return
 	}
 	listens, err := submission.Listens()
@@ -152,6 +178,10 @@ func (a api) submitListens(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		err = source.DB.SubmitListens(r.Context(), rows, now)
 	}
+	if errors.Is(err, store.ErrStorageLimit) {
+		listenBrainzError(w, http.StatusInsufficientStorage, historyStorageMessage)
+		return
+	}
 	if err != nil {
 		listenBrainzError(w, http.StatusServiceUnavailable, "The local history store is unavailable.")
 		return
@@ -159,22 +189,29 @@ func (a api) submitListens(w http.ResponseWriter, r *http.Request, id string) {
 	writeJSON(w, http.StatusOK, response)
 }
 
-func readListenBrainzJSON(w http.ResponseWriter, r *http.Request, limit int64, into any, allowEmpty bool) bool {
-	if allowEmpty && r.ContentLength == 0 {
-		return true
-	}
+func listenBrainzJSONType(w http.ResponseWriter, r *http.Request) bool {
 	if media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); media != "application/json" {
 		listenBrainzError(w, http.StatusBadRequest, "Send a JSON request body.")
 		return false
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	return true
+}
+
+func readListenBrainzDelete(w http.ResponseWriter, r *http.Request, into any) bool {
+	if r.ContentLength == 0 {
+		return true
+	}
+	if !listenBrainzJSONType(w, r) {
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	err := decoder.Decode(into)
 	if err == nil {
-		err = decoder.Decode(new(any))
+		_, err = decoder.Token()
 		if err == io.EOF {
 			return true
 		}
-	} else if allowEmpty && err == io.EOF {
+	} else if err == io.EOF {
 		return true
 	}
 	var tooLarge *http.MaxBytesError
@@ -189,6 +226,10 @@ func readListenBrainzJSON(w http.ResponseWriter, r *http.Request, limit int64, i
 func (a api) listenBrainzViewer(w http.ResponseWriter, r *http.Request, id string) (*viewer.Viewer, func(), bool) {
 	v, release, err := a.accounts.Acquire(r.Context(), id)
 	if err != nil {
+		if r.URL.Path == "/1/submit-listens" && errors.Is(err, store.ErrStorageLimit) {
+			listenBrainzError(w, http.StatusInsufficientStorage, historyStorageMessage)
+			return nil, nil, false
+		}
 		listenBrainzError(w, http.StatusServiceUnavailable, "The local history store is unavailable.")
 		return nil, nil, false
 	}
@@ -224,7 +265,7 @@ func (a api) deletePlayingNow(w http.ResponseWriter, r *http.Request, id string)
 	var input struct {
 		Client string `json:"client"`
 	}
-	if !readListenBrainzJSON(w, r, 8192, &input, true) {
+	if !readListenBrainzDelete(w, r, &input) {
 		return
 	}
 	v, release, ok := a.listenBrainzViewer(w, r, id)

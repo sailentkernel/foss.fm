@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,78 @@ const (
 type Submission struct {
 	Type    string            `json:"listen_type"`
 	Payload []json.RawMessage `json:"payload"`
+}
+
+// DecodeSubmission validates the envelope without decoding the payload as one value.
+func DecodeSubmission(d *json.Decoder) (Submission, error) {
+	var submission Submission
+	start, err := d.Token()
+	if err != nil {
+		return submission, err
+	}
+	if start != json.Delim('{') {
+		return submission, errors.New("The request body must be a JSON object.")
+	}
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return submission, err
+		}
+		switch strings.ToLower(key.(string)) {
+		case "listen_type":
+			if err := d.Decode(&submission.Type); err != nil {
+				return submission, err
+			}
+		case "payload":
+			if submission.Payload != nil {
+				return submission, errors.New("Supply only one payload array.")
+			}
+			if err := submission.readPayload(d); err != nil {
+				return submission, err
+			}
+		default:
+			// A RawMessage validates an unknown field without building an object tree.
+			if err := d.Decode(new(json.RawMessage)); err != nil {
+				return submission, err
+			}
+		}
+	}
+	if _, err := d.Token(); err != nil {
+		return submission, err
+	}
+	if _, err := d.Token(); err != io.EOF {
+		if err != nil {
+			return submission, err
+		}
+		return submission, errors.New("Send exactly one submission.")
+	}
+	return submission, nil
+}
+
+func (s *Submission) readPayload(d *json.Decoder) error {
+	start, err := d.Token()
+	if err != nil {
+		return err
+	}
+	if start != json.Delim('[') {
+		return errors.New("The payload must be an array.")
+	}
+	s.Payload = []json.RawMessage{}
+	for d.More() {
+		if len(s.Payload) == maxListens {
+			return errors.New("The payload cannot contain more than 1000 listens.")
+		}
+		var raw json.RawMessage
+		if err := d.Decode(&raw); err != nil {
+			return err
+		}
+		if len(raw) > maxListenBytes {
+			return fmt.Errorf("Listen %d exceeds the size limit.", len(s.Payload)+1)
+		}
+		s.Payload = append(s.Payload, raw)
+	}
+	_, err = d.Token()
+	return err
 }
 
 type item struct {
@@ -68,9 +141,6 @@ func (s Submission) Listens() ([]Listen, error) {
 	}
 	result := make([]Listen, 0, len(s.Payload))
 	for i, raw := range s.Payload {
-		if len(raw) > maxListenBytes {
-			return nil, fmt.Errorf("Listen %d exceeds the size limit.", i+1)
-		}
 		value, err := parseListen(raw, s.Type == "playing_now")
 		if err != nil {
 			return nil, fmt.Errorf("Listen %d: %s", i+1, err)
