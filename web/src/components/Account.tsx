@@ -9,15 +9,16 @@ import { personLink } from "./People";
 import { useProfileVisibility } from "./ProfilePrivacy";
 import { DeleteAccountDialog } from "./DeleteAccountDialog";
 
-export function useProfilePicture(profile: Profile) {
+export function useProfilePicture(profile: Profile, editing = false) {
   const studio = useContext(StudioMode);
+  const show = editing || !studio;
   const [picture, setPicture] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
     let url = "";
     setPicture("");
-    if (!studio && profile.has_avatar) {
+    if (show && profile.has_avatar) {
       void avatarImage(controller.signal).then((blob) => {
         if (!controller.signal.aborted) {
           url = URL.createObjectURL(blob);
@@ -29,9 +30,9 @@ export function useProfilePicture(profile: Profile) {
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [studio, profile.username, profile.avatar_version, profile.has_avatar]);
+  }, [show, profile.username, profile.avatar_version, profile.has_avatar]);
 
-  return studio ? "" : picture;
+  return show ? picture : "";
 }
 
 export function AccountSettings({ profile, onSignOut }: { profile: Profile; onSignOut: () => void }) {
@@ -72,7 +73,7 @@ export function ListenerProfile({ profile, editing, onProfile, season }: {
   profile: Profile; editing: boolean; onProfile: (profile: Profile) => void; season?: Season;
 }) {
   const studio = useContext(StudioMode);
-  const picture = useProfilePicture(profile);
+  const picture = useProfilePicture(profile, editing);
   const { value: sharing } = useProfileVisibility();
   return <>
     <PageHeading title={editing ? "Edit profile" : "View profile"}>
@@ -80,7 +81,7 @@ export function ListenerProfile({ profile, editing, onProfile, season }: {
     </PageHeading>
     <section className="listener-profile-card">
       <div className="account-details">
-        {!studio && <SeasonalAvatar season={season}>
+        {(!studio || editing) && <SeasonalAvatar season={studio ? undefined : season}>
           {picture ? <img className="profile-picture" src={picture} alt="Your profile picture" /> :
             <span className="profile-picture" aria-hidden="true">{profile.username.charAt(0).toUpperCase()}</span>}
         </SeasonalAvatar>}

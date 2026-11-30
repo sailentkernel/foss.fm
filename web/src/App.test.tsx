@@ -86,6 +86,15 @@ it("renders contract counts and keeps history visible if a status update fails",
   fireEvent.click(disclosure);
   expect(details?.open).toBe(true);
   expect(summary.getByText("2 listens without duration")).toBeTruthy();
+
+  const chart = await screen.findByRole("group", { name: "Daily plays by artist" });
+  const segment = within(chart).getAllByRole("link")[0];
+  fireEvent.focus(segment);
+  const tip = chart.closest(".daily-activity")?.querySelector(".stack-segment-tip");
+  expect(tip?.querySelector("strong")?.textContent).toBeTruthy();
+  expect(tip?.closest(".stack-chart-scroll")).toBeNull();
+  fireEvent.blur(segment);
+  expect(chart.closest(".daily-activity")?.querySelector(".stack-segment-tip")).toBeNull();
 });
 
 it("opens Preferences from an empty library and manages a key for the signed-in account", async () => {
@@ -367,13 +376,15 @@ it("switches interface styles independently of the theme and remembers the choic
   expect(root.style.getPropertyValue("--bg")).toBe("#f3f8f6");
 });
 
-it("saves interface, album, and artist shapes independently", async () => {
+it("finds artwork shape choices by name and saves each shape independently", async () => {
   history.replaceState(null, "", "/#settings");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
   const app = render(<App />);
   const buttons = await screen.findByRole("group", { name: "Buttons and menus" });
   fireEvent.click(within(buttons).getByRole("button", { name: "Arch" }));
-  fireEvent.click(screen.getByRole("button", { name: "Artwork" }));
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: "rounded triangle" } });
+  expect(screen.getByRole("button", { name: "Artist and profile photo shape Artwork" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Album cover shape Artwork" }));
   const albums = await screen.findByRole("group", { name: "Album covers" });
   const artists = screen.getByRole("group", { name: "Artist and profile photos" });
   fireEvent.click(within(albums).getByRole("button", { name: "Padded X" }));
@@ -387,6 +398,25 @@ it("saves interface, album, and artist shapes independently", async () => {
   expect(document.documentElement.dataset).toMatchObject({
     interfaceShape: "arch", albumArtwork: "cross", artistArtwork: "flower",
   });
+});
+
+it("keeps a fixed-mode theme selected and explains which mode it uses", async () => {
+  history.replaceState(null, "", "/#settings");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  render(<App />);
+  const theme = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Theme" });
+  fireEvent.change(theme, { target: { value: "graphite" } });
+  const light = screen.getByRole<HTMLButtonElement>("button", { name: "Light" });
+  expect(light.disabled).toBe(true);
+  expect(screen.getByText(/Graphite uses dark mode/)).toBeTruthy();
+  fireEvent.click(light);
+  expect(theme.value).toBe("graphite");
+
+  fireEvent.change(theme, { target: { value: "nord" } });
+  expect(light.disabled).toBe(false);
+  fireEvent.click(light);
+  expect(theme.value).toBe("nord");
+  expect(document.documentElement.dataset.themeMode).toBe("light");
 });
 
 it("remembers Studio and renders listening data without loading artwork", async () => {
@@ -428,6 +458,11 @@ it("remembers Studio and renders listening data without loading artwork", async 
 
   fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
   expect((await screen.findByRole<HTMLSelectElement>("combobox", { name: "Interface style" })).value).toBe("studio");
+  fireEvent.click(screen.getByRole("button", { name: "Artwork" }));
+  await screen.findByText(/Studio hides artwork/);
+  expect(screen.queryByRole("group", { name: "Album covers" })).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Change interface style" }));
+  await screen.findByRole("combobox", { name: "Interface style" });
   fireEvent.click(screen.getByRole("button", { name: "Reset appearance" }));
   expect(root.hasAttribute("data-studio")).toBe(false);
 });

@@ -61,21 +61,27 @@ export function Shell({ links, footer, children, layout = "sidebar", navigationC
 }) {
   const studio = useContext(StudioMode);
   const navigation = useRef<HTMLElement>(null);
-  const activeIndex = links.findIndex(link => link.active);
-  const activeHref = links[activeIndex]?.href;
+  const activeHref = links.find(link => link.active)?.href;
   useLayoutEffect(() => {
     const nav = navigation.current;
     if (!nav) return;
     const active = nav.querySelector<HTMLAnchorElement>('[aria-current="page"]');
-    if (!active || layout !== "sidebar") {
+    if (!active) {
       nav.removeAttribute("data-selection-ready");
       return;
     }
     const align = () => {
-      const { top, height } = active.getBoundingClientRect();
-      nav.style.setProperty("--nav-selection-y", `${top - nav.getBoundingClientRect().top}px`);
-      nav.style.setProperty("--nav-selection-height", `${height}px`);
-      nav.toggleAttribute("data-selection-ready", height > 0);
+      const tab = active.getBoundingClientRect();
+      const rail = nav.getBoundingClientRect();
+      if (nav.scrollWidth > nav.clientWidth) {
+        const left = rail.left + nav.clientLeft;
+        const right = left + nav.clientWidth;
+        if (tab.left < left) nav.scrollLeft += tab.left - left;
+        else if (tab.right > right) nav.scrollLeft += tab.right - right;
+      }
+      nav.style.setProperty("--nav-selection-y", `${tab.top - rail.top}px`);
+      nav.style.setProperty("--nav-selection-height", `${tab.height}px`);
+      nav.toggleAttribute("data-selection-ready", layout === "sidebar" && tab.height > 0);
     };
     align();
     if (typeof ResizeObserver === "undefined") return;
@@ -83,7 +89,7 @@ export function Shell({ links, footer, children, layout = "sidebar", navigationC
     observer.observe(nav);
     observer.observe(active);
     return () => observer.disconnect();
-  }, [activeHref, activeIndex, layout]);
+  }, [activeHref, layout]);
 
   return <div className="app-shell" data-layout={layout} style={navigationColors as CSSProperties}>
     <SeasonalCorners season={season} />

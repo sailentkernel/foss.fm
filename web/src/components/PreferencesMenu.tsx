@@ -1,10 +1,13 @@
-import { useLayoutEffect, useState } from "react";
+import { useContext, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { SearchBox } from "./Listening";
+import { artworkShapes, interfaceShapes, StudioMode } from "./Preferences";
 import { privacySearchItems } from "./ProfilePrivacy";
 
 type Setting = { label: string; id: string; keywords?: string };
 type Group = { key: string; title: string; settings: readonly Setting[] };
+
+const artworkShapeNames = Object.values(artworkShapes).join(" ");
 
 const groups = [
   { key: "appearance", title: "Appearance", settings: [
@@ -12,7 +15,7 @@ const groups = [
     { label: "Light or dark mode", id: "theme-mode", keywords: "system automatic" },
     { label: "Theme", id: "appearance-theme", keywords: "palette seasonal" },
     { label: "Font", id: "appearance-font", keywords: "text typeface" },
-    { label: "Interface shape", id: "interface-shape", keywords: "buttons menus controls corners" },
+    { label: "Interface shape", id: "interface-shape", keywords: "buttons menus controls " + Object.values(interfaceShapes).join(" ") },
     { label: "Custom colors", id: "appearance-colors", keywords: "accent background text foreground contrast" },
     { label: "Reset appearance", id: "appearance-reset", keywords: "defaults" },
   ] },
@@ -21,8 +24,8 @@ const groups = [
     { label: "Navigation color", id: "navigation-color", keywords: "theme color" },
   ] },
   { key: "artwork", title: "Artwork", settings: [
-    { label: "Artist and profile photo shape", id: "artist-artwork-shape", keywords: "avatar pfp picture circle square" },
-    { label: "Album cover shape", id: "album-artwork-shape", keywords: "artwork circle square" },
+    { label: "Artist and profile photo shape", id: "artist-artwork-shape", keywords: "avatar pfp picture " + artworkShapeNames },
+    { label: "Album cover shape", id: "album-artwork-shape", keywords: artworkShapeNames },
   ] },
   { key: "history", title: "Listening history", settings: [
     { label: "Display timezone", id: "history-timezone", keywords: "time zone utc offset" },
@@ -50,11 +53,13 @@ export function PreferencesMenu({ section, onSelect, panels, isAdmin }: {
   panels: Record<(typeof groups)[number]["key"], ReactNode>;
   isAdmin: boolean;
 }) {
+  const studio = useContext(StudioMode);
   const active = groups.find(group => group.key === section) ?? groups[0];
   const [search, setSearch] = useState("");
   const [target, setTarget] = useState<{ group: string; id: string }>();
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const results = terms.length ? groups.flatMap(group => {
+    if (studio && group.key === "artwork") return [];
     const settings: Setting[] = [...group.settings];
     if (group.key === "account" && isAdmin) settings.push({ label: "Open administration", id: "account-admin", keywords: "admin server" });
     return settings.filter(item => {

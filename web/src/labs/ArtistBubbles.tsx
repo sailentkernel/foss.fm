@@ -2,6 +2,7 @@ import { useContext, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Listen } from "../api/client";
 import { EmptyState, fmt } from "../components/Listening";
+import { playCount } from "../model";
 import { StudioMode } from "../components/Preferences";
 import { packBubbles } from "./artist-graph";
 import { artistURL, contrast } from "./model";
@@ -60,7 +61,7 @@ export function ArtistBubbles({ rows, artistArt, artistCredit, time, bubbleData,
             {!studio && <a className="bubble-inspector-photo" href={artistURL(active.name)} aria-label={`${active.name} profile`}>{artistArt(active.name)}</a>}
             <div>
               <a className="bubble-inspector-name" href={artistURL(active.name)}>{active.name}</a>
-              <p>{fmt(active.plays)} plays <span>·</span> {time(active.items)}</p>
+              <p>{playCount(active.plays)} <span>·</span> {time(active.items)}</p>
               {artistCredit(active.name)}
             </div>
           </div>

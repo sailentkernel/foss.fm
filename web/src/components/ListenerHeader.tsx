@@ -30,8 +30,10 @@ export function ListenerHeader({ profile, period, children, albums = [], artwork
     </div>}
     {!studio && <SeasonalAvatar season={season}>
       <a href="#profile" className="listener-picture" aria-label="Open your profile">
-        {picture ? <img src={picture} alt={`${profile.username}'s profile picture`} /> :
-          <span aria-hidden="true">{Array.from(profile.username)[0]?.toUpperCase()}</span>}
+        <span className="listener-picture-content">
+          {picture ? <img src={picture} alt={`${profile.username}'s profile picture`} /> :
+            <span aria-hidden="true">{Array.from(profile.username)[0]?.toUpperCase()}</span>}
+        </span>
       </a>
     </SeasonalAvatar>}
     <div className="listener-identity">
