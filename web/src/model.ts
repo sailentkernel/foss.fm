@@ -50,7 +50,7 @@ export const label = (date: string, withYear = false) =>
     month: "short",
     year: withYear ? "numeric" : undefined,
   });
-export const playCount = (plays: number) => plays.toLocaleString() + (plays === 1 ? " play" : " plays");
+export const playCount = (plays: number) => plays.toLocaleString() + (Math.abs(plays) === 1 ? " play" : " plays");
 
 export const coverageLabels = {
   unscanned: "Unscanned",

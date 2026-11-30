@@ -193,9 +193,10 @@
 
 .studio-albums th:nth-child(3),
 .studio-albums .studio-album-plays {
-  width: 5em;
+  width: max(5em, calc(5ch + 12px));
   padding-inline-end: 4px;
   text-align: end;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -255,7 +256,5 @@
     padding-inline-end: 8px;
   }
 
-  .studio-albums th:nth-child(3) {
-    width: 3.5em;
-  }
+  .studio-albums th:nth-child(3) { width: calc(5ch + 12px); }
 }

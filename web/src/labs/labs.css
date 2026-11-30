@@ -20,7 +20,7 @@
 :where([data-interface-style="classic"]) .featured-poster-covers > span { min-width:0; aspect-ratio:1; background:var(--surface-2); }
 :where([data-interface-style="material"]) .featured-poster-covers > span { min-width:0; aspect-ratio:1; background:var(--surface-2); border-radius:4px; overflow:hidden; }
 .featured-poster-covers > span:empty { outline:1px dashed var(--line); outline-offset:-1px; background:var(--surface); }
-.featured-poster img,.featured-poster .sleeve-fallback { aspect-ratio:1; width:100%; clip-path:inset(0); }
+.featured-poster img,.featured-poster .sleeve-fallback { aspect-ratio:1; width:100%; --artwork-mask:inset(0); }
 .featured-poster .sleeve-fallback small { display:none; }
 .featured-poster-footer { display:block; margin-top:14px; font-size:10px; color:var(--muted); }
 :where([data-interface-style="classic"]) .experiment-gallery { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:32px; }
@@ -125,7 +125,8 @@
 .quilt-records { display:grid; grid-template-columns:repeat(var(--quilt-columns),minmax(0,1fr)); gap:var(--poster-gap); }
 .quilt-record { min-width:0; }
 .quilt-record > span:not(.sleeve-fallback) { display:block; padding:9px 0 2px; }
-.quilt-record > :is(img,.sleeve-fallback) { width:100%; aspect-ratio:1; clip-path:inset(0); }
+.quilt-record > :is(img,.sleeve-fallback) { width:100%; aspect-ratio:1; --artwork-mask:inset(0); }
+.quilt-record > .sleeve-fallback { background:var(--surface-2); }
 .quilt-record .sleeve-fallback small { display:none; }
 .quilt-record strong,.quilt-record small { display:block; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 .quilt-record small { font-size:10px; opacity:.75; margin-top:3px; }
@@ -251,7 +252,7 @@
 .artist-poster-wall { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:22px; }
 .artist-poster-wall:not(.wall-list-mode)[data-density="compact"] { grid-template-columns:repeat(4,minmax(0,1fr)); gap:13px; }
 .artist-poster-wall.lab-panel { padding:clamp(10px,2vw,22px); }
-.artist-poster-wall[data-fit="whole"] :is(.artwork-image,.sleeve-fallback) { object-fit:contain; clip-path:none; background:var(--surface-2); }
+.artist-poster-wall[data-fit="whole"] :is(.artwork-image,.sleeve-fallback) { object-fit:contain; --artwork-mask:none; background:var(--surface-2); }
 .wall-entry { min-width:0; }
 .wall-entry .photo-credit { margin:0 0 5px; }
 .artist-poster { display:block; min-width:0; }

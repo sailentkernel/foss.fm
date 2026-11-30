@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, Ref } from "react";
 import type { Activity, ArtworkBatch, Listen } from "../api/client";
 import type { Album } from "../model";
@@ -64,7 +64,7 @@ export function AlbumCollection({ albums, artwork, layout = "shelf", showCounts 
       </a>
       <a className="album-title" href={albumLink(album.key, album.title)}>{album.title}</a>
       <small className="album-artist"><ArtistLinks names={album.artists} /></small>
-      {showCounts && <small className="album-plays">{fmt(album.plays)} plays</small>}
+      {showCounts && <small className="album-plays">{playCount(album.plays)}</small>}
     </article>)}
   </div>;
 }
@@ -83,7 +83,7 @@ export function ArtistCards({ entries, artwork, list = false }: {
           <ArtworkImage kind={cover ? "album" : "artist"} title={cover?.title ?? name}
             item={cover ? artwork.albums[cover.listenID] : photo} />
           <strong>{name}</strong>
-          <small>{fmt(plays)} plays{tracks === undefined ? "" : ` across ${fmt(tracks)} tracks`}</small>
+          <small>{playCount(plays)}{tracks === undefined ? "" : ` across ${fmt(tracks)} ${tracks === 1 ? "track" : "tracks"}`}</small>
         </a>
         <PhotoCredit item={photo} />
       </div>;
@@ -136,7 +136,7 @@ export function TrackRanks({ entries, artwork }: { entries: { row: Pick<Listen, 
         <strong><a href={trackLink(row.title, row.artists)}>{row.title}</a></strong>
         <small><ArtistLinks names={row.artists} /></small>
       </div>
-      <small>{fmt(plays)} plays</small>
+      <small>{playCount(plays)}</small>
     </div>)}
   </div>;
 }
@@ -152,6 +152,8 @@ export function CoverageKey({ days }: { days: ReadonlyArray<Pick<Activity["days"
   </ul>;
 }
 
+type ChartTip = { anchor: HTMLAnchorElement; name: string; count: number };
+
 export function DailyChart({ activity, byDay, names, selected, select, otherLink }: {
   activity: Activity;
   byDay: Map<string, Listen[]>;
@@ -160,6 +162,44 @@ export function DailyChart({ activity, byDay, names, selected, select, otherLink
   select: (day: string) => void;
   otherLink: (day?: string) => string;
 }) {
+  const [hovered, setHovered] = useState<ChartTip | null>(null);
+  const [focused, setFocused] = useState<ChartTip | null>(null);
+  const tip = hovered ?? focused;
+  const tipElement = useRef<HTMLSpanElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const tooltip = tipElement.current;
+    const scroll = scroller.current;
+    const chart = tooltip?.parentElement;
+    if (!tooltip || !scroll || !chart || !tip) return;
+
+    const align = () => {
+      const anchor = tip.anchor.getBoundingClientRect();
+      const viewport = scroll.getBoundingClientRect();
+      const visibleLeft = Math.max(anchor.left, viewport.left);
+      const visibleRight = Math.min(anchor.right, viewport.left + scroll.clientWidth);
+      tooltip.hidden = visibleRight <= visibleLeft;
+      if (tooltip.hidden) return;
+
+      const bounds = chart.getBoundingClientRect();
+      const left = (visibleLeft + visibleRight) / 2 - bounds.left - tooltip.offsetWidth / 2;
+      tooltip.style.left = `${Math.max(0, Math.min(left, bounds.width - tooltip.offsetWidth))}px`;
+      tooltip.style.top = `${anchor.top - bounds.top - 7}px`;
+    };
+
+    align();
+    scroll.addEventListener("scroll", align);
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(align);
+    observer?.observe(chart);
+    observer?.observe(tip.anchor);
+    observer?.observe(tooltip);
+    return () => {
+      scroll.removeEventListener("scroll", align);
+      observer?.disconnect();
+    };
+  }, [tip]);
+
   const max = Math.max(20, Math.ceil(Math.max(0, ...activity.days.map((day) => day.plays ?? 0)) / 20) * 20);
   const days = activity.days.map((day) => ({ ...day, parts: segments(byDay.get(day.date) ?? [], names) }));
   const groups = names.map((name, i) => ({ name, rank: i + 1, color: artistColor(name) }));
@@ -167,14 +207,15 @@ export function DailyChart({ activity, byDay, names, selected, select, otherLink
   if (days.some((day) => day.parts.some((part) => part.rank === otherRank)))
     groups.push({ name: "Other", rank: otherRank, color: otherColor });
 
-  function destination(rank: number, name: string, content: ReactNode, day?: string, className?: string, style?: CSSProperties, title?: string) {
-    return <a className={className} style={style} title={title} aria-label={title}
+  function destination(rank: number, name: string, content: ReactNode, day?: string, className?: string, title?: string) {
+    return <a className={className} title={title} aria-label={title}
       href={rank === otherRank ? otherLink(day) : artistLink(name)}>{content}</a>;
   }
 
   return <div className="daily-activity">
-    <div className="stack-chart-scroll">
-      <div className="stack-chart" style={{ "--days": days.length } as CSSProperties} aria-label="Daily plays by artist" role="group">
+    <div className="stack-chart-scroll" ref={scroller}>
+      <div className="stack-chart" data-short-range={days.length <= 7 || undefined}
+        style={{ "--days": days.length } as CSSProperties} aria-label="Daily plays by artist" role="group">
         <div className="stack-axis" aria-hidden="true"><span>{max}</span><span>{max / 2}</span><span>0</span></div>
         <div className="stack-grid" aria-hidden="true"><i/><i/><i/></div>
         <div className="stack-days">
@@ -182,12 +223,20 @@ export function DailyChart({ activity, byDay, names, selected, select, otherLink
             <div className="stack-area">
               {day.scan_status === "unscanned" ? <span className="stack-unscanned" data-coverage="unscanned" title={coverageLabels.unscanned} /> :
                 <div className="day-stack" style={{ height: ((day.plays ?? 0) / max * 100) + "%" }}>
-                  {day.parts.map(({ rank, name, count }) => <div key={rank} className="stack-part" style={{ flexGrow: count }}>
-                    {destination(rank, name, <span className="stack-segment-tip" aria-hidden="true">
-                        <strong>{rank === otherRank ? "Other" : name}</strong><span>{playCount(count)}</span>
-                      </span>, day.date, "stack-segment",
-                      { background: groups[rank - 1]?.color }, `${rank === otherRank ? "Other" : name}, ${playCount(count)}, ${label(day.date)}`)}
-                  </div>)}
+                  {day.parts.map(({ rank, name, count }) => {
+                    const displayName = rank === otherRank ? "Other" : name;
+                    return <div key={rank} className="stack-part" style={{ flexGrow: count }}>
+                      <a className="stack-segment" style={{ background: groups[rank - 1]?.color }}
+                        href={rank === otherRank ? otherLink(day.date) : artistLink(name)}
+                        aria-label={`${displayName}, ${playCount(count)}, ${label(day.date)}`}
+                        onPointerEnter={event => {
+                          if (event.pointerType !== "touch") setHovered({ anchor: event.currentTarget, name: displayName, count });
+                        }}
+                        onPointerLeave={() => setHovered(null)}
+                        onFocus={event => setFocused({ anchor: event.currentTarget, name: displayName, count })}
+                        onBlur={() => setFocused(null)} />
+                    </div>;
+                  })}
                 </div>}
             </div>
             <button className="chart-day" aria-pressed={selected === day.date} disabled={day.scan_status === "unscanned"}
@@ -201,9 +250,12 @@ export function DailyChart({ activity, byDay, names, selected, select, otherLink
         </div>
       </div>
     </div>
+    {tip && <span className="stack-segment-tip" ref={tipElement} aria-hidden="true">
+      <strong>{tip.name}</strong><span>{playCount(tip.count)}</span>
+    </span>}
     <div className="chart-legend">
       {groups.map(({ rank, name, color }) => <span key={rank}>
-        {destination(rank, name, <><i style={{ background: color }} />{name}</>)}
+        {destination(rank, name, <><i style={{ background: color }} /><span>{name}</span></>)}
       </span>)}
     </div>
     <CoverageKey days={days} />
@@ -215,7 +267,7 @@ export function DailyChart({ activity, byDay, names, selected, select, otherLink
         <tbody>{days.map((day) => <tr key={day.date}><th scope="row">{label(day.date)}</th>
           {groups.map(({ rank, name }) => {
             const count = day.parts.find((part) => part.rank === rank)?.count ?? 0;
-            return <td key={rank}>{count ? destination(rank, name, count, day.date, "text-link", undefined,
+            return <td key={rank}>{count ? destination(rank, name, count, day.date, "text-link",
               `${playCount(count)}, ${name}, ${label(day.date)}`) : day.scan_status === "unscanned" ? "—" : "0"}</td>;
           })}
         </tr>)}</tbody>

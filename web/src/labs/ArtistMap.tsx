@@ -4,7 +4,7 @@ import { send } from "../api/client";
 import type { Listen } from "../api/client";
 import { fmt } from "../components/Listening";
 import { keep, stored } from "../components/Preferences";
-import { connections } from "../model";
+import { connections, playCount } from "../model";
 import { genreGraph, webPath } from "./artist-graph";
 import type { ArtistNode } from "./artist-graph";
 import { mapCounts } from "./preferences";
@@ -150,7 +150,7 @@ export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sou
           </div>)}
           {graph.hubs.flatMap(hub => hub.nodes.map(node => <button key={node.name} className="genre-artist"
             style={{ left: node.x, top: node.y, "--genre-color": hub.color } as CSSProperties}
-            aria-label={`${node.name}, ${fmt(node.plays)} plays, ${genreName(hub.genre)}`} aria-pressed={node.name === active}
+            aria-label={`${node.name}, ${playCount(node.plays)}, ${genreName(hub.genre)}`} aria-pressed={node.name === active}
             onClick={() => onSelect(node.name)}><span>{node.name}</span></button>))}
           </div>
         </div>

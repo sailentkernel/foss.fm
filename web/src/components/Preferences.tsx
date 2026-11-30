@@ -1,4 +1,4 @@
-import { createContext, useEffect, useLayoutEffect, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { legacyThemes, seasonalThemes } from "../themes";
 import type { CSSProperties } from "react";
 import type { Season } from "../themes";
@@ -25,11 +25,11 @@ const fonts = {
 type Mode = "system" | "light" | "dark";
 type Palette = keyof typeof allPalettes;
 type Font = keyof typeof fonts;
-const interfaceShapes = {
+export const interfaceShapes = {
   default: "Style default", capsule: "Capsule", rounded: "Rounded", square: "Square",
   arch: "Arch", diagonal: "Diagonal corners", skew: "Soft slant",
 } as const;
-const artworkShapes = {
+export const artworkShapes = {
   rounded: "Padded square", circle: "Circle", square: "Square", skew: "Soft slant", arch: "Arch",
   dome: "Dome", diagonal: "Diagonal corners", oval: "Tilted oval", triangle: "Rounded triangle",
   fan: "Quarter circle", hexagon: "Soft hexagon", pentagon: "Soft pentagon", cross: "Padded X",
@@ -229,6 +229,7 @@ function ColorField({ label, color, onChange }: { label: string; color: string; 
 
 export function AppearancePreferences({ appearance }: { appearance: AppearanceSettings }) {
   const { value, change, colors, previewColors, selectedMode, lowAccentContrast } = appearance;
+  const fixedTheme = legacyThemes.find(theme => theme.id === value.palette);
   const light = previewColors("light");
   const dark = previewColors("dark");
   const swatchStyle = (mode: Mode): CSSProperties => {
@@ -250,12 +251,15 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
       </label>
       <div className="mode-control">
         <span id="theme-mode-label">Mode</span>
-        <div id="theme-mode" className="theme-choices" role="group" aria-labelledby="theme-mode-label">
+        <div id="theme-mode" className="theme-choices" role="group" aria-labelledby="theme-mode-label"
+          aria-describedby={fixedTheme ? "fixed-theme-mode" : undefined}>
           {modes.map((mode) => <button className="theme-choice" aria-pressed={selectedMode === mode} key={mode}
-            onClick={() => change({ mode, palette: Object.hasOwn(allPalettes, value.palette) || mode === selectedMode ? value.palette : "default" })}>
+            disabled={Boolean(fixedTheme && selectedMode !== mode)}
+            onClick={() => { if (!fixedTheme) change({ mode }); }}>
             <span className="theme-swatch" style={swatchStyle(mode)} aria-hidden="true"><i/><b/><em/></span>{mode[0].toUpperCase() + mode.slice(1)}
           </button>)}
         </div>
+        {fixedTheme && <p id="fixed-theme-mode">{fixedTheme.label} uses {fixedTheme.mode} mode. Choose another theme to change modes.</p>}
       </div>
       <label className="preference-row">Theme
         <select id="appearance-theme" value={value.palette} onChange={(event) => change({ palette: event.target.value })}>
@@ -294,13 +298,16 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
 }
 
 export function ArtworkPreferences({ appearance }: { appearance: AppearanceSettings }) {
+  const studio = useContext(StudioMode);
   const { value, change } = appearance;
   return <section className="preference-section" aria-labelledby="artwork-preferences">
     <h2 id="artwork-preferences">Artwork shapes</h2>
-    <ShapePicker id="album-artwork-shape" label="Album covers" shapes={artworkShapes} selected={value.albumShape}
+    {studio ? <p>Studio hides artwork. <a className="text-link" href="#settings?section=appearance">Change interface style</a> to customize artwork shapes.</p> : <>
+      <ShapePicker id="album-artwork-shape" label="Album covers" shapes={artworkShapes} selected={value.albumShape}
       onSelect={albumShape => change({ albumShape })} />
-    <ShapePicker id="artist-artwork-shape" label="Artist and profile photos" shapes={artworkShapes} selected={value.artistShape}
+      <ShapePicker id="artist-artwork-shape" label="Artist and profile photos" shapes={artworkShapes} selected={value.artistShape}
       onSelect={artistShape => change({ artistShape })} />
+    </>}
   </section>;
 }
 

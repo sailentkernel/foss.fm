@@ -471,7 +471,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     : page === "album" ? { album: scopedAlbum, title } : { track: scopedTrack, title };
   const listNotice = (message: string, action = retry) => <p className="notice" role="alert">{message} <button className="text-link" onClick={action}>Retry</button></p>;
   const collectionStatus = rowsError ? listNotice(rowsError) : collectionFilter && !rows ? <p className="notice" role="status">
-    Loading listening history…{progress > 0 && ` ${fmt(progress)} plays loaded.`}
+    Loading listening history…{progress > 0 && ` ${playCount(progress)} loaded.`}
   </p> : null;
   const feedStatus = feed.error ? listNotice(feed.error, feed.retry) :
     feed.busy && !feed.page ? <p className="notice" role="status">Loading listens…</p> : null;
@@ -578,7 +578,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
                 select={(date) => setDay((previous) => previous === date ? null : date)} otherLink={otherLink} />}
             {comparison && <p className="chart-range">Previous period {comparison.play_delta === null
               ? "comparison unavailable outside the saved date range"
-              : `${comparison.play_delta >= 0 ? "+" : ""}${comparison.play_delta} plays${comparison.play_delta_pct === null ? "" : ` (${comparison.play_delta_pct}%)`}`}</p>}
+              : `${comparison.play_delta >= 0 ? "+" : ""}${playCount(comparison.play_delta)}${comparison.play_delta_pct === null ? "" : ` (${comparison.play_delta_pct}%)`}`}</p>}
           </section>
           <section className="rotation-panel">
             <SectionHeading title="Most played artists"><a className="text-link" href="#artists">View all</a></SectionHeading>
@@ -631,10 +631,10 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
           {query ? <button className="settings-button" onClick={() => updateParam("q", "")}>Clear search</button> : <p>Choose another listening period.</p>}
         </EmptyState>}
         {page === "overview" ? <div className="table-toolbar">
-          {feedRows.length > 0 && <span>Showing {fmt(feedRows.length)} plays</span>}
+          {feedRows.length > 0 && <span>Showing {playCount(feedRows.length)}</span>}
           <a className="text-link" href={historyLink()}>View listening history</a>
         </div> : (scopedHistory ? historyRows.length > limit : feed.page?.next_cursor) &&
-          <div className="table-toolbar"><span>Showing {fmt(feedRows.length)} plays</span>
+          <div className="table-toolbar"><span>Showing {playCount(feedRows.length)}</span>
             <button className="settings-button" disabled={feed.busy} onClick={scopedHistory ? () => setLimit((value) => value + 24) : feed.more}>
               {feed.busy ? "Loading…" : "Load more plays"}
             </button>

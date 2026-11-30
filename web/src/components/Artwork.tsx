@@ -70,11 +70,11 @@ export function ArtworkImage({
       alt={kind === "album" ? `Cover of ${title}` : `Photo of ${title}`}
       onError={() => { setFailedURL(src); onImageError?.(src); }} />;
   }
+  const status = item?.state === "pending" || item?.state === "retrying" ? "Looking up artwork" : "Artwork unavailable";
   return (
-    <span className={"sleeve-fallback" + className} role="img" aria-label={"Artwork unavailable for " + title}
-      title={item?.state === "pending" || item?.state === "retrying" ? "Looking up artwork" : undefined}>
+    <span className={"sleeve-fallback" + className} role="img" aria-label={`${status} for ${title}`} title={status}>
       <b>{title.split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("")}</b>
-      <small>{item?.state === "pending" || item?.state === "retrying" ? "Looking up artwork…" : "Artwork unavailable"}</small>
+      <small>{status}{status === "Looking up artwork" && "…"}</small>
     </span>
   );
 }
