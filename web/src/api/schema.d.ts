@@ -117,7 +117,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start a new browser session */
+        /**
+         * Start a new browser session
+         * @description Accepts local credentials or, when enabled, LDAP credentials. A first LDAP sign-in creates a Viewer account while registration is open.
+         */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -1558,7 +1561,25 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The LDAP user needs a new Viewer account and registration is closed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             429: components["responses"]["RateLimit"];
+            /** @description Viewer or its LDAP server is temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getSession: {

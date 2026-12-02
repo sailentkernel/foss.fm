@@ -14,6 +14,7 @@ import (
 
 	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
 	"github.com/sailentkernel/navidrome-viewer/internal/config"
+	"github.com/sailentkernel/navidrome-viewer/internal/ldapauth"
 	"github.com/sailentkernel/navidrome-viewer/internal/store"
 	"github.com/sailentkernel/navidrome-viewer/internal/viewer"
 )
@@ -38,6 +39,7 @@ type api struct {
 	accounts   *viewer.Accounts
 	profile    accounts.Profile
 	protection *protection
+	directory  ldapAuthenticator
 }
 
 type endpoint struct {
@@ -47,7 +49,11 @@ type endpoint struct {
 }
 
 func New(app *viewer.Accounts, cfg config.Config, assets http.Handler) http.Handler {
-	return api{accounts: app, now: time.Now, protection: newProtection(cfg)}.handler(assets)
+	a := api{accounts: app, now: time.Now, protection: newProtection(cfg)}
+	if cfg.LDAP != nil {
+		a.directory = ldapauth.New(*cfg.LDAP)
+	}
+	return a.handler(assets)
 }
 
 func (a api) handler(assets http.Handler) http.Handler {

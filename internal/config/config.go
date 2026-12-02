@@ -17,6 +17,7 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 	AdminUsername  string
 	AdminPassword  string
+	LDAP           *LDAP
 }
 
 func Load() (Config, error) {
@@ -46,6 +47,10 @@ func load(get func(string) string) (Config, error) {
 		config.PublicOrigin = origin.String()
 	}
 	config.TrustedProxies, err = networks("VIEWER_TRUSTED_PROXIES", get("VIEWER_TRUSTED_PROXIES"))
+	if err != nil {
+		return Config{}, err
+	}
+	config.LDAP, err = loadLDAP(get)
 	if err != nil {
 		return Config{}, err
 	}

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/jpeg"
@@ -15,7 +16,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/ldapauth"
 )
+
+type ldapAuthenticator interface {
+	Authenticate(context.Context, string, string) ([]byte, error)
+}
+
+var errLDAPUnavailable = errors.New("LDAP sign-in unavailable")
 
 func (a api) cookieName() string {
 	if a.protection.origin != nil {
@@ -106,7 +114,7 @@ func (a api) credentials(w http.ResponseWriter, r *http.Request, register bool) 
 		if !a.limit(w, r, accounts.Limit{Key: "login:name:" + username, Window: 5 * time.Minute, Max: 12}) {
 			return
 		}
-		profile, token, err = a.accounts.Store.Login(r.Context(), username, input.Password, a.token(r), now)
+		profile, token, err = a.signIn(r.Context(), username, input.Password, a.token(r), now)
 	}
 	switch {
 	case err == nil:
@@ -130,9 +138,36 @@ func (a api) credentials(w http.ResponseWriter, r *http.Request, register bool) 
 	case errors.Is(err, accounts.ErrBusy):
 		w.Header().Set("Retry-After", "2")
 		writeError(w, http.StatusServiceUnavailable, "busy", "Viewer is busy. Try again in a moment.")
+	case errors.Is(err, errLDAPUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "ldap_unavailable", "LDAP sign-in is temporarily unavailable.")
 	default:
 		unavailable(w)
 	}
+}
+
+func (a api) signIn(ctx context.Context, username, password, oldToken string, now time.Time) (accounts.Profile, string, error) {
+	store := a.accounts.Store
+	if a.directory == nil {
+		return store.Login(ctx, username, password, oldToken, now)
+	}
+	if !accounts.ValidUsername(username) || len(password) > 512 {
+		return accounts.Profile{}, "", accounts.ErrInvalid
+	}
+	local, err := store.UsesLocalLogin(ctx, username)
+	if err != nil {
+		return accounts.Profile{}, "", err
+	}
+	if local {
+		return store.Login(ctx, username, password, oldToken, now)
+	}
+	id, err := a.directory.Authenticate(ctx, username, password)
+	if errors.Is(err, ldapauth.ErrInvalidCredentials) {
+		return accounts.Profile{}, "", accounts.ErrInvalid
+	}
+	if err != nil {
+		return accounts.Profile{}, "", errLDAPUnavailable
+	}
+	return store.LoginLDAP(ctx, username, id, oldToken, now)
 }
 
 func (a api) login(w http.ResponseWriter, r *http.Request, _ url.Values) {
