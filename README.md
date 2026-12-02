@@ -7,7 +7,8 @@ account’s history in SQLite.
 ![Viewer Overview with play counts, album covers, and daily activity from sample listening history](docs/images/overview.webp)
 
 [Docker Compose](#docker-compose) · [Run from source](#run-from-source) ·
-[Connect Navidrome](#connect-navidrome) · [Import past plays](#import-past-plays)
+[Connect Navidrome](#connect-navidrome) · [Import past plays](#import-past-plays) ·
+[LDAP sign-in](#ldap-sign-in)
 
 ## Docker Compose
 
@@ -35,8 +36,8 @@ Keep that volume when updating. `docker compose down -v` deletes it.
 
 ### Use a .env file
 
-For the default setup you can skip this step. To configure an administrator or
-HTTPS, create a local file from [.env.example](.env.example) if you don’t
+For the default setup you can skip this step. To configure an administrator,
+HTTPS, or LDAP, create a local file from [.env.example](.env.example) if you don’t
 already have one, uncomment the settings you need, and recreate the container.
 
 ```sh
@@ -187,11 +188,54 @@ Studio. You can set your display timezone and enable automatic artwork under
 
 ### Administrator
 
-Set both admin variables to create a new admin. To promote an active account
-and keep its password, set only its username. Restart Viewer, sign in, and open
-`/admin` to manage accounts, sign-ups, artwork jobs, and the activity log.
+Set both admin variables to create a new admin. To promote an active local
+account and keep its password, set only its username. Restart Viewer, sign in,
+and open `/admin` to manage accounts, sign-ups, artwork jobs, and the activity log.
 Changing the password ends existing admin sessions. Removing both variables and
 restarting disables the managed admin account.
+
+### LDAP sign-in
+
+LDAP is off by default. To enable it, set `VIEWER_LDAP_URL` and
+`VIEWER_LDAP_BASE_DN` in your `.env` file. Add search account credentials if
+your directory requires them. With Docker Compose, run `docker compose up -d`
+to recreate the service. When running from source, export the same variables
+and restart Viewer.
+
+```dotenv
+VIEWER_LDAP_URL=ldaps://ldap.example.com
+VIEWER_LDAP_BASE_DN='ou=people,dc=example,dc=com'
+VIEWER_LDAP_BIND_DN='cn=viewer,ou=services,dc=example,dc=com'
+VIEWER_LDAP_BIND_PASSWORD='replace-with-your-search-account-password'
+```
+
+| Variable | What it controls |
+| --- | --- |
+| `VIEWER_LDAP_URL` | LDAP server address. Use `ldaps://` for direct TLS (default port 636) or `ldap://` to require StartTLS (default port 389). Leave it unset to disable LDAP. |
+| `VIEWER_LDAP_BASE_DN` | Base distinguished name for the subtree containing users. Required when LDAP is enabled. |
+| `VIEWER_LDAP_BIND_DN`, `VIEWER_LDAP_BIND_PASSWORD` | Credentials for a read-only search account. Leave both unset for anonymous searches. |
+| `VIEWER_LDAP_USER_ATTRIBUTE` | Attribute matched against the entered username. Defaults to `uid`. For Active Directory, use `sAMAccountName`. |
+| `VIEWER_LDAP_ID_ATTRIBUTE` | Unique, immutable attribute that the search account must be able to read. Defaults to `entryUUID`. For Active Directory, use `objectGUID`. |
+| `VIEWER_LDAP_USER_FILTER` | Optional LDAP filter that further limits eligible entries, e.g. `(objectClass=inetOrgPerson)`. |
+
+Viewer verifies the directory’s TLS certificate. For a private CA, make the
+CA bundle available to Viewer and set `SSL_CERT_FILE` in the server
+environment. In Docker, mount the bundle into the container and set
+`SSL_CERT_FILE` to that path using a Compose override.
+
+Directory users choose **Sign in** and enter their directory username and
+password. Usernames are lowercased and must be 3–32 characters, starting
+with a letter or number and using letters, numbers, dots, underscores or
+hyphens. The first successful LDAP sign-in creates a Viewer account if
+registration is open. Later sign-ins use the directory entry’s stable ID.
+If the directory username changes, the user signs in with the new name and
+keeps their original Viewer profile and history.
+
+Existing local accounts keep their passwords and take precedence over LDAP
+for matching usernames. The deployment-managed administrator uses a local
+account. Viewer stores no users’ LDAP passwords. Directory changes affect the
+next sign-in. Administrators can ban an account in Viewer to revoke its active
+sessions immediately.
 
 ### HTTPS
 

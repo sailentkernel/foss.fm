@@ -52,11 +52,11 @@ func (s *Store) ConfigureAdmin(ctx context.Context, name, password string) error
 	}
 
 	var id string
-	var admin, banned bool
+	var admin, banned, directoryAccount bool
 	var salt, expected []byte
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, is_admin, banned, salt, password_hash FROM accounts WHERE username = ?`, name).
-		Scan(&id, &admin, &banned, &salt, &expected)
+		SELECT id, is_admin, banned, salt, password_hash, ldap_id IS NOT NULL FROM accounts WHERE username = ?`, name).
+		Scan(&id, &admin, &banned, &salt, &expected, &directoryAccount)
 	switch {
 	case errors.Is(err, sql.ErrNoRows) && password == "":
 		return errors.New("VIEWER_ADMIN_PASSWORD is required to create a new administrator")
@@ -64,6 +64,8 @@ func (s *Store) ConfigureAdmin(ctx context.Context, name, password string) error
 		id, salt = hex.EncodeToString(random(16)), random(16)
 	case err != nil:
 		return err
+	case directoryAccount:
+		return errors.New("VIEWER_ADMIN_USERNAME must name a local account")
 	case banned && password == "":
 		return errors.New("VIEWER_ADMIN_PASSWORD is required to enable a disabled or banned account as administrator")
 	}
