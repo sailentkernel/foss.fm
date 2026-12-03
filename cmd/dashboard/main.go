@@ -72,7 +72,7 @@ func manageToken(ctx context.Context, cfg config.Config, args []string) error {
 	if args[1] == "revoke" {
 		return db.RevokeListenBrainzToken(ctx, profile.ID)
 	}
-	token, err := db.RotateListenBrainzToken(ctx, profile.ID)
+	token, err := db.RotateListenBrainzToken(ctx, profile.ID, time.Now())
 	if err != nil {
 		return err
 	}

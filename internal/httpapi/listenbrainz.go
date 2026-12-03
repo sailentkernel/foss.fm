@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -291,7 +292,7 @@ func (a api) rotateListenBrainzToken(w http.ResponseWriter, r *http.Request, _ u
 	if !a.limit(w, r, accounts.Limit{Key: "listenbrainz_token:" + a.profile.ID, Window: time.Minute, Max: 10}) {
 		return
 	}
-	token, err := a.accounts.Store.RotateListenBrainzToken(r.Context(), a.profile.ID)
+	token, err := a.accounts.Store.RotateListenBrainzToken(r.Context(), a.profile.ID, a.now())
 	if errors.Is(err, accounts.ErrListenBrainzToken) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "Sign in to Viewer to manage your token.")
 		return
@@ -322,4 +323,70 @@ func (a api) listenBrainzTokenStatus(w http.ResponseWriter, r *http.Request, _ u
 	writeJSON(w, http.StatusOK, struct {
 		Active bool `json:"active"`
 	}{active})
+}
+
+func (a api) listListenBrainzKeys(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	keys, err := a.accounts.Store.ListListenBrainzKeys(r.Context(), a.profile.ID)
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, keys)
+}
+
+func (a api) createListenBrainzKey(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	if !a.limit(w, r, accounts.Limit{Key: "listenbrainz_token:" + a.profile.ID, Window: time.Minute, Max: 10}) {
+		return
+	}
+	key, err := a.accounts.Store.CreateListenBrainzKey(r.Context(), a.profile.ID, a.now())
+	if errors.Is(err, accounts.ErrListenBrainzToken) {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "Sign in to Viewer to manage your token.")
+		return
+	}
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	writeJSON(w, http.StatusCreated, key)
+}
+
+func (a api) revealListenBrainzKey(w http.ResponseWriter, r *http.Request, query url.Values) {
+	id := listenBrainzKeyID(w, query)
+	if id == "" {
+		return
+	}
+	token, err := a.accounts.Store.RevealListenBrainzKey(r.Context(), a.profile.ID, id)
+	switch {
+	case errors.Is(err, accounts.ErrListenBrainzToken):
+		writeError(w, http.StatusNotFound, "not_found", "The API key was not found.")
+	case errors.Is(err, accounts.ErrLegacyListenBrainzToken):
+		writeError(w, http.StatusConflict, "legacy_key", "This API key was generated before Viewer could reveal it.")
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "key_unavailable", "Viewer could not read this API key.")
+	default:
+		writeJSON(w, http.StatusOK, struct {
+			Token string `json:"token"`
+		}{token})
+	}
+}
+
+func (a api) deleteListenBrainzKey(w http.ResponseWriter, r *http.Request, query url.Values) {
+	id := listenBrainzKeyID(w, query)
+	if id == "" {
+		return
+	}
+	if err := a.accounts.Store.DeleteListenBrainzKey(r.Context(), a.profile.ID, id); err != nil {
+		unavailable(w)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func listenBrainzKeyID(w http.ResponseWriter, query url.Values) string {
+	id := query.Get("id")
+	if raw, err := hex.DecodeString(id); err != nil || len(raw) != 16 {
+		invalidQuery(w, "A valid API key ID is required.")
+		return ""
+	}
+	return id
 }

@@ -116,7 +116,7 @@ this setup and use local HTTP settings.
    connection across hosts, use Viewer’s HTTPS URL.
 
 2. In Viewer, open **Preferences → Navidrome**, select **Generate API key**,
-   and copy the key before leaving the page.
+   and use the copy button next to the key.
 3. In the listener’s Navidrome **Personal Settings**, enable **Scrobble to
    ListenBrainz**, paste the Viewer key, and save. Repeat for each listener,
    using their own Viewer key.
@@ -126,11 +126,14 @@ this setup and use local HTTP settings.
 
 ![Viewer’s Navidrome preferences showing the ListenBrainz URL and Generate API key button](docs/images/connect-navidrome.webp)
 
-Generating a new key replaces the old one. Update Navidrome after rotating it.
+Generating a key keeps your existing keys active. In **Preferences → Navidrome**,
+use the eye icon to show or hide a key and the trash icon to delete it. Keys
+from older Viewer versions still work and can be deleted here. Generate a new
+key if you need to copy one of those values, then update Navidrome.
 See [Navidrome’s scrobbling guide](https://www.navidrome.org/docs/usage/features/scrobbling/).
 
 <details>
-<summary>Rotate or revoke a key from the server</summary>
+<summary>Rotate or revoke all keys from the server</summary>
 
 ```sh
 docker compose exec -T dashboard /app/dashboard token rotate --account USERNAME
@@ -139,7 +142,8 @@ docker compose exec -T dashboard /app/dashboard token revoke --account USERNAME
 
 For a local Go install, use `go run ./cmd/dashboard` in place of
 `docker compose exec -T dashboard /app/dashboard`. Use the same
-`DATABASE_PATH` as the running server. Rotation prints the new key once.
+`DATABASE_PATH` as the running server. Rotation replaces all keys for the account
+with one new key and prints it.
 
 </details>
 
@@ -257,6 +261,9 @@ Stop Viewer and back up the full Docker data volume or, for a Go install, the
 files at `DATABASE_PATH` and the adjacent `${DATABASE_PATH}.accounts/`
 directory. Start the new version with the same path or volume. Use one Viewer
 process per SQLite data directory.
+
+The accounts directory includes `listenbrainz.key` once an API key has been
+generated. Keep it with your backup so Viewer can reveal and copy your keys.
 
 <details>
 <summary>Upgrade a legacy single-account installation</summary>

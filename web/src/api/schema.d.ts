@@ -82,10 +82,46 @@ export interface paths {
         /** Check whether the signed-in account has an active API key */
         get: operations["getListenBrainzTokenStatus"];
         put?: never;
-        /** Replace the signed-in account’s receiver token */
+        /** Replace the signed-in account’s receiver keys with one new key */
         post: operations["rotateListenBrainzToken"];
-        /** Remove the signed-in account’s receiver token */
+        /** Remove all of the signed-in account’s receiver keys */
         delete: operations["revokeListenBrainzToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/listenbrainz/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the signed-in account’s receiver keys */
+        get: operations["listListenBrainzKeys"];
+        put?: never;
+        /** Generate an additional receiver key for the signed-in account */
+        post: operations["createListenBrainzKey"];
+        /** Delete one receiver key from the signed-in account */
+        delete: operations["deleteListenBrainzKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/listenbrainz/tokens/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the secret for one receiver key owned by the signed-in account */
+        get: operations["revealListenBrainzKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -855,6 +891,13 @@ export interface components {
         ListenBrainzTokenStatus: {
             active: boolean;
         };
+        ListenBrainzKey: {
+            id: string;
+            /** @description Last four characters of a revealable key. */
+            suffix?: string;
+            /** Format: date-time */
+            created_at?: string;
+        };
         ListenBrainzTokenResponse: {
             /** Format: password */
             token: string;
@@ -1264,6 +1307,7 @@ export interface components {
         };
     };
     parameters: {
+        ListenBrainzKeyID: string;
         ProfileUsername: string;
         /** @description Username cursor returned by the previous page. */
         ProfileAfter: string;
@@ -1505,8 +1549,121 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Token revoked. */
+            /** @description Keys revoked. */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listListenBrainzKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Key metadata, newest first. Legacy keys have no suffix or creation date. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListenBrainzKey"][];
+                };
+            };
+            401: components["responses"]["SignInRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    createListenBrainzKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Metadata for the new key. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListenBrainzKey"];
+                };
+            };
+            401: components["responses"]["SignInRequired"];
+            429: components["responses"]["RateLimit"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    deleteListenBrainzKey: {
+        parameters: {
+            query: {
+                id: components["parameters"]["ListenBrainzKeyID"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is absent from the signed-in account. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    revealListenBrainzKey: {
+        parameters: {
+            query: {
+                id: components["parameters"]["ListenBrainzKeyID"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key value. The response is not cached. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListenBrainzTokenResponse"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            /** @description The key was not found in the signed-in account. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The legacy key has no recoverable secret. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Viewer could not read the key. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1611,7 +1768,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Account deleted, sessions and receiver token revoked, and browser cookie cleared. History cleanup follows. */
+            /** @description Account deleted, sessions and receiver keys revoked, and browser cookie cleared. History cleanup follows. */
             204: {
                 headers: {
                     [name: string]: unknown;

@@ -47,7 +47,7 @@ const defaults: Record<string, unknown> = {
   "stats/comparison": example("stats/comparison", "zeroBaseline"),
   "history/status": example("history/status", "saved"),
   "listens": historyPage,
-  "listenbrainz/token": { active: false },
+  "listenbrainz/tokens": [],
   "profiles/visibility": { public: false, sections: [] },
   "artwork/lookup": { albums: {}, artists: {} },
 };
@@ -97,27 +97,32 @@ it("renders contract counts and keeps history visible if a status update fails",
   expect(chart.closest(".daily-activity")?.querySelector(".stack-segment-tip")).toBeNull();
 });
 
-it("opens Preferences from an empty library and manages a key for the signed-in account", async () => {
-  let active = false;
+it("manages multiple hidden API keys in Navidrome Preferences", async () => {
   let generation = 0;
+  const keys = new Map<string, { id: string; suffix: string }>();
   const copied = vi.fn().mockResolvedValue(undefined);
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  const readSecret = vi.fn((id: string) => json({ token: "synthetic-key-" + id }));
+  vi.stubGlobal("confirm", confirm);
   vi.stubGlobal("navigator", Object.assign(Object.create(window.navigator), { clipboard: { writeText: copied } }));
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const path = apiPath(input);
     if (path === "history/status") return json(emptyHistory);
-    if (path === "listenbrainz/token") {
+    if (path.startsWith("listenbrainz/tokens")) {
       expect(new Headers(init?.headers).get("X-Viewer-Account")).toBe(profile.username);
       expect(init?.body).toBeUndefined();
+      const id = new URL(input, "http://localhost").searchParams.get("id")!;
+      if (path.endsWith("/secret")) return readSecret(id);
       if (init?.method === "POST") {
-        active = true;
-        generation++;
-        return json({ token: "synthetic-key-" + generation }, 201);
+        const key = { id: String(++generation), suffix: "key" + generation };
+        keys.set(key.id, key);
+        return json(key, 201);
       }
       if (init?.method === "DELETE") {
-        active = false;
+        keys.delete(id);
         return new Response(null, { status: 204 });
       }
-      return json({ active });
+      return json([...keys.values()].reverse());
     }
     return json(defaults[path]);
   }));
@@ -126,21 +131,37 @@ it("opens Preferences from an empty library and manages a key for the signed-in 
   fireEvent.click(screen.getByRole("link", { name: "Open Preferences" }));
   const panel = within(await screen.findByRole("region", { name: "Navidrome" }));
   expect(panel.getByLabelText("ListenBrainz base URL")).toHaveProperty("value", settings.listenbrainz_url);
-  fireEvent.click(await panel.findByRole("button", { name: "Generate API key" }));
-  expect(await panel.findByLabelText("New API key", { exact: false })).toHaveProperty("value", "synthetic-key-1");
-  fireEvent.click(panel.getByRole("button", { name: "Copy API key" }));
-  await waitFor(() => expect(copied).toHaveBeenCalledWith("synthetic-key-1"));
-  fireEvent.click(panel.getByRole("button", { name: "Generate new API key" }));
-  await waitFor(() => expect(panel.getByLabelText("New API key", { exact: false })).toHaveProperty("value", "synthetic-key-2"));
+  await panel.findByText("You haven’t generated any API keys yet.");
+  fireEvent.click(panel.getByRole("button", { name: "Generate API key" }));
+  expect(await panel.findByLabelText("API key ending in key1")).toHaveProperty("value", "••••••••••••key1");
+  fireEvent.click(panel.getByRole("button", { name: "Generate API key" }));
+  const second = await panel.findByLabelText<HTMLInputElement>("API key ending in key2");
+  expect(panel.getAllByRole("listitem")).toHaveLength(2);
+  expect(readSecret).not.toHaveBeenCalled();
 
-  location.hash = "#overview";
-  await screen.findByRole("heading", { name: "No listens yet" });
-  location.hash = "#settings?section=navidrome";
+  fireEvent.click(panel.getByRole("button", { name: "Copy API key ending in key2" }));
+  expect(await panel.findByText("API key copied.")).toBeTruthy();
+  expect(copied).toHaveBeenCalledWith("synthetic-key-2");
+  expect(second.value).toBe("••••••••••••key2");
+  fireEvent.click(panel.getByRole("button", { name: "Show API key ending in key2" }));
+  await waitFor(() => expect(second.value).toBe("synthetic-key-2"));
+  fireEvent.click(panel.getByRole("button", { name: "Hide API key ending in key2" }));
+  expect(second.value).toBe("••••••••••••key2");
+  fireEvent.click(panel.getByRole("button", { name: "Show API key ending in key2" }));
+  await waitFor(() => expect(second.value).toBe("synthetic-key-2"));
+
+  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  await waitFor(() => expect(screen.queryByLabelText("API key ending in key2")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Navidrome" }));
   const reopened = within(await screen.findByRole("region", { name: "Navidrome" }));
-  fireEvent.click(await reopened.findByRole("button", { name: "Revoke API key" }));
-  expect(await reopened.findByText("API key revoked.")).toBeTruthy();
-  expect(reopened.queryByLabelText("New API key", { exact: false })).toBeNull();
-  expect(reopened.getByRole("button", { name: "Generate API key" })).toBeTruthy();
+  expect(await reopened.findByLabelText("API key ending in key2")).toHaveProperty("value", "••••••••••••key2");
+  const remove = reopened.getByRole("button", { name: "Delete API key ending in key2" });
+  fireEvent.click(remove);
+  expect(reopened.getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.click(remove);
+  expect(await reopened.findByText("API key deleted.")).toBeTruthy();
+  expect(reopened.queryByLabelText("API key ending in key2")).toBeNull();
+  expect(reopened.getByLabelText("API key ending in key1")).toBeTruthy();
   expect(Object.values(localStorage).join(" ")).not.toContain("synthetic-key");
 });
 
@@ -267,8 +288,8 @@ it("keeps Viewer behind sign-in and opens Preferences after registration", async
         return json(settings);
       case "history/status":
         return json(emptyHistory);
-      case "listenbrainz/token":
-        return json({ active: false });
+      case "listenbrainz/tokens":
+        return json([]);
       case "profiles/visibility":
         return json(defaults["profiles/visibility"]);
       case "auth/logout":
