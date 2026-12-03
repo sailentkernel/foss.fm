@@ -13,13 +13,16 @@ export function useHistory(query: Record<string, string> | null, limit: number, 
   useEffect(() => {
     if (!key) return;
     const abort = new AbortController();
-    const timer = setTimeout(() => {
-      get<History>("listens", { ...JSON.parse(key), limit }, abort.signal).then((page) => {
+    const filter = JSON.parse(key);
+    const load = () => {
+      get<History>("listens", { ...filter, limit }, abort.signal).then((page) => {
         if (!abort.signal.aborted) setResult({ key, page });
       }).catch((err: Error) => {
         if (!abort.signal.aborted) setResult((current) => ({ key, page: current.key === key ? current.page : undefined, error: err.message }));
       });
-    }, 180);
+    };
+    const timer = filter.q ? setTimeout(load, 180) : undefined;
+    if (!filter.q) load();
     return () => {
       clearTimeout(timer);
       abort.abort();

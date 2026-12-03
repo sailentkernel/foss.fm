@@ -237,23 +237,29 @@ func (a *Accounts) artworkTurn(job accounts.Job) {
 	}
 	defer release()
 	source, unpin := v.Active()
-	online, queue := source.Settings.OnlineArtwork, source.Artwork
+	queue, db := source.Artwork, source.DB
 	unpin()
-	if !online {
-		return
-	}
 	schedule(30 * time.Second)
 	for range 3 {
+		settings, err := a.Store.Settings(ctx)
+		if err != nil || !settings.OnlineArtwork || settings.BackgroundPaused {
+			return
+		}
 		worked, err := queue.Step(ctx)
 		if err != nil {
 			a.logBackgroundError(ctx, job, "artwork")
 			return
 		}
 		if !worked {
-			return
+			break
 		}
 	}
-	schedule(2 * time.Second)
+	if due, err := db.ArtworkDue(ctx); err == nil {
+		next = due
+		if due != nil && *due <= time.Now().Unix() {
+			schedule(2 * time.Second)
+		}
+	}
 }
 
 func (a *Accounts) logBackgroundError(ctx context.Context, job accounts.Job, detail string) {

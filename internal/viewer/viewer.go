@@ -125,9 +125,11 @@ func (v *Viewer) Active() (*Source, func()) {
 	return &v.source, v.mu.RUnlock
 }
 
-func (v *Viewer) SaveSettings(ctx context.Context, settings store.LocalSettings) error {
+func (v *Viewer) SaveTimezone(ctx context.Context, zone string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	settings := v.source.Settings
+	settings.Timezone = zone
 	if err := v.source.DB.SaveLocalSettings(ctx, settings); err != nil {
 		return err
 	}

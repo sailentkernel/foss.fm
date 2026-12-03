@@ -16,6 +16,7 @@ export function useArtwork(sourceID: string, online: boolean, albumIDs: string[]
     if (!ids.length && !names.length) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let lastBatch = "";
     async function load() {
       try {
         const groups = Array.from({ length: Math.max(Math.ceil(ids.length / 100), Math.ceil(names.length / 50)) }, (_, index) => ({
@@ -30,10 +31,14 @@ export function useArtwork(sourceID: string, online: boolean, albumIDs: string[]
           albums: Object.assign(Object.create(null), ...results.map((part) => part.albums)),
           artists: Object.assign(Object.create(null), ...results.map((part) => part.artists)),
         };
-        setBatch(next);
-        const waiting = [...Object.values(next.albums), ...Object.values(next.artists)];
-        if (online && waiting.some((item) => item.state === "pending" || item.state === "retrying"))
-          timer = setTimeout(load, 4000);
+        const serialized = JSON.stringify(next);
+        if (serialized !== lastBatch) {
+          lastBatch = serialized;
+          setBatch(next);
+        }
+        const items = [...Object.values(next.albums), ...Object.values(next.artists)];
+        if (items.some(item => item.state === "pending")) timer = setTimeout(load, 4000);
+        else if (items.some(item => item.state === "retrying")) timer = setTimeout(load, 30000);
       } catch {
         if (!controller.signal.aborted) timer = setTimeout(load, 15000);
       }

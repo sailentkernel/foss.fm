@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import {
   artists,
+  dailyTopArtists,
   segments,
   topAlbum,
   duration,
@@ -22,6 +23,13 @@ const rows = raw.map((r, i) => ({
   ...r,
   id: String(i).padStart(64, "0") + ".1",
 }));
+function collection(items: Listen[], next_cursor: string | null) {
+  return {
+    tracks: items.map(row => [row.title, row.artists, row.album, row.album_artists ?? [], row.release_mbid ?? ""]),
+    plays: items.map((row, i) => [row.id, Date.parse(row.played_at) / 1000, i, row.duration_seconds, row.track_length_seconds ?? null]),
+    next_cursor,
+  };
+}
 afterEach(() => vi.unstubAllGlobals());
 describe("documented shared listening fixture", () => {
   it("keeps full collaboration credits but partitions bars without double counting", () => {
@@ -68,21 +76,13 @@ describe("real API client", () => {
       .fn()
       .mockResolvedValueOnce(
         new Response(
-          JSON.stringify({
-            items: rows.slice(0, 2),
-            next_cursor: "next",
-            coverage: {},
-          }),
+          JSON.stringify(collection(rows.slice(0, 2), "next")),
           { headers: { "content-type": "application/json" } },
         ),
       )
       .mockResolvedValueOnce(
         new Response(
-          JSON.stringify({
-            items: rows.slice(2),
-            next_cursor: null,
-            coverage: {},
-          }),
+          JSON.stringify(collection(rows.slice(2), null)),
           { headers: { "content-type": "application/json" } },
         ),
       );
@@ -97,14 +97,14 @@ describe("real API client", () => {
     ).toHaveLength(5);
     expect(String(f.mock.calls[1][0])).toContain("cursor=next");
     expect(String(f.mock.calls[1][0])).toContain("start_date=2026-02-11");
-    expect(String(f.mock.calls[0][0])).toMatch(/^\/api\/v1\/listens\?/);
+    expect(String(f.mock.calls[0][0])).toMatch(/^\/api\/v1\/listens\/collection\?/);
   });
   it("rejects repeated cursors instead of hanging or pretending history is complete", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
         async () =>
-          new Response(JSON.stringify({ items: [], next_cursor: "repeat" }), {
+          new Response(JSON.stringify(collection([], "repeat")), {
             headers: { "content-type": "application/json" },
           }),
       ),
@@ -159,4 +159,15 @@ it("puts genuine remaining artists in Others while preserving collaboration tota
   expect(bars.at(-1)?.name).toBe("Others");
   expect(bars.at(-1)?.count).toBe(1);
   expect(bars.reduce((n, s) => n + s.count, 0)).toBe(7);
+});
+
+
+it("chooses three artists separately for each day and groups that day’s remaining plays", () => {
+  const listens = (names: string[]) => names.map((name, i) => ({ ...rows[0], id: String(i), artists: [name] }));
+  const first = listens(["A", "A", "A", "B", "B", "C", "D"]);
+  const second = listens(["D", "D", "E", "E", "F", "A"]);
+  expect(dailyTopArtists(first)).toEqual(["A", "B", "C"]);
+  expect(dailyTopArtists(second)).toEqual(["D", "E", "A"]);
+  expect(segments(first).at(-1)).toMatchObject({ name: "Others", count: 1 });
+  expect(segments(second).at(-1)).toMatchObject({ name: "Others", count: 1 });
 });

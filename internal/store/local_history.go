@@ -196,7 +196,7 @@ func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) e
 	if err := tx.QueryRowContext(ctx, "PRAGMA legacy_history.user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 1 || version > 7 {
+	if version < 1 || version > 8 {
 		return fmt.Errorf("unsupported archive schema version %d", version)
 	}
 	fields := "id, played_at_epoch, title, artists_json, album, duration_seconds"
@@ -233,8 +233,12 @@ type HistoryStatus struct {
 	LastWriteAt *int64
 }
 
-func (s *Store) LoadHistoryStatus(ctx context.Context) (status HistoryStatus, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT covered_from, covered_to, commit_revision, last_success_at FROM sync_checkpoint WHERE id = 1").
+func (s *Store) LoadHistoryStatus(ctx context.Context) (HistoryStatus, error) {
+	return readHistoryStatus(ctx, s.db)
+}
+
+func readHistoryStatus(ctx context.Context, db rowReader) (status HistoryStatus, err error) {
+	err = db.QueryRowContext(ctx, "SELECT covered_from, covered_to, commit_revision, last_success_at FROM sync_checkpoint WHERE id = 1").
 		Scan(&status.Coverage.From, &status.Coverage.To, &status.Revision, &status.LastWriteAt)
 	return
 }

@@ -434,6 +434,10 @@ paths:
         - ViewerSession: []
       parameters:
         - $ref: '#/components/parameters/ProfileUsername'
+        - name: view
+          in: query
+          schema: {type: string, enum: [profile, listening]}
+          description: Request profile metadata first, or include listening data shared by the profile owner.
       responses:
         '200':
           description: Shared fields and, for another signed-in listener, their relationship to this account.
@@ -810,6 +814,134 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/listens/collection:
+    get:
+      operationId: readListenCollection
+      summary: Read a compact batch for listening analytics
+      description: Requires both dates. Each play references a track in the same response by zero-based index.
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - $ref: '#/components/parameters/Cursor'
+        - name: mode
+          in: query
+          schema: {type: string, enum: [references]}
+          description: Return up to 24,000 plays with one artwork reference per track. The default returns up to 12,000 plays with individual IDs.
+      responses:
+        '200':
+          description: A batch of track metadata and plays in descending playback order.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListenCollection'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/library/profile:
+    get:
+      operationId: readMusicProfile
+      summary: Summarize listening for an artist, album, or track
+      description: First play and album membership are lifetime values. Play counts, listening time, track rankings, and recent plays follow the selected date range.
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - name: artist
+          in: query
+          description: Exact credited artist name.
+          schema: {type: string}
+        - name: album
+          in: query
+          description: JSON array containing a release MBID or the exact album title and canonical album credits.
+          schema: {type: string}
+        - name: track
+          in: query
+          description: JSON tuple containing the exact track title and canonical track credits.
+          schema: {type: string}
+        - name: album_offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: Summary and one page of albums with artwork references.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MusicProfile'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/library/albums:
+    get:
+      operationId: browseAlbums
+      summary: Browse ranked albums in an imported date range
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - name: sort
+          in: query
+          schema: {type: string, enum: [plays, recent, top], default: plays}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 24}
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: A page of albums matching the date range.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CatalogAlbums'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/library/artists:
+    get:
+      operationId: browseArtists
+      summary: Browse ranked artists in an imported date range
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - name: sort
+          in: query
+          schema: {type: string, enum: [plays, seconds, recent], default: plays}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 24}
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: covers
+          in: query
+          schema: {type: boolean, default: false}
+          description: Include the most-played album for each artist on this page.
+        - name: positive_only
+          in: query
+          schema: {type: boolean, default: false}
+          description: Only include artists with a positive value for the selected metric.
+      responses:
+        '200':
+          description: A page of artists matching the date range.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CatalogArtists'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
   /api/v1/library/search:
     get:
       operationId: searchLibrary
@@ -1131,7 +1263,7 @@ paths:
                 $ref: '#/components/schemas/Settings'
     put:
       operationId: saveSettings
-      summary: Save timezone and online artwork preferences
+      summary: Save the display timezone
       requestBody:
         required: true
         content:
@@ -1529,6 +1661,7 @@ components:
       additionalProperties: false
       required: [username, connections]
       properties:
+        has_listening: {type: boolean, description: Whether the profile shares listening statistics.}
         username: {type: string}
         bio: {type: string}
         avatar_version: {type: integer, minimum: 0}
@@ -1658,10 +1791,11 @@ components:
     ServerSettings:
       type: object
       additionalProperties: false
-      required: [registration_open, background_paused]
+      required: [registration_open, background_paused, online_artwork]
       properties:
         registration_open: {type: boolean}
         background_paused: {type: boolean}
+        online_artwork: {type: boolean, description: Allow online artwork lookups for the instance.}
     ListenBrainzTokenStatus:
       type: object
       required: [active]
@@ -1682,7 +1816,8 @@ components:
           description: The display timezone as UTC, an IANA name, or ±HH:MM.
         online_artwork:
           type: boolean
-          description: Allow server-side lookup of artist names, album titles and credits, and public identifiers.
+          deprecated: true
+          description: Accepted for older clients. Administrators control online artwork through server settings.
     Settings:
       type: object
       additionalProperties: false
@@ -1933,6 +2068,101 @@ components:
                 $ref: '#/components/schemas/ArtistCredits'
               release_mbid: {type: string, format: uuid}
               plays: {type: integer, format: int64, minimum: 1}
+    ListenCollection:
+      type: object
+      required: [tracks, plays, next_cursor]
+      properties:
+        tracks:
+          type: array
+          items:
+            type: array
+            minItems: 5
+            maxItems: 6
+            items: {}
+            description: Title, track credits, album (or null), album credits, release MBID (or empty string), and optional artwork listen ID.
+        plays:
+          type: array
+          items:
+            type: array
+            minItems: 5
+            maxItems: 5
+            items: {}
+            description: Listen ID (null in references mode), UNIX playback seconds, track index, measured duration in seconds (or null), and track length in seconds (or null).
+        next_cursor: {type: string, nullable: true}
+    AlbumSummary:
+      type: object
+      required: [key, listen_id, title, artists, plays]
+      properties:
+        key: {type: string}
+        listen_id: {type: string}
+        title: {type: string}
+        artists: {$ref: '#/components/schemas/ArtistCredits'}
+        release_mbid: {type: string, format: uuid}
+        plays: {type: integer, minimum: 0}
+    CatalogAlbums:
+      type: object
+      required: [items, next_offset, data_revision]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/AlbumSummary'}
+        next_offset: {type: integer, nullable: true}
+        data_revision: {type: integer, format: int64, minimum: 0}
+    CatalogArtist:
+      type: object
+      required: [name, plays, tracks, seconds, known, estimated, recent]
+      properties:
+        name: {type: string}
+        plays: {type: integer, minimum: 1}
+        tracks: {type: integer, minimum: 1}
+        seconds: {type: integer, minimum: 0}
+        known: {type: integer, minimum: 0}
+        estimated: {type: integer, minimum: 0}
+        recent: {type: string, format: date-time}
+        cover: {$ref: '#/components/schemas/AlbumSummary'}
+    CatalogArtists:
+      type: object
+      required: [items, next_offset, count, total_count, total, data_revision]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/CatalogArtist'}
+        next_offset: {type: integer, nullable: true}
+        data_revision: {type: integer, format: int64, minimum: 0}
+        count: {type: integer, minimum: 0, description: Artists eligible for ranking before pagination.}
+        total_count: {type: integer, minimum: 0, description: All artists in the selected date range.}
+        total: {type: integer, minimum: 0, description: Total credited plays or seconds across artists in the range.}
+    MusicProfile:
+      type: object
+      required: [first_played, plays, seconds, known, estimated, album_count, albums, tracks, recent, latest]
+      properties:
+        first_played: {type: string, format: date-time, nullable: true}
+        plays: {type: integer, minimum: 0}
+        seconds: {type: integer, minimum: 0}
+        known: {type: integer, minimum: 0}
+        estimated: {type: integer, minimum: 0}
+        album_count: {type: integer, minimum: 0}
+        albums:
+          type: array
+          maxItems: 24
+          items: {$ref: '#/components/schemas/AlbumSummary'}
+        tracks:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [row, plays]
+            properties:
+              row: {$ref: '#/components/schemas/Listen'}
+              plays: {type: integer, minimum: 1}
+        recent:
+          type: array
+          maxItems: 5
+          items: {$ref: '#/components/schemas/Listen'}
+        latest:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Listen'
     Activity:
       type: object
       additionalProperties: false

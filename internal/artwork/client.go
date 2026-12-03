@@ -28,7 +28,10 @@ const (
 	MaxImage    = 2 << 20
 )
 
-var errUnavailable = errors.New("artwork provider unavailable")
+var (
+	errUnavailable = errors.New("artwork provider unavailable")
+	errThumbnail   = errors.New("artwork thumbnail is missing or too large")
+)
 
 type providerError struct{ retryAfter time.Duration }
 
@@ -132,6 +135,9 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusNotFound, http.StatusGone:
+		if host == "coverartarchive.org" && resp.Request != nil && resp.Request.URL.Hostname() != host {
+			return nil, errThumbnail
+		}
 		return nil, nil
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
 		delay := max(time.Minute, retryAfter(resp.Header.Get("Retry-After")))
@@ -144,6 +150,9 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 		return nil, errUnavailable
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if limit == MaxImage && int64(len(data)) > limit {
+		return nil, errThumbnail
+	}
 	if err != nil || int64(len(data)) > limit || len(data) == 0 {
 		return nil, errUnavailable
 	}

@@ -22,6 +22,8 @@ type Store struct {
 	path     string
 	capacity int
 	writeMu  sync.Mutex
+	sharedMu sync.Mutex
+	shared   sharedSummary
 }
 
 func init() {

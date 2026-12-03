@@ -146,6 +146,7 @@ export function PublicProfilePage({ username, viewer, params, zone = "UTC" }: { 
   const [profile, setProfile] = useState<PublicProfile>();
   const [status, setStatus] = useState<"loading" | "unavailable" | "failed" | "ready">("loading");
   const [attempt, setAttempt] = useState(0);
+  const [listeningStatus, setListeningStatus] = useState<"loading" | "failed" | "ready">("ready");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [networkRevision, setNetworkRevision] = useState(0);
@@ -153,10 +154,27 @@ export function PublicProfilePage({ username, viewer, params, zone = "UTC" }: { 
   useEffect(() => {
     const controller = new AbortController();
     setStatus("loading");
-    get<PublicProfile>("profiles/view", { username }, controller.signal).then(result => {
+    get<PublicProfile>("profiles/view", { username, view: "profile" }, controller.signal).then(result => {
       if (!controller.signal.aborted) {
         setProfile(result);
         setStatus("ready");
+        setListeningStatus(result.has_listening ? "loading" : "ready");
+        if (result.has_listening) {
+          void get<PublicProfile>("profiles/view", { username, view: "listening" }, controller.signal).then(listening => {
+            if (controller.signal.aborted) return;
+            setProfile(current => current && {
+              ...current, overview: listening.overview, top_artists: listening.top_artists, top_albums: listening.top_albums,
+              top_tracks: listening.top_tracks, recent_listens: listening.recent_listens, activity: listening.activity,
+            });
+            setListeningStatus("ready");
+          }).catch(error => {
+            if (controller.signal.aborted) return;
+            if (error instanceof APIError && error.status === 404) {
+              setProfile(undefined);
+              setStatus("unavailable");
+            } else setListeningStatus("failed");
+          });
+        }
       }
     }).catch(error => {
       if (!controller.signal.aborted) {
@@ -228,6 +246,9 @@ export function PublicProfilePage({ username, viewer, params, zone = "UTC" }: { 
         <h2 id="public-connections">{connectionLabels[selected]}</h2>
         <ProfileList key={`${selected}:${networkRevision}`} username={profile.username} kind={selected} />
       </section>}
+      {listeningStatus === "loading" && <p role="status">Loading listening statistics…</p>}
+      {listeningStatus === "failed" && <p role="alert">Couldn’t load listening statistics. <button type="button" className="text-link"
+        onClick={() => setAttempt(value => value + 1)}>Retry</button></p>}
       <SharedStats profile={profile} zone={zone} />
     </div>
   </>;

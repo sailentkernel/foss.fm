@@ -47,6 +47,9 @@ var activityRetentionSchema string
 //go:embed 007_ldap.sql
 var ldapSchema string
 
+//go:embed 008_online_artwork.sql
+var artworkSchema string
+
 const SessionLifetime = 30 * 24 * time.Hour
 const passwordIterations = 600_000
 
@@ -148,7 +151,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, ldapSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 7:
+		if _, err := tx.ExecContext(ctx, artworkSchema); err != nil {
+			return err
+		}
+	case 8:
 	default:
 		return fmt.Errorf("unsupported account schema version %d", version)
 	}

@@ -29,6 +29,9 @@ export class APIError extends Error {
   }
 }
 
+export type AlbumSummary = components["schemas"]["AlbumSummary"];
+export type CatalogAlbums = components["schemas"]["CatalogAlbums"];
+export type CatalogArtists = components["schemas"]["CatalogArtists"];
 export type LibraryPage = components["schemas"]["LibraryPage"];
 export type Velocity = components["schemas"]["Velocity"];
 export type Listen = components["schemas"]["Listen"];
@@ -123,28 +126,40 @@ async function json<T>(response: Response): Promise<T> {
     throw new APIError(body?.error?.message || "The dashboard request failed.", response.status);
   return body as T;
 }
+export type MusicProfile = components["schemas"]["MusicProfile"];
+
+type CollectionPage = {
+  tracks: [title: string, artists: string[], album: string | null, albumArtists: string[], releaseMBID: string, artworkReference?: string][];
+  plays: [id: string | null, epoch: number, track: number, duration: number | null, length: number | null][];
+  next_cursor: string | null;
+};
+
 export async function allListens(
-  filters: Filters | Record<string, string>,
+  filters: Record<string, string>,
   signal: AbortSignal,
   progress?: (count: number) => void,
 ): Promise<Listen[]> {
-  const items = new Map<string, Listen>(),
-    cursors = new Set<string>();
+  const items: Listen[] = [];
+  const cursors = new Set<string>();
   let cursor: string | null = null;
   do {
-    const page: History = await get<History>(
-      "listens",
-      { ...filters, limit: 100, ...(cursor ? { cursor } : {}) },
+    const page: CollectionPage = await get<CollectionPage>(
+      "listens/collection",
+      { ...filters, ...(cursor ? { cursor } : {}) },
       signal,
     );
-    for (const item of page.items) items.set(item.id, item);
-    progress?.(items.size);
+    for (const [id, epoch, track, duration, length] of page.plays) {
+      const [title, artists, album, albumArtists, releaseMBID, artworkReference] = page.tracks[track];
+      items.push({
+        id: id ?? artworkReference!, played_at: new Date(epoch * 1000).toISOString(), title, artists, album, duration_seconds: duration,
+        album_artists: albumArtists.length ? albumArtists : undefined, release_mbid: releaseMBID || undefined,
+        track_length_seconds: length ?? undefined,
+      });
+    }
+    progress?.(items.length);
     cursor = page.next_cursor;
-    if (cursor && cursors.has(cursor))
-      throw new Error(
-        "History pagination repeated a cursor. Retry the request.",
-      );
+    if (cursor && cursors.has(cursor)) throw new Error("History pagination repeated a cursor. Retry the request.");
     if (cursor) cursors.add(cursor);
   } while (cursor);
-  return [...items.values()];
+  return items;
 }

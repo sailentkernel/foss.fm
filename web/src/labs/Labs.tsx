@@ -1,32 +1,22 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { Activity, Listen } from "../api/client";
-import { artistColor, artists, calendarLabel, coverageLabels, label, localDay, playCount, shift } from "../model";
-import { albums, albumURL, artistURL, datesBetween, observedStreak, contrast, mix } from "./model";
+import { artistColor, dailyTopArtists, calendarLabel, coverageLabels, label, localDay, playCount, shift } from "../model";
+import { albumURL, artistURL, datesBetween, observedStreak, contrast, mix } from "./model";
 import type { Album, LabColors } from "./model";
 import { CoverageKey, EmptyState, fmt } from "../components/Listening";
 import { StudioMode } from "../components/Preferences";
 import { Icon } from "../components/Shell";
 import type { IconName } from "../components/Shell";
 import { ExperimentPreview, previewData } from "./ExperimentPreview";
+import { labDefinitions } from "./preferences";
 import { FlameGallery, StreakFlame, flameStageFor, streakDays } from "./StreakFlame";
-import { exportQuilt } from "./quilt-export";
 import "./labs.css";
-export const labDefinitions: Record<string, {
-    name: string;
-    description: string;
-}> = {
-    activity: { name: "Activity history", description: "See your listening habits, one day at a time." },
-    quilt: { name: "Album quilt", description: "Arrange album covers and export a PNG." },
-    velocity: { name: "Artist velocity", description: "Compare cumulative artist plays." },
-    pixels: { name: "Listening grid", description: "Daily plays and artist breakdowns." },
-    bubbles: { name: "Artist bubbles", description: "Compare artists by share of plays or listening time." },
-    wall: { name: "Artist wall", description: "Rank artists and choose how their artwork is displayed." },
-    atlas: { name: "Artist map", description: "Explore genre clusters and shared artist credits." },
-};
+type AlbumTile = Pick<Album, "key" | "title" | "credits" | "reference">;
 type Props = {
     experiment: string;
     rows: Listen[];
+    records: AlbumTile[];
     loaded: boolean;
     range: {
         start_date: string;
@@ -37,7 +27,7 @@ type Props = {
     activityMonths: number;
     onActivityMonths: (value: number) => void;
     onDay: (day: string) => void;
-    art: (album: Album, large?: boolean) => ReactNode;
+    art: (album: AlbumTile, large?: boolean) => ReactNode;
     wallPreview: ReactNode;
     wallPreviewCredits: ReactNode;
     velocityPreviewRange: string;
@@ -48,23 +38,24 @@ type Props = {
     velocity: ReactNode;
     month: string;
     onMonthChange: (month: string) => void;
-    onAlbumSelection: (ids: string[]) => void;
+    quiltOrder: "plays" | "recent";
+    onQuiltOrder: (order: "plays" | "recent") => void;
     error?: ReactNode;
 };
-export function Labs(props: Props) {
+export default function Labs(props: Props) {
     const { experiment, loaded } = props;
     if (!experiment) return <LabGallery {...props} />;
     return <><div className="lab-toolbar"><a className="lab-back" href="#labs"><Icon name="left"/>All Labs</a><label className="lab-jump"><span className="screen-reader">Choose an experiment</span><select aria-label="Choose an experiment" value={experiment} onChange={e => { location.hash = "labs/" + e.target.value; }}>{Object.entries(labDefinitions).map(([key, lab]) => <option key={key} value={key}>{lab.name}</option>)}</select></label></div>
-    {props.error ? props.error : experiment === "atlas" ? props.artistMap : experiment === "velocity" ? props.velocity : !loaded ? <p role="status" className="notice">Loading imported history for this experiment…</p> : experiment === "quilt" ? <Quilt {...props}/> : experiment === "activity" ? <ActivityHistory {...props}/> : experiment === "pixels" ? <PixelGrid {...props}/> : experiment === "bubbles" ? props.bubbles : props.wall}
+    {props.error ? props.error : experiment === "atlas" ? props.artistMap : experiment === "velocity" ? props.velocity : experiment === "wall" ? props.wall
+      : experiment === "bubbles" ? props.bubbles : experiment === "quilt" ? <Quilt {...props}/> : !loaded ? <p role="status" className="notice">Loading imported history for this experiment…</p> : experiment === "activity" ? <ActivityHistory {...props}/> : <PixelGrid {...props}/>}
   </>;
 }
 const previewIcons: Record<string, IconName> = {
     activity: "history", velocity: "overview", pixels: "calendar", bubbles: "artists", wall: "artists", atlas: "atlas",
 };
 
-function LabGallery({ rows, zone, loaded, range, art, wallPreview, wallPreviewCredits, velocityPreviewRange, month }: Props) {
+function LabGallery({ rows, records, zone, loaded, range, art, wallPreview, wallPreviewCredits, velocityPreviewRange, month }: Props) {
     const studio = useContext(StudioMode);
-    const records = useMemo(() => studio ? [] : albums(rows).slice(0, 6), [studio, rows]);
     const previews = useMemo(() => studio ? null : previewData(rows, zone), [studio, rows, zone]);
     if (studio) {
         const descriptions: Record<string, string> = {
@@ -125,19 +116,14 @@ function LabGallery({ rows, zone, loaded, range, art, wallPreview, wallPreviewCr
         </section>
     </>;
 }
-function Quilt({ rows, range, art, prefs, onAlbumSelection }: Props) {
+function Quilt({ records, range, art, prefs, loaded, quiltOrder, onQuiltOrder }: Props) {
     const studio = useContext(StudioMode);
-    const [title, setTitle] = useState("On repeat"), [layout, setLayout] = useState("3x2"), [labels, setLabels] = useState(true), [order, setOrder] = useState("plays"), [gap, setGap] = useState(12), [paper, setPaper] = useState(""), [status, setStatus] = useState(""), [busy, setBusy] = useState(false);
+    const [title, setTitle] = useState("On repeat"), [layout, setLayout] = useState("3x2"), [labels, setLabels] = useState(true), [gap, setGap] = useState(12), [paper, setPaper] = useState(""), [status, setStatus] = useState(""), [busy, setBusy] = useState(false);
     const preview = useRef<HTMLDivElement>(null), [columns, count] = layout.split("x").map(Number);
-    const list = albums(rows);
-    if (order === "recent")
-        list.sort((a, b) => b.rows.map(r => r.played_at).sort().at(-1)!.localeCompare(a.rows.map(r => r.played_at).sort().at(-1)!));
-    const selected = list.slice(0, columns * count);
+    const selected = records.slice(0, columns * count);
     const background = paper || prefs.bg;
     const ink = contrast(background, prefs.ink) >= 4.5 ? prefs.ink : contrast(background, "#000000") >= 4.5 ? "#000000" : "#ffffff";
     const showLabels = studio || labels;
-    const selection = JSON.stringify(studio ? [] : selected.map(album => album.reference));
-    useEffect(() => { onAlbumSelection(JSON.parse(selection)); }, [selection, onAlbumSelection]);
     async function download() {
         setBusy(true);
         setStatus("Preparing image…");
@@ -145,6 +131,7 @@ function Quilt({ rows, range, art, prefs, onAlbumSelection }: Props) {
             const host = preview.current;
             if (!host)
                 return;
+            const { exportQuilt } = await import("./quilt-export");
             const blob = await exportQuilt(host);
             if (!host.isConnected)
                 return;
@@ -162,7 +149,6 @@ function Quilt({ rows, range, art, prefs, onAlbumSelection }: Props) {
             setBusy(false);
         }
     }
-    if (!selected.length) return <EmptyState title="No imported albums in this period"><p>Choose another timeframe.</p></EmptyState>;
     return <div className="quilt-editor">
         <form className="quilt-control-panel" onSubmit={e => e.preventDefault()}>
             <h2>Quilt settings</h2>
@@ -172,7 +158,7 @@ function Quilt({ rows, range, art, prefs, onAlbumSelection }: Props) {
                 {["2x2", "3x2", "2x3"].map(value => <button type="button" key={value} aria-pressed={layout === value}
                     onClick={() => setLayout(value)}>{value.replace("x", " × ")}</button>)}
             </fieldset>
-            <label className="lab-field">Albums<select value={order} onChange={e => setOrder(e.target.value)}>
+            <label className="lab-field">Albums<select value={quiltOrder} onChange={e => onQuiltOrder(e.target.value as Props["quiltOrder"])}>
                 <option value="plays">Most played</option><option value="recent">Most recent</option>
             </select></label>
             <label className="lab-field">Spacing<input type="range" min="0" max="24" value={gap} onChange={e => setGap(Number(e.target.value))} /></label>
@@ -180,13 +166,15 @@ function Quilt({ rows, range, art, prefs, onAlbumSelection }: Props) {
             {!studio && <label className="lab-checkbox"><input type="checkbox" checked={labels}
                 onChange={e => setLabels(e.target.checked)} />Show album names</label>}
             <div className="quilt-download">
-                <button className="settings-button primary" type="button" disabled={busy} onClick={() => void download()}>{busy ? "Preparing…" : "Download PNG"}</button>
+                <button className="settings-button primary" type="button" disabled={busy || !selected.length} onClick={() => void download()}>{busy ? "Preparing…" : "Download PNG"}</button>
                 <p role="status">{status}</p>
             </div>
         </form>
         <section className="quilt-workspace lab-panel" aria-label="Quilt preview">
             <div className="canvas-toolbar"><span>Print preview</span><span>{selected.length} albums</span></div>
-            <div className="quilt-stage">
+            {!loaded ? <p className="notice" role="status">Loading albums…</p> : !selected.length ?
+              <EmptyState title="No imported albums in this period"><p>Choose another timeframe.</p></EmptyState> :
+              <div className="quilt-stage">
                 <div ref={preview} className="quilt-poster" style={{ background, color: ink, "--poster-gap": gap + "px" } as CSSProperties}>
                     <header className="quilt-poster-heading"><h2>{title || "On repeat"}</h2><p>{label(range.start_date)} – {label(shift(range.end_date, -1))}</p></header>
                     <div className="quilt-records" style={{ "--quilt-columns": columns } as CSSProperties}>
@@ -197,7 +185,7 @@ function Quilt({ rows, range, art, prefs, onAlbumSelection }: Props) {
                     </div>
                     <footer className="quilt-poster-footer"><span>Viewer</span><span>{selected.length} albums</span></footer>
                 </div>
-            </div>
+              </div>}
         </section>
     </div>;
 }
@@ -304,15 +292,18 @@ function PixelGrid({ rows, activity, zone, onDay, range, prefs, month, onMonthCh
     const start = range.start_date;
     const dates = datesBetween(start, range.end_date);
     const offset = (new Date(start + "T12:00:00Z").getUTCDay() + 6) % 7;
-    const byDay = new Map<string, Listen[]>();
-    for (const row of rows) {
-      const day = localDay(row.played_at, zone);
-      const items = byDay.get(day) ?? [];
-      items.push(row);
-      byDay.set(day, items);
-    }
+    const byDay = useMemo(() => {
+      const groups = new Map<string, Listen[]>();
+      for (const row of rows) {
+        const day = localDay(row.played_at, zone);
+        const items = groups.get(day) ?? [];
+        items.push(row);
+        groups.set(day, items);
+      }
+      return new Map([...groups].map(([day, items]) => [day, { plays: items.length, artist: dailyTopArtists(items)[0] }]));
+    }, [rows, zone]);
     const coverage = new Map(activity?.days.map(day => [day.date, day.scan_status]));
-    const max = Math.max(1, ...Array.from(byDay.values(), items => items.length));
+    const max = Math.max(1, ...Array.from(byDay.values(), day => day.plays));
 
     return <>
       <div className="month-tools">
@@ -332,18 +323,17 @@ function PixelGrid({ rows, activity, zone, onDay, range, prefs, month, onMonthCh
         <div className="listening-pixels">
           {Array.from({ length: offset }, (_, index) => <span key={"blank" + index} />)}
           {dates.map(date => {
-            const items = byDay.get(date) ?? [];
-            const person = artists(items)[0];
+            const { plays, artist } = byDay.get(date) ?? { plays: 0, artist: undefined };
             const status = coverage.get(date) ?? "unscanned";
-            const fill = mode === "artists" && person ? artistColor(person.name)
-              : items.length ? mix(prefs.accent, prefs.bg, .38 + items.length / max * .62) : mix(prefs.bg, prefs.ink, .92);
+            const fill = mode === "artists" && artist ? artistColor(artist)
+              : plays ? mix(prefs.accent, prefs.bg, .38 + plays / max * .62) : mix(prefs.bg, prefs.ink, .92);
             const ink = contrast(fill, "#000000") >= 4.5 ? "#000000" : "#ffffff";
-            const description = [label(date, true), status === "unscanned" ? coverageLabels.unscanned : playCount(items.length),
-              status === "partial" ? coverageLabels.partial : null, person?.name].filter(Boolean).join(" · ");
+            const description = [label(date, true), status === "unscanned" ? coverageLabels.unscanned : playCount(plays),
+              status === "partial" ? coverageLabels.partial : null, artist].filter(Boolean).join(" · ");
             return <button className="listening-day" key={date} data-coverage={status} disabled={status === "unscanned"}
               style={{ "--day-fill": fill, "--day-ink": ink } as CSSProperties} onClick={() => onDay(date)}
               title={description} aria-label={description}>
-              <span>{Number(date.slice(-2))}</span>{status !== "unscanned" && <small>{items.length}</small>}
+              <span>{Number(date.slice(-2))}</span>{status !== "unscanned" && <small>{plays}</small>}
             </button>;
           })}
         </div>

@@ -110,7 +110,7 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.NudgeArtwork(ctx, p.ID, now); err != nil {
+	if _, err := s.NudgeArtwork(ctx, p.ID, now.Unix(), now.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	check := func(want string) {
@@ -120,11 +120,15 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 			t.Fatalf("claim artwork: job %+v, error %v, want account %q", job, err, want)
 		}
 	}
-	if err := s.SaveServerSettings(ctx, "operator", ServerSettings{RegistrationOpen: true, BackgroundPaused: true}, now); err != nil {
+	if err := s.SaveServerSettings(ctx, "operator", ServerSettings{RegistrationOpen: true, BackgroundPaused: true, OnlineArtwork: true}, now); err != nil {
 		t.Fatal(err)
 	}
 	check("")
 	if err := s.SaveServerSettings(ctx, "operator", ServerSettings{RegistrationOpen: true}, now); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	if err := s.SaveServerSettings(ctx, "operator", ServerSettings{RegistrationOpen: true, OnlineArtwork: true}, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SetBan(ctx, "operator", p.Username, true, now); err != nil {

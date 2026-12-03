@@ -23,11 +23,15 @@ type Reader interface {
 	CheckReady(context.Context) error
 	LoadHistoryStatus(context.Context) (store.HistoryStatus, error)
 	ListListens(context.Context, store.ListenQuery) (store.ListenPage, error)
+	ReadMusicProfile(context.Context, store.ListenQuery, int, int) (store.MusicProfile, error)
+	ListCollection(context.Context, store.ListenQuery, bool) (store.CollectionPage, error)
+	BrowseAlbums(context.Context, store.CatalogQuery) (store.CatalogAlbums, error)
+	BrowseArtists(context.Context, store.CatalogQuery) (store.CatalogArtists, error)
 	SearchLibrary(context.Context, store.LibraryQuery) (store.LibraryPage, error)
 	ReadVelocity(context.Context, []store.DayBounds, *time.Location, []string) (store.Velocity, error)
 	ReadOverview(context.Context, store.Bounds) (store.Overview, error)
 	ReadRankings(context.Context, store.Bounds, int) (store.Rankings, error)
-	ReadActivity(context.Context, []store.DayBounds, *time.Location) (store.Activity, error)
+	ReadActivity(context.Context, []store.DayBounds) (store.Activity, error)
 	ReadComparison(context.Context, store.Bounds, store.Bounds) (store.Comparison, error)
 }
 
@@ -59,20 +63,24 @@ func New(app *viewer.Accounts, cfg config.Config, assets http.Handler) http.Hand
 func (a api) handler(assets http.Handler) http.Handler {
 	const dates = "start_date end_date timezone"
 	routes := map[string]map[string]endpoint{
-		"/api/v1/health":           {"GET": {"", api.health, false}},
-		"/api/v1/listens/recent":   {"GET": {"limit cursor", api.recent, true}},
-		"/api/v1/listens":          {"GET": {dates + " q artist album track limit cursor", api.history, true}},
-		"/api/v1/library/search":   {"GET": {"q kind sort limit offset", api.searchLibrary, true}},
-		"/api/v1/stats/velocity":   {"GET": {dates + " artists", api.velocity, true}},
-		"/api/v1/stats/overview":   {"GET": {dates, statsRoute(false, api.overview), true}},
-		"/api/v1/stats/rankings":   {"GET": {dates + " limit", statsRoute(false, api.rankings), true}},
-		"/api/v1/stats/activity":   {"GET": {dates, statsRoute(true, api.activity), true}},
-		"/api/v1/stats/comparison": {"GET": {dates, statsRoute(true, api.comparison), true}},
-		"/api/v1/settings":         {"GET": {"", api.getSettings, false}, "PUT": {"", api.saveSettings, false}},
-		"/api/v1/history/status":   {"GET": {"", api.historyStatus, true}},
-		"/api/v1/artwork/lookup":   {"POST": {"", api.lookupArtwork, true}},
-		"/api/v1/artwork/override": {"PUT": {"", api.overrideArtwork, true}},
-		"/api/v1/artwork/image":    {"GET": {"source_id key revision", api.artworkImage, true}},
+		"/api/v1/health":             {"GET": {"", api.health, false}},
+		"/api/v1/listens/recent":     {"GET": {"limit cursor", api.recent, true}},
+		"/api/v1/listens":            {"GET": {dates + " q artist album track limit cursor", api.history, true}},
+		"/api/v1/listens/collection": {"GET": {dates + " cursor mode", api.collection, true}},
+		"/api/v1/library/profile":    {"GET": {dates + " artist album track album_offset", api.musicProfile, true}},
+		"/api/v1/library/albums":     {"GET": {dates + " sort limit offset", statsRoute(false, api.browseAlbums), true}},
+		"/api/v1/library/artists":    {"GET": {dates + " sort limit offset covers positive_only", statsRoute(false, api.browseArtists), true}},
+		"/api/v1/library/search":     {"GET": {"q kind sort limit offset", api.searchLibrary, true}},
+		"/api/v1/stats/velocity":     {"GET": {dates + " artists", api.velocity, true}},
+		"/api/v1/stats/overview":     {"GET": {dates, statsRoute(false, api.overview), true}},
+		"/api/v1/stats/rankings":     {"GET": {dates + " limit", statsRoute(false, api.rankings), true}},
+		"/api/v1/stats/activity":     {"GET": {dates, statsRoute(true, api.activity), true}},
+		"/api/v1/stats/comparison":   {"GET": {dates, statsRoute(true, api.comparison), true}},
+		"/api/v1/settings":           {"GET": {"", api.getSettings, false}, "PUT": {"", api.saveSettings, false}},
+		"/api/v1/history/status":     {"GET": {"", api.historyStatus, true}},
+		"/api/v1/artwork/lookup":     {"POST": {"", api.lookupArtwork, true}},
+		"/api/v1/artwork/override":   {"PUT": {"", api.overrideArtwork, true}},
+		"/api/v1/artwork/image":      {"GET": {"source_id key revision", api.artworkImage, true}},
 	}
 	if a.accounts != nil {
 		routes["/api/v1/listenbrainz/token"] = map[string]endpoint{"GET": {"", api.listenBrainzTokenStatus, false}, "POST": {"", api.rotateListenBrainzToken, false}, "DELETE": {"", api.revokeListenBrainzToken, false}}
@@ -87,7 +95,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 		routes["/api/v1/auth/avatar"] = map[string]endpoint{"GET": {"", api.avatar, false}, "PUT": {"", api.saveAvatar, false}}
 		routes["/api/v1/profiles/visibility"] = map[string]endpoint{"GET": {"", api.profileVisibility, false}, "PUT": {"", api.saveProfileVisibility, false}}
 		routes["/api/v1/profiles/directory"] = map[string]endpoint{"GET": {"prefix after", api.profileDirectory, false}}
-		routes["/api/v1/profiles/view"] = map[string]endpoint{"GET": {"username", api.viewProfile, false}}
+		routes["/api/v1/profiles/view"] = map[string]endpoint{"GET": {"username view", api.viewProfile, false}}
 		routes["/api/v1/profiles/avatar"] = map[string]endpoint{"GET": {"username version", api.sharedAvatar, false}}
 		routes["/api/v1/profiles/connections"] = map[string]endpoint{"GET": {"username kind after", api.profileConnections, false}}
 		routes["/api/v1/profiles/network"] = map[string]endpoint{"GET": {"kind after", api.ownConnections, false}}

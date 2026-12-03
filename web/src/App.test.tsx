@@ -12,7 +12,11 @@ import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { resolve } from "node:path";
 import App from "./App";
-import type { Profile, Settings } from "./api/client";
+import { albums, artists, binary, topAlbumsByArtist } from "./model";
+import type { Album } from "./model";
+import { labArtistTotals, rankLabArtists } from "./labs/model";
+import type { WallPreferences } from "./labs/preferences";
+import type { Listen, Profile, Settings } from "./api/client";
 // jsdom does not implement the native dialog methods.
 if (!HTMLDialogElement.prototype.showModal) {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -36,6 +40,42 @@ const emptyHistory = {
 };
 const range = example("stats/overview", "threeDates").range;
 const historyPage = { ...example("listens/recent", "recent"), next_cursor: null, range };
+function collection(items: Listen[]) {
+  return {
+    tracks: items.map(row => [row.title, row.artists, row.album, row.album_artists ?? [], row.release_mbid ?? ""]),
+    plays: items.map((row, i) => [row.id, Date.parse(row.played_at) / 1000, i, row.duration_seconds, row.track_length_seconds ?? null]),
+    next_cursor: null,
+  };
+}
+const summaryAlbum = ({ listenID, ...album }: Album) => ({ ...album, listen_id: listenID });
+
+function catalogAlbums(rows: Listen[], query = new URLSearchParams()) {
+  const limit = Number(query.get("limit") ?? 24), offset = Number(query.get("offset") ?? 0);
+  const items = albums(rows);
+  if (query.get("sort") === "top") items.sort((a, b) => b.plays - a.plays || binary(a.key, b.key));
+  else if (query.get("sort") !== "recent") items.sort((a, b) => b.plays - a.plays);
+  const next = offset + limit;
+  return { items: items.slice(offset, next).map(summaryAlbum), next_offset: next < items.length ? next : null, data_revision: 0 };
+}
+
+function catalogArtists(rows: Listen[], query = new URLSearchParams()) {
+  const sort = (query.get("sort") ?? "plays") as WallPreferences["sort"];
+  const metric = sort === "seconds" ? "seconds" : "plays";
+  const limit = Number(query.get("limit") ?? 24), offset = Number(query.get("offset") ?? 0);
+  const ranked = rankLabArtists(labArtistTotals(rows), sort);
+  const filtered = query.get("positive_only") === "true" ? ranked.filter(artist => artist[metric] > 0) : ranked;
+  const covers = query.get("covers") === "true" ? topAlbumsByArtist(rows) : undefined;
+  const tracks = new Map(artists(rows).map(artist => [artist.name, artist.songs.length]));
+  const next = offset + limit;
+  return {
+    items: filtered.slice(offset, next).map(artist => {
+      const cover = covers?.get(artist.name);
+      return { ...artist, recent: new Date(artist.recent).toISOString(), tracks: tracks.get(artist.name), cover: cover ? summaryAlbum(cover) : undefined };
+    }),
+    next_offset: next < filtered.length ? next : null, data_revision: 0, count: filtered.length, total_count: ranked.length,
+    total: ranked.reduce((sum, artist) => sum + artist[metric], 0),
+  };
+}
 const profile: Profile = { username: "fixture-listener", has_avatar: false, avatar_version: 0, is_admin: false, bio: "" };
 const defaults: Record<string, unknown> = {
   "auth/session": profile,
@@ -47,6 +87,9 @@ const defaults: Record<string, unknown> = {
   "stats/comparison": example("stats/comparison", "zeroBaseline"),
   "history/status": example("history/status", "saved"),
   "listens": historyPage,
+  "listens/collection": collection(historyPage.items),
+  "library/albums": catalogAlbums(historyPage.items),
+  "library/artists": catalogArtists(historyPage.items),
   "listenbrainz/token": { active: false },
   "profiles/visibility": { public: false, sections: [] },
   "artwork/lookup": { albums: {}, artists: {} },
@@ -95,6 +138,30 @@ it("renders contract counts and keeps history visible if a status update fails",
   expect(tip?.closest(".stack-chart-scroll")).toBeNull();
   fireEvent.blur(segment);
   expect(chart.closest(".daily-activity")?.querySelector(".stack-segment-tip")).toBeNull();
+});
+
+it("links each daily Other segment to that day’s remaining artists", async () => {
+  const overviewActivity = defaults["stats/activity"] as { days: { date: string; plays: number | null; scan_status: string }[] };
+  const [first, second] = overviewActivity.days;
+  const plays = [first, second].flatMap(({ date }, day) =>
+    (day === 0 ? ["A", "A", "B", "C", "D"] : ["D", "D", "E", "F", "G"]).map((artist, i) => ({
+      ...historyPage.items[0], id: `${date}-${i}`, played_at: `${date}T12:00:00Z`, artists: [artist],
+    })),
+  );
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    if (path === "listens/collection") return json(collection(plays));
+    if (path === "stats/activity") return json({
+      ...overviewActivity, days: [first, second].map(day => ({ ...day, plays: 5, scan_status: "scanned" })),
+    });
+    return json(defaults[path]);
+  }));
+  render(<App />);
+  const chart = within(await screen.findByRole("group", { name: "Daily plays by artist" }));
+  const links = chart.getAllByRole("link", { name: /Other, 1 play/ });
+  const targets = links.map(link => new URLSearchParams(link.getAttribute("href")?.split("?")[1]));
+  expect(targets.map(query => query.get("from"))).toEqual([first.date, second.date]);
+  expect(targets.map(query => query.getAll("exclude"))).toEqual([["A", "B", "C"], ["D", "E", "F"]]);
 });
 
 it("opens Preferences from an empty library and manages a key for the signed-in account", async () => {
@@ -477,6 +544,7 @@ it("shows the listener's profile header and puts all seven tools inside Labs", a
   fireEvent.click(within(navigation).getByRole("link", { name: "Labs" }));
   await screen.findByRole("heading", { name: "Labs" });
   expect(within(navigation).getByRole("link", { name: "Labs" }).getAttribute("aria-current")).toBe("page");
+  await screen.findByRole("heading", { name: "Album quilt" });
   for (const name of ["Album quilt", "Activity history", "Artist velocity", "Listening grid", "Artist bubbles", "Artist wall", "Artist map"]) {
     expect(screen.getByRole("heading", { name })).toBeTruthy();
   }
@@ -519,11 +587,11 @@ it.each(["#artists", "#labs/wall"])("uses each artist's most-played album cover 
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = apiPath(url);
     if (path === "history/status") return json({ ...example(path, "saved"), coverage: { covered_from: day(-90), covered_to: day(1) } });
-    if (path === "listens") {
+    if (path === "library/artists") {
       const query = new URL(url, "http://localhost").searchParams;
       const start = query.get("start_date") ?? "";
       const end = query.get("end_date") ?? "9999-12-31";
-      return json({ ...historyPage, items: entries.filter(row => start <= row.played_at.slice(0, 10) && row.played_at.slice(0, 10) < end) });
+      return json(catalogArtists(entries.filter(row => start <= row.played_at.slice(0, 10) && row.played_at.slice(0, 10) < end), query));
     }
     if (path === "artwork/lookup") {
       const { album_listen_ids: ids, artists }: { album_listen_ids: string[]; artists: string[] } = JSON.parse(String(init?.body));
@@ -541,10 +609,37 @@ it.each(["#artists", "#labs/wall"])("uses each artist's most-played album cover 
   expect(card(/North Circuit/).getByRole("img", { name: "Cover of Folded Maps" })).toBeTruthy();
   expect(card(/Amber Current/).getByRole("img", { name: "Artwork unavailable for Amber Current" })).toBeTruthy();
   expect(artistLookups.length).toBeGreaterThan(0);
-  expect(artistLookups.flat()).toEqual([]);
+  expect(artistLookups.flat()).toEqual(hash === "#artists" ? expect.arrayContaining(["Glass Harbor", "Amber Current"]) : []);
 
   fireEvent.change(screen.getByLabelText("Timeframe"), { target: { value: "week" } });
   await waitFor(() => expect(card(/Glass Harbor/).getByRole("img", { name: "Cover of Night Index" })).toBeTruthy());
+});
+
+it("pages through catalog albums without fetching the plays behind them", async () => {
+  history.replaceState(null, "", "/#albums");
+  const rows = Array.from({ length: 28 }, (_, index) => {
+    const row: Listen = { ...historyPage.items[0], id: `album-${index}`, album: `Catalog album ${index}`, release_mbid: undefined };
+    return { ...row, album_artists: row.artists };
+  });
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = apiPath(url);
+    requests.push(path);
+    if (path === "library/albums") return json(catalogAlbums(rows, new URL(url, "http://localhost").searchParams));
+    return json(defaults[path]);
+  }));
+  render(<App />);
+  const button = await screen.findByRole("button", { name: "Load more" });
+  expect(screen.queryByRole("link", { name: "Catalog album 27 album" })).toBeNull();
+  fireEvent.click(button);
+  expect(await screen.findByRole("link", { name: "Catalog album 27 album" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  location.hash = "settings";
+  await screen.findByRole("heading", { name: "Preferences" });
+  location.hash = "albums";
+  expect(await screen.findAllByRole("link", { name: "Catalog album 27 album" })).toHaveLength(1);
+  expect(requests.filter(path => path === "library/albums")).toHaveLength(2);
+  expect(requests.filter(path => path.startsWith("listens"))).toEqual([]);
 });
 
 it("sorts the Wall by the requested metric and remembers artwork and layout choices", async () => {
@@ -561,7 +656,7 @@ it("sorts the Wall by the requested metric and remembers artwork and layout choi
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = apiPath(url);
     if (path === "history/status") return json({ ...example(path, "saved"), coverage: { covered_from: day(-5), covered_to: day(1) } });
-    if (path === "listens") return json({ ...historyPage, items: plays });
+    if (path === "library/artists") return json(catalogArtists(plays, new URL(url, "http://localhost").searchParams));
     if (path === "artwork/lookup") {
       const request = JSON.parse(String(init?.body)) as { album_listen_ids: string[]; artists: string[] };
       return json({ artists: request.artists.includes("Glass Harbor") ? { "Glass Harbor": image("photo") } : {},
@@ -574,8 +669,10 @@ it("sorts the Wall by the requested metric and remembers artwork and layout choi
   await screen.findByRole("region", { name: "Artists ranked by plays" });
   expect(ranked("Artists ranked by plays")[0].textContent).toContain("Glass Harbor");
   fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "seconds" } });
+  await screen.findByRole("region", { name: "Artists ranked by listening time" });
   expect(ranked("Artists ranked by listening time")[0].textContent).toContain("North Circuit");
   fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "recent" } });
+  await screen.findByRole("region", { name: "Artists ranked by recency" });
   expect(ranked("Artists ranked by recency")[0].textContent).toContain("Amber Current");
 
   fireEvent.click(screen.getByText("Artwork and layout"));
@@ -619,11 +716,12 @@ it("uses a most-played album across the selected period for the banner and recov
         ...recent.map(row => ({ listen_id: row.id, title: row.album, artists: row.album_artists ?? row.artists, plays: 1 }))];
       return json({ ...example(path, "collaborations"), albums: ranked.slice(0, 5) });
     }
-    if (path === "listens") {
+    if (path === "listens" || path === "listens/collection") {
       const query = new URL(url, "http://localhost").searchParams;
-      queries.push(query);
+      if (path === "listens/collection") queries.push(query);
       const rows = [...recent, ...favourite].filter(row => (!query.get("start_date") || row.played_at.slice(0, 10) >= query.get("start_date")!) &&
         (!query.get("end_date") || row.played_at.slice(0, 10) < query.get("end_date")!));
+      if (path === "listens/collection") return json(collection(rows));
       return json({ ...historyPage, items: rows.slice(0, Number(query.get("limit") || 1000)), next_cursor: null });
     }
     if (path === "artwork/lookup") {
@@ -706,14 +804,14 @@ it("ranks all artists by time before choosing which bubbles to display", async (
   rows.push({ ...seed, id: "long", artists: ["Studio Guest"], duration_seconds: 600 });
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const path = apiPath(url);
-    return json(path === "listens" ? { ...historyPage, items: rows } : defaults[path]);
+    return json(path === "library/artists" ? catalogArtists(rows, new URL(url, "http://localhost").searchParams) : defaults[path]);
   }));
   const app = render(<App />);
   const chart = await screen.findByRole("region", { name: "Artist bubble chart" });
   expect(within(chart).queryByRole("button", { name: /Studio Guest/ })).toBeNull();
   expect(within(chart).getAllByRole("button")).toHaveLength(12);
   fireEvent.click(screen.getByRole("button", { name: "Listening time" }));
-  expect(await within(chart).findByRole("button", { name: "Studio Guest, 69.8%" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Studio Guest, 69.8%" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Timeframe"), { target: { value: "week" } });
   app.unmount();
   const restored = render(<App />);
@@ -825,6 +923,27 @@ it("loads a whole selected month for the listening grid and rejects unknown lab 
   await screen.findByRole("heading", { name: "Page not found" });
 });
 
+it.each(["/", "/admin"])("opens Viewer after an administrator signs in from %s", async (path) => {
+  history.replaceState(null, "", path);
+  const admin = { ...profile, username: "operator", is_admin: true };
+  const fetcher = vi.fn(async (url: string) => {
+    const endpoint = apiPath(url);
+    if (endpoint === "auth/session") return json({ error: { message: "Sign in required" } }, 401);
+    if (endpoint === "auth/login") return json(admin);
+    if (endpoint === "history/status") return json(emptyHistory);
+    return json(defaults[endpoint]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<App />);
+  const button = await screen.findByRole("button", { name: "Sign in" });
+  fireEvent.change(screen.getByLabelText("Username"), { target: { value: admin.username } });
+  fireEvent.change(screen.getByLabelText("Password", { exact: true }), { target: { value: "fixture-password" } });
+  fireEvent.click(button);
+  await screen.findByRole("heading", { name: "No listens yet" });
+  expect(location.pathname).toBe("/");
+  expect(fetcher.mock.calls.some(([url]) => apiPath(url).startsWith("admin/"))).toBe(false);
+});
+
 it("does not load admin data for a signed-in member at the admin URL", async () => {
   history.replaceState(null, "", "/admin");
   const fetcher = vi.fn(async (input: string) => {
@@ -872,9 +991,10 @@ it("searches the library by type and opens the exact song", async () => {
           : [];
       return json({ items, next_offset: null });
     }
-    if (path === "listens") {
+    if (path === "library/profile") {
       expect(JSON.parse(params.get("track")!)).toEqual([row.title, row.artists]);
-      return json({ ...historyPage, items: [row] });
+      return json({ first_played: row.played_at, plays: 1, seconds: 200, known: 1, estimated: 0, album_count: 0,
+        albums: [], tracks: [], recent: [row], latest: row });
     }
     return json(defaults[path]);
   }));

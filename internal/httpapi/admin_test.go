@@ -44,7 +44,7 @@ func TestAdminModerationAndSettings(t *testing.T) {
 		accountRequest(t, h, "GET", path, nil, nil, nil, 401)
 		accountRequest(t, h, "GET", path, nil, member, nil, 403)
 	}
-	settings := map[string]bool{"registration_open": false, "background_paused": true}
+	settings := map[string]bool{"registration_open": false, "background_paused": true, "online_artwork": true}
 	accountRequest(t, h, "PUT", "/admin/settings", settings, member, nil, 403)
 	accountRequest(t, h, "PUT", "/admin/settings", settings, admin, func(r *http.Request) {
 		r.Header.Set("Origin", "https://elsewhere.example")
@@ -66,6 +66,11 @@ func TestAdminModerationAndSettings(t *testing.T) {
 	accountRequest(t, h, "POST", "/auth/login", credentialsFor("listener"), nil, nil, 200)
 
 	accountRequest(t, h, "PUT", "/admin/settings", settings, admin, nil, 200)
+	fresh := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentialsFor("listener"), nil, nil, 200))
+	if saved := decode[settingsResponse](t, accountRequest(t, h, "PUT", "/settings",
+		map[string]any{"timezone": "Europe/Helsinki", "online_artwork": false}, fresh, nil, 200)); !saved.OnlineArtwork {
+		t.Fatal("a listener changed the instance artwork setting")
+	}
 	accountRequest(t, h, "POST", "/auth/register", credentialsFor("another-member"), nil, nil, 403)
 	accountRequest(t, h, "GET", "/secret-path?secret_query", nil, admin, nil, 404)
 	logs := accountRequest(t, h, "GET", "/admin/logs", nil, admin, nil, 200).Body.String()

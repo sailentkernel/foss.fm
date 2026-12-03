@@ -62,7 +62,7 @@ export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sou
   const hubs = new Map(graph.hubs.map(hub => [hub.genre, hub]));
   const sharedCredits = useMemo(() => {
     const names = new Set(nodes.map(node => node.name));
-    return connections(rows).filter(({ a, b }) => names.has(a) && names.has(b))
+    return connections(rows, names)
       .sort((a, b) => b.plays - a.plays).slice(0, 40);
   }, [rows, nodes]);
   const related = graph.links.flatMap(link => link.a === activeGenre ? [link.b] : link.b === activeGenre ? [link.a] : []);

@@ -175,12 +175,13 @@ func (s *Store) SetBan(ctx context.Context, actor, name string, banned bool, now
 type ServerSettings struct {
 	RegistrationOpen bool `json:"registration_open"`
 	BackgroundPaused bool `json:"background_paused"`
+	OnlineArtwork    bool `json:"online_artwork"`
 }
 
 func (s *Store) Settings(ctx context.Context) (ServerSettings, error) {
 	var settings ServerSettings
-	err := s.db.QueryRowContext(ctx, "SELECT registration_open, background_paused FROM server_settings WHERE id = 1").
-		Scan(&settings.RegistrationOpen, &settings.BackgroundPaused)
+	err := s.db.QueryRowContext(ctx, "SELECT registration_open, background_paused, online_artwork FROM server_settings WHERE id = 1").
+		Scan(&settings.RegistrationOpen, &settings.BackgroundPaused, &settings.OnlineArtwork)
 	return settings, err
 }
 
@@ -191,8 +192,8 @@ func (s *Store) SaveServerSettings(ctx context.Context, actor string, settings S
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `
-		UPDATE server_settings SET registration_open = ?1, background_paused = ?2
-		WHERE id = 1 AND (registration_open <> ?1 OR background_paused <> ?2)`, settings.RegistrationOpen, settings.BackgroundPaused)
+		UPDATE server_settings SET registration_open = ?1, background_paused = ?2, online_artwork = ?3
+		WHERE id = 1 AND (registration_open <> ?1 OR background_paused <> ?2 OR online_artwork <> ?3)`, settings.RegistrationOpen, settings.BackgroundPaused, settings.OnlineArtwork)
 	if err != nil {
 		return err
 	}
@@ -201,7 +202,7 @@ func (s *Store) SaveServerSettings(ctx context.Context, actor string, settings S
 		return err
 	}
 	event := Event{Event: "server_settings_changed", Actor: actor,
-		Detail: fmt.Sprintf("registration_open=%t background_paused=%t", settings.RegistrationOpen, settings.BackgroundPaused)}
+		Detail: fmt.Sprintf("registration_open=%t background_paused=%t online_artwork=%t", settings.RegistrationOpen, settings.BackgroundPaused, settings.OnlineArtwork)}
 	if err := recordEvent(ctx, tx, event, now, true); err != nil {
 		return err
 	}

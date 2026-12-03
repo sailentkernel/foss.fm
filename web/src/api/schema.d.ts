@@ -459,6 +459,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/listens/collection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a compact batch for listening analytics
+         * @description Requires both dates. Each play references a track in the same response by zero-based index.
+         */
+        get: operations["readListenCollection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Summarize listening for an artist, album, or track
+         * @description First play and album membership are lifetime values. Play counts, listening time, track rankings, and recent plays follow the selected date range.
+         */
+        get: operations["readMusicProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse ranked albums in an imported date range */
+        get: operations["browseAlbums"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/artists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse ranked artists in an imported date range */
+        get: operations["browseArtists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/library/search": {
         parameters: {
             query?: never;
@@ -634,7 +708,7 @@ export interface paths {
         };
         /** Read the local history settings and receiver URL */
         get: operations["getSettings"];
-        /** Save timezone and online artwork preferences */
+        /** Save the display timezone */
         put: operations["saveSettings"];
         post?: never;
         delete?: never;
@@ -769,6 +843,8 @@ export interface components {
             next_after?: string;
         };
         PublicProfile: {
+            /** @description Whether the profile shares listening statistics. */
+            has_listening?: boolean;
             username: string;
             bio?: string;
             avatar_version?: number;
@@ -851,6 +927,8 @@ export interface components {
         ServerSettings: {
             registration_open: boolean;
             background_paused: boolean;
+            /** @description Allow online artwork lookups for the instance. */
+            online_artwork: boolean;
         };
         ListenBrainzTokenStatus: {
             active: boolean;
@@ -862,7 +940,10 @@ export interface components {
         SettingsInput: {
             /** @description The display timezone as UTC, an IANA name, or ±HH:MM. */
             timezone: string;
-            /** @description Allow server-side lookup of artist names, album titles and credits, and public identifiers. */
+            /**
+             * @deprecated
+             * @description Accepted for older clients. Administrators control online artwork through server settings.
+             */
             online_artwork?: boolean;
         };
         Settings: {
@@ -1039,6 +1120,65 @@ export interface components {
                 /** Format: int64 */
                 plays: number;
             }[];
+        };
+        ListenCollection: {
+            tracks: unknown[][];
+            plays: unknown[][];
+            next_cursor: string | null;
+        };
+        AlbumSummary: {
+            key: string;
+            listen_id: string;
+            title: string;
+            artists: components["schemas"]["ArtistCredits"];
+            /** Format: uuid */
+            release_mbid?: string;
+            plays: number;
+        };
+        CatalogAlbums: {
+            items: components["schemas"]["AlbumSummary"][];
+            next_offset: number | null;
+            /** Format: int64 */
+            data_revision: number;
+        };
+        CatalogArtist: {
+            name: string;
+            plays: number;
+            tracks: number;
+            seconds: number;
+            known: number;
+            estimated: number;
+            /** Format: date-time */
+            recent: string;
+            cover?: components["schemas"]["AlbumSummary"];
+        };
+        CatalogArtists: {
+            items: components["schemas"]["CatalogArtist"][];
+            next_offset: number | null;
+            /** Format: int64 */
+            data_revision: number;
+            /** @description Artists eligible for ranking before pagination. */
+            count: number;
+            /** @description All artists in the selected date range. */
+            total_count: number;
+            /** @description Total credited plays or seconds across artists in the range. */
+            total: number;
+        };
+        MusicProfile: {
+            /** Format: date-time */
+            first_played: string | null;
+            plays: number;
+            seconds: number;
+            known: number;
+            estimated: number;
+            album_count: number;
+            albums: components["schemas"]["AlbumSummary"][];
+            tracks: {
+                row: components["schemas"]["Listen"];
+                plays: number;
+            }[];
+            recent: components["schemas"]["Listen"][];
+            latest: components["schemas"]["Listen"] | null;
         };
         Activity: {
             range: components["schemas"]["DateRange"];
@@ -1781,6 +1921,8 @@ export interface operations {
         parameters: {
             query: {
                 username: components["parameters"]["ProfileUsername"];
+                /** @description Request profile metadata first, or include listening data shared by the profile owner. */
+                view?: "profile" | "listening";
             };
             header?: never;
             path?: never;
@@ -2181,6 +2323,183 @@ export interface operations {
             };
             400: components["responses"]["InvalidQuery"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    readListenCollection: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
+                 * @example 2026-02-11
+                 */
+                start_date?: components["parameters"]["StartDate"];
+                /**
+                 * @description Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+                 * @example 2026-02-14
+                 */
+                end_date?: components["parameters"]["EndDate"];
+                /**
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
+                 * @example Europe/Helsinki
+                 */
+                timezone?: components["parameters"]["Timezone"];
+                /** @description Omit for the first page. For a later page pass the previous next_cursor unchanged. An empty or malformed value is invalid. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Return up to 24,000 plays with one artwork reference per track. The default returns up to 12,000 plays with individual IDs. */
+                mode?: "references";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A batch of track metadata and plays in descending playback order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListenCollection"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    readMusicProfile: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
+                 * @example 2026-02-11
+                 */
+                start_date?: components["parameters"]["StartDate"];
+                /**
+                 * @description Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+                 * @example 2026-02-14
+                 */
+                end_date?: components["parameters"]["EndDate"];
+                /**
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
+                 * @example Europe/Helsinki
+                 */
+                timezone?: components["parameters"]["Timezone"];
+                /** @description Exact credited artist name. */
+                artist?: string;
+                /** @description JSON array containing a release MBID or the exact album title and canonical album credits. */
+                album?: string;
+                /** @description JSON tuple containing the exact track title and canonical track credits. */
+                track?: string;
+                album_offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Summary and one page of albums with artwork references. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MusicProfile"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    browseAlbums: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
+                 * @example 2026-02-11
+                 */
+                start_date?: components["parameters"]["StartDate"];
+                /**
+                 * @description Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+                 * @example 2026-02-14
+                 */
+                end_date?: components["parameters"]["EndDate"];
+                /**
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
+                 * @example Europe/Helsinki
+                 */
+                timezone?: components["parameters"]["Timezone"];
+                sort?: "plays" | "recent" | "top";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of albums matching the date range. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogAlbums"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    browseArtists: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
+                 * @example 2026-02-11
+                 */
+                start_date?: components["parameters"]["StartDate"];
+                /**
+                 * @description Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+                 * @example 2026-02-14
+                 */
+                end_date?: components["parameters"]["EndDate"];
+                /**
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
+                 * @example Europe/Helsinki
+                 */
+                timezone?: components["parameters"]["Timezone"];
+                sort?: "plays" | "seconds" | "recent";
+                limit?: number;
+                offset?: number;
+                /** @description Include the most-played album for each artist on this page. */
+                covers?: boolean;
+                /** @description Only include artists with a positive value for the selected metric. */
+                positive_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of artists matching the date range. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogArtists"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
             503: components["responses"]["StoreUnavailable"];
         };
     };

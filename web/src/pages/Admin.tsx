@@ -332,7 +332,7 @@ function Settings() {
   }, [attempt]);
 
   const changed = settings?.registration_open !== draft?.registration_open ||
-    settings?.background_paused !== draft?.background_paused;
+    settings?.background_paused !== draft?.background_paused || settings?.online_artwork !== draft?.online_artwork;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -367,6 +367,13 @@ function Settings() {
               <span><strong>Allow new registrations</strong><small>Let visitors create a Viewer account from the sign-in page.</small></span>
               <input type="checkbox" checked={draft.registration_open} disabled={working} onChange={(event) => {
                 setDraft({ ...draft, registration_open: event.target.checked });
+                setMessage("");
+              }} />
+            </label>
+            <label>
+              <span><strong>Online artwork</strong><small>Look up missing album covers and artist photos for this Viewer instance.</small></span>
+              <input type="checkbox" checked={draft.online_artwork} disabled={working} onChange={(event) => {
+                setDraft({ ...draft, online_artwork: event.target.checked });
                 setMessage("");
               }} />
             </label>

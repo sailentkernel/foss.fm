@@ -107,19 +107,26 @@ func (a api) readListens(r *http.Request, query store.ListenQuery) (listenPage, 
 	}
 	result := listenPage{Items: make([]listen, 0, len(page.Items)), Coverage: wireCoverage(page.Coverage)}
 	for _, item := range page.Items {
-		result.Items = append(result.Items, listen{
-			ID: item.ID, PlayedAt: instant(item.PlayedAtUnix), Title: item.Title,
-			Artists: item.Artists, Album: item.Album, DurationSeconds: item.DurationSeconds,
-			AlbumArtists: item.AlbumArtists, ReleaseMBID: item.ReleaseMBID, TrackLengthSeconds: item.TrackLengthSeconds,
-		})
+		result.Items = append(result.Items, wireListen(item))
 	}
 	if page.HasMore {
-		last := page.Items[len(page.Items)-1]
-		body, _ := json.Marshal([]any{last.PlayedAtUnix, last.ID})
-		encoded := base64.RawURLEncoding.EncodeToString(body)
-		result.NextCursor = &encoded
+		result.NextCursor = encodeCursor(page.Items[len(page.Items)-1].PlayedAtUnix, page.Items[len(page.Items)-1].ID)
 	}
 	return result, nil
+}
+
+func wireListen(item store.Listen) listen {
+	return listen{
+		ID: item.ID, PlayedAt: instant(item.PlayedAtUnix), Title: item.Title,
+		Artists: item.Artists, Album: item.Album, DurationSeconds: item.DurationSeconds,
+		AlbumArtists: item.AlbumArtists, ReleaseMBID: item.ReleaseMBID, TrackLengthSeconds: item.TrackLengthSeconds,
+	}
+}
+
+func encodeCursor(epoch int64, id string) *string {
+	body, _ := json.Marshal([]any{epoch, id})
+	encoded := base64.RawURLEncoding.EncodeToString(body)
+	return &encoded
 }
 
 type historyPage struct {
@@ -150,25 +157,9 @@ func (a api) history(w http.ResponseWriter, r *http.Request, query url.Values) {
 		return
 	}
 	params.Search = strings.ToLower(strings.TrimSpace(text))
-	params.Artist = query.Get("artist")
-	if query.Has("track") {
-		title, artists, ok := readIdentity(query.Get("track"), false)
-		if !ok {
-			invalidQuery(w, "The track identity is invalid.")
-			return
-		}
-		params.Track = &store.TrackIdentity{Title: title, Artists: artists}
-	}
-	if query.Has("album") {
-		title, artists, ok := readIdentity(query.Get("album"), true)
-		if !ok {
-			invalidQuery(w, "The album identity is invalid.")
-			return
-		}
-		params.Album = &store.AlbumIdentity{Title: title, Artists: artists}
-		if artists == nil {
-			params.Album.ReleaseMBID = title
-		}
+	if err := listenScope(&params, query); err != nil {
+		invalidQuery(w, err.Error())
+		return
 	}
 	page, err := a.readListens(r, params)
 	if err != nil {
@@ -176,6 +167,28 @@ func (a api) history(w http.ResponseWriter, r *http.Request, query url.Values) {
 		return
 	}
 	writeJSON(w, http.StatusOK, historyPage{listenPage: page, Range: applied})
+}
+
+func listenScope(params *store.ListenQuery, query url.Values) error {
+	params.Artist = query.Get("artist")
+	if query.Has("track") {
+		title, artists, ok := readIdentity(query.Get("track"), false)
+		if !ok {
+			return errors.New("The track identity is invalid.")
+		}
+		params.Track = &store.TrackIdentity{Title: title, Artists: artists}
+	}
+	if query.Has("album") {
+		title, artists, ok := readIdentity(query.Get("album"), true)
+		if !ok {
+			return errors.New("The album identity is invalid.")
+		}
+		params.Album = &store.AlbumIdentity{Title: title, Artists: artists}
+		if artists == nil {
+			params.Album.ReleaseMBID = title
+		}
+	}
+	return nil
 }
 
 func readIdentity(value string, allowRelease bool) (string, []string, bool) {
