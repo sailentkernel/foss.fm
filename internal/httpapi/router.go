@@ -84,6 +84,10 @@ func (a api) handler(assets http.Handler) http.Handler {
 	}
 	if a.accounts != nil {
 		routes["/api/v1/listenbrainz/token"] = map[string]endpoint{"GET": {"", api.listenBrainzTokenStatus, false}, "POST": {"", api.rotateListenBrainzToken, false}, "DELETE": {"", api.revokeListenBrainzToken, false}}
+		routes["/api/v1/listenbrainz/tokens"] = map[string]endpoint{
+			"GET": {"", api.listListenBrainzKeys, false}, "POST": {"", api.createListenBrainzKey, false}, "DELETE": {"id", api.deleteListenBrainzKey, false},
+		}
+		routes["/api/v1/listenbrainz/tokens/secret"] = map[string]endpoint{"GET": {"id", api.revealListenBrainzKey, false}}
 		routes["/api/v1/history/import"] = map[string]endpoint{"POST": {"format", api.importHistory, false}}
 		routes["/api/v1/library/artist-genres"] = map[string]endpoint{"POST": {"", api.artistGenres, true}}
 		routes["/api/v1/auth/login"] = map[string]endpoint{"POST": {"", api.login, false}}
@@ -218,7 +222,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 				}
 			}
 		}
-		if target.profile.ID != "" && !admin && !profiles && !strings.HasPrefix(path, "/api/v1/auth/") && path != "/api/v1/listenbrainz/token" {
+		if target.profile.ID != "" && !admin && !profiles && !strings.HasPrefix(path, "/api/v1/auth/") && !strings.HasPrefix(path, "/api/v1/listenbrainz/") {
 			v, release, err := a.accounts.Acquire(r.Context(), target.profile.ID)
 			if err != nil {
 				if path == "/api/v1/history/import" && errors.Is(err, store.ErrStorageLimit) {

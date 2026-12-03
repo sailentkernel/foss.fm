@@ -201,7 +201,7 @@ paths:
           $ref: '#/components/responses/StoreUnavailable'
     post:
       operationId: rotateListenBrainzToken
-      summary: Replace the signed-in account’s receiver token
+      summary: Replace the signed-in account’s receiver keys with one new key
       responses:
         '201':
           description: The new secret. The response is not cached.
@@ -219,10 +219,77 @@ paths:
           $ref: '#/components/responses/StoreUnavailable'
     delete:
       operationId: revokeListenBrainzToken
-      summary: Remove the signed-in account’s receiver token
+      summary: Remove all of the signed-in account’s receiver keys
       responses:
         '204':
-          description: Token revoked.
+          description: Keys revoked.
+  /api/v1/listenbrainz/tokens:
+    get:
+      operationId: listListenBrainzKeys
+      summary: List the signed-in account’s receiver keys
+      responses:
+        '200':
+          description: Key metadata, newest first. Legacy keys have no suffix or creation date.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ListenBrainzKey'}
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+    post:
+      operationId: createListenBrainzKey
+      summary: Generate an additional receiver key for the signed-in account
+      responses:
+        '201':
+          description: Metadata for the new key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListenBrainzKey'}
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '429':
+          $ref: '#/components/responses/RateLimit'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+    delete:
+      operationId: deleteListenBrainzKey
+      summary: Delete one receiver key from the signed-in account
+      parameters:
+        - $ref: '#/components/parameters/ListenBrainzKeyID'
+      responses:
+        '204':
+          description: The key is absent from the signed-in account.
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/listenbrainz/tokens/secret:
+    get:
+      operationId: revealListenBrainzKey
+      summary: Read the secret for one receiver key owned by the signed-in account
+      parameters:
+        - $ref: '#/components/parameters/ListenBrainzKeyID'
+      responses:
+        '200':
+          description: The key value. The response is not cached.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListenBrainzTokenResponse'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '404':
+          description: The key was not found in the signed-in account.
+        '409':
+          description: The legacy key has no recoverable secret.
+        '503':
+          description: Viewer could not read the key.
   /api/v1/auth/register:
     post:
       operationId: register
@@ -296,7 +363,7 @@ paths:
                   description: Exact username of the signed-in account.
       responses:
         '204':
-          description: Account deleted, sessions and receiver token revoked, and browser cookie cleared. History cleanup follows.
+          description: Account deleted, sessions and receiver keys revoked, and browser cookie cleared. History cleanup follows.
         '400':
           $ref: '#/components/responses/InvalidQuery'
         '401':
@@ -1416,6 +1483,11 @@ components:
                 format: password
                 description: Registration requires at least 8 characters. Both operations accept up to 512 UTF-8 bytes.
   parameters:
+    ListenBrainzKeyID:
+      name: id
+      in: query
+      required: true
+      schema: {type: string, pattern: '^[a-f0-9]{32}$'}
     ProfileUsername:
       name: username
       in: query
@@ -1801,6 +1873,13 @@ components:
       required: [active]
       properties:
         active: {type: boolean}
+    ListenBrainzKey:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+        suffix: {type: string, description: Last four characters of a revealable key.}
+        created_at: {type: string, format: date-time}
     ListenBrainzTokenResponse:
       type: object
       required: [token]

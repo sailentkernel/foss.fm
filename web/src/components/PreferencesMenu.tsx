@@ -34,7 +34,7 @@ const groups = [
   ] },
   { key: "navidrome", title: "Navidrome", settings: [
     { label: "ListenBrainz base URL", id: "navidrome-url", keywords: "scrobble receiver" },
-    { label: "Generate or revoke API key", id: "navidrome-key", keywords: "token rotate scrobble" },
+    { label: "Manage API keys", id: "navidrome-key", keywords: "generate reveal copy delete revoke token scrobble" },
   ] },
   { key: "labs", title: "Labs", settings: [
     { label: "Remember Labs choices", id: "labs-remember", keywords: "timeframes display save" },
@@ -103,7 +103,7 @@ export function PreferencesMenu({ section, onSelect, panels, isAdmin }: {
     </section>}
     {groups.map(group => <div className="preferences preferences-group" key={group.key}
       id={`preferences-${group.key}`} hidden={!!terms.length || active.key !== group.key}>
-      {panels[group.key]}
+      {(group.key !== "navidrome" || (!terms.length && active.key === group.key)) && panels[group.key]}
     </div>)}
   </>;
 }

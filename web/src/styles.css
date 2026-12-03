@@ -507,6 +507,14 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
   background:var(--accent-hover,var(--accent)); text-decoration:none;
 }
 .settings-error { color: var(--heart); }
+.api-key-list { display:grid; gap:12px; margin:0; padding:0; list-style:none; }
+.api-key-item { display:grid; gap:5px; min-width:0; }
+.api-key-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; }
+.api-key-row input { width:100%; font-family:ui-monospace, monospace; font-size:13px; }
+.api-key-actions { display:flex; align-items:center; gap:2px; }
+.api-key-actions .icon-button { min-width:36px; min-height:40px; }
+.api-key-actions .icon-button:disabled { opacity:.5; }
+.api-key-actions .api-key-delete:hover:enabled { color:var(--heart); }
 .photo-credit a { text-decoration: underline; text-underline-offset: 3px; }
 .import-panel { max-width: 620px; margin: 24px auto; }
 

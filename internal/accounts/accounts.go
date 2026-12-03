@@ -47,7 +47,10 @@ var activityRetentionSchema string
 //go:embed 007_ldap.sql
 var ldapSchema string
 
-//go:embed 008_online_artwork.sql
+//go:embed 008_listenbrainz_keys.sql
+var listenBrainzKeySchema string
+
+//go:embed 009_online_artwork.sql
 var artworkSchema string
 
 const SessionLifetime = 30 * 24 * time.Hour
@@ -152,11 +155,30 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 		fallthrough
-	case 7:
-		if _, err := tx.ExecContext(ctx, artworkSchema); err != nil {
+	case 7, 8:
+		// Both feature branches used version 8. Detect each migration so an
+		// upgrade preserves existing keys and the saved artwork setting.
+		var hasKeys, hasArtwork bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM pragma_table_info('listenbrainz_tokens') WHERE name = 'sealed'),
+				EXISTS (SELECT 1 FROM pragma_table_info('server_settings') WHERE name = 'online_artwork')
+		`).Scan(&hasKeys, &hasArtwork); err != nil {
 			return err
 		}
-	case 8:
+		if !hasKeys {
+			if _, err := tx.ExecContext(ctx, listenBrainzKeySchema); err != nil {
+				return err
+			}
+		}
+		if !hasArtwork {
+			if _, err := tx.ExecContext(ctx, artworkSchema); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 9"); err != nil {
+			return err
+		}
+	case 9:
 	default:
 		return fmt.Errorf("unsupported account schema version %d", version)
 	}
