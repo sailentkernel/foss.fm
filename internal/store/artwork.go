@@ -44,7 +44,8 @@ func artworkSubject(kind, name string, credits []string, id string, eligible boo
 type Artwork struct {
 	Key, Mode, State, Credit, License, LicenseURL, SourceURL, PinnedMBID string
 	Revision                                                             int64
-	HasImage                                                             bool
+	HasImage, Eligible                                                   bool
+	NextAttempt                                                          *int64
 }
 
 type ArtworkBatch struct {
@@ -54,62 +55,87 @@ type ArtworkBatch struct {
 // LookupArtwork queues only identities referenced by the source's covered history.
 func (s *Store) LookupArtwork(ctx context.Context, albumIDs, artistNames []string, now int64) (ArtworkBatch, error) {
 	batch := ArtworkBatch{Albums: map[string]Artwork{}, Artists: map[string]Artwork{}}
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		albums, artists, err := artworkSubjects(ctx, tx, albumIDs, artistNames)
+	var albums, artists map[string]ArtworkSubject
+	unique := make(map[string]ArtworkSubject, len(albumIDs)+len(artistNames))
+	keys := make([]string, 0, len(albumIDs)+len(artistNames))
+	var items map[string]Artwork
+	err := s.read(ctx, func(tx *sql.Tx) error {
+		var err error
+		albums, artists, err = artworkSubjects(ctx, tx, albumIDs, artistNames)
 		if err != nil {
 			return err
 		}
-		unique := make(map[string]ArtworkSubject, len(albums)+len(artists))
 		for _, subjects := range []map[string]ArtworkSubject{albums, artists} {
 			for _, subject := range subjects {
-				if earlier, exists := unique[subject.Key]; !exists || !earlier.Eligible {
+				earlier, exists := unique[subject.Key]
+				if !exists {
+					keys = append(keys, subject.Key)
+				}
+				if !exists || !earlier.Eligible {
 					unique[subject.Key] = subject
 				}
 			}
 		}
-		if len(unique) == 0 {
-			return nil
+		if len(keys) > 0 {
+			items, err = readArtwork(ctx, tx, keys)
 		}
-		subjects := make([]ArtworkSubject, 0, len(unique))
-		keys := make([]string, 0, len(unique))
-		for key, subject := range unique {
-			subjects = append(subjects, subject)
-			keys = append(keys, key)
-		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt)
-			SELECT value->>'Key', value->>'Kind', value->>'Name', value->'Credits', value->>'MBID', value->>'Eligible',
-				CASE WHEN value->>'Eligible' THEN 'pending' ELSE 'missing' END,
-				CASE WHEN value->>'Eligible' THEN ? END
-			FROM json_each(?) WHERE true
-			ON CONFLICT(key) DO UPDATE SET eligible = 1, credits_json = excluded.credits_json,
-				state = CASE WHEN mode = 'auto' AND pinned_mbid = '' THEN 'pending' ELSE state END,
-				next_attempt = CASE WHEN mode = 'auto' AND pinned_mbid = '' THEN excluded.next_attempt ELSE next_attempt END
-			WHERE artwork.eligible = 0 AND excluded.eligible = 1`, now, string(jsonTuple(subjects)))
-		if err != nil {
-			return err
-		}
-		items, err := readArtwork(ctx, tx, keys)
-		if err != nil {
-			return err
-		}
-		for id, subject := range albums {
-			batch.Albums[id] = items[subject.Key]
-		}
-		for name, subject := range artists {
-			batch.Artists[name] = items[subject.Key]
-		}
-		return nil
+		return err
 	})
-	return batch, err
+	if err != nil {
+		return batch, err
+	}
+	var subjects []ArtworkSubject
+	for key, subject := range unique {
+		item, exists := items[key]
+		if !exists || subject.Eligible && !item.Eligible {
+			subjects = append(subjects, subject)
+		}
+	}
+	if len(subjects) > 0 {
+		err = s.write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `
+				INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt)
+				SELECT value->>'Key', value->>'Kind', value->>'Name', value->'Credits', value->>'MBID', value->>'Eligible',
+					CASE WHEN value->>'Eligible' THEN 'pending' ELSE 'missing' END,
+					CASE WHEN value->>'Eligible' THEN ? END
+				FROM json_each(?) WHERE true
+				ON CONFLICT(key) DO UPDATE SET eligible = 1, credits_json = excluded.credits_json,
+					state = CASE WHEN mode = 'auto' AND pinned_mbid = '' THEN 'pending' ELSE state END,
+					next_attempt = CASE WHEN mode = 'auto' AND pinned_mbid = '' THEN excluded.next_attempt ELSE next_attempt END
+				WHERE artwork.eligible = 0 AND excluded.eligible = 1`, now, string(jsonTuple(subjects)))
+			if err == nil {
+				items, err = readArtwork(ctx, tx, keys)
+			}
+			return err
+		})
+		if err != nil {
+			return batch, err
+		}
+	}
+	for id, subject := range albums {
+		batch.Albums[id] = items[subject.Key]
+	}
+	for name, subject := range artists {
+		batch.Artists[name] = items[subject.Key]
+	}
+	return batch, nil
 }
 
 func artworkSubjects(ctx context.Context, tx *sql.Tx, albumIDs, artistNames []string) (map[string]ArtworkSubject, map[string]ArtworkSubject, error) {
 	albums := make(map[string]ArtworkSubject, len(albumIDs))
 	artists := make(map[string]ArtworkSubject, len(artistNames))
+	coverage, err := readCoverage(ctx, tx)
+	if err != nil {
+		return nil, nil, err
+	}
+	bounds, ok := coverage.restrict(nil)
+	if !ok {
+		return albums, artists, nil
+	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, album, album_artists_json, release_mbid, artists_json FROM covered_listens
-		WHERE album IS NOT NULL AND id IN (SELECT value FROM json_each(?))`, string(jsonTuple(albumIDs)))
+		SELECT id, album, album_artists_json, release_mbid, artists_json FROM listens
+		WHERE album IS NOT NULL AND played_at_epoch >= ? AND played_at_epoch < ?
+			AND id IN (SELECT value FROM json_each(?))`, bounds.Start, bounds.End, string(jsonTuple(albumIDs)))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -123,22 +149,24 @@ func artworkSubjects(ctx context.Context, tx *sql.Tx, albumIDs, artistNames []st
 		if err := json.Unmarshal([]byte(albumArtists), &credits); err != nil {
 			return nil, nil, err
 		}
-		eligible := len(credits) != 0 || releaseID != ""
 		if len(credits) == 0 {
-			// Identify legacy entries for local overrides. Do not submit
-			// track credits as evidence of an album's artist.
+			// Imported histories often only have track credits. The provider
+			// still validates the exact title and release credits before use.
 			if err := json.Unmarshal([]byte(trackArtists), &credits); err != nil {
 				return nil, nil, err
 			}
 		}
-		albums[id] = artworkSubject("album", title, credits, releaseID, eligible)
+		albums[id] = artworkSubject("album", title, credits, releaseID, len(credits) != 0 || releaseID != "")
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
 	rows, err = tx.QueryContext(ctx, `
-		SELECT DISTINCT artist FROM listen_artists JOIN covered_listens ON listen_id = id
-		WHERE artist IN (SELECT value FROM json_each(?))`, string(jsonTuple(artistNames)))
+		SELECT DISTINCT value FROM json_each(?) AS names
+		WHERE EXISTS (
+			SELECT 1 FROM listen_artists AS credit CROSS JOIN listens ON id = credit.listen_id
+			WHERE credit.artist = names.value AND played_at_epoch >= ? AND played_at_epoch < ?
+		)`, string(jsonTuple(artistNames)), bounds.Start, bounds.End)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -155,7 +183,7 @@ func artworkSubjects(ctx context.Context, tx *sql.Tx, albumIDs, artistNames []st
 
 func readArtwork(ctx context.Context, tx *sql.Tx, keys []string) (map[string]Artwork, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT key, mode, state, credit, license, license_url, source_url, pinned_mbid, revision, image IS NOT NULL
+		SELECT key, mode, state, credit, license, license_url, source_url, pinned_mbid, revision, image IS NOT NULL, eligible, next_attempt
 		FROM artwork WHERE key IN (SELECT value FROM json_each(?))`, string(jsonTuple(keys)))
 	if err != nil {
 		return nil, err
@@ -165,12 +193,20 @@ func readArtwork(ctx context.Context, tx *sql.Tx, keys []string) (map[string]Art
 	for rows.Next() {
 		var item Artwork
 		if err := rows.Scan(&item.Key, &item.Mode, &item.State, &item.Credit, &item.License, &item.LicenseURL, &item.SourceURL,
-			&item.PinnedMBID, &item.Revision, &item.HasImage); err != nil {
+			&item.PinnedMBID, &item.Revision, &item.HasImage, &item.Eligible, &item.NextAttempt); err != nil {
 			return nil, err
 		}
 		items[item.Key] = item
 	}
 	return items, rows.Err()
+}
+
+func (s *Store) ArtworkDue(ctx context.Context) (*int64, error) {
+	var due *int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT (SELECT next_attempt FROM artwork WHERE mode = 'auto' AND next_attempt IS NOT NULL
+			ORDER BY next_attempt, key LIMIT 1)`).Scan(&due)
+	return due, err
 }
 
 type ArtworkJob struct {

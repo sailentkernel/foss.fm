@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import type { Listen } from "../api/client";
-import { artistColor, artists, calendarLabel, connections, localDay, shift } from "../model";
+import { artistColor, artistPlayCounts, calendarLabel, connections, localDay, shift } from "../model";
 import { contrast, datesBetween } from "./model";
 
 const weekday = (day: string) => (new Date(day + "T12:00:00Z").getUTCDay() + 6) % 7;
@@ -23,9 +23,9 @@ export function previewData(rows: Listen[], zone: string) {
     byDay.get(date)!.push(row);
   }
 
-  const ranked = artists(rows).slice(0, 8);
+  const ranked = artistPlayCounts(rows).slice(0, 8);
   const names = new Set(ranked.map(({ name }) => name));
-  const edges = connections(rows.filter(row => row.artists.filter(name => names.has(name)).length > 1));
+  const edges = connections(rows, names);
   const velocityStart = [...byDay.keys()].sort()[0] ?? last;
   return { first, last, byDay, ranked, edges, velocityStart };
 }
@@ -78,7 +78,7 @@ function MonthPreview({ last, byDay }: PreviewData) {
 
 function VelocityPreview({ byDay, last, velocityStart }: PreviewData) {
   const dates = datesBetween(velocityStart, shift(last, 1));
-  const recent = artists([...byDay.values()].flat()).slice(0, 3);
+  const recent = artistPlayCounts([...byDay.values()].flat()).slice(0, 3);
   const series = recent.map(({ name }) => {
     let total = 0;
     const values = dates.map(day => {

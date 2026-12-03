@@ -78,14 +78,27 @@ type ListenPage struct {
 	HasMore  bool
 }
 
-func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage, error) {
-	result := ListenPage{Items: make([]Listen, 0, query.Limit+1)}
-	condition := []string{"1 = 1"}
-	var args []any
-	if query.Bounds != nil {
-		condition = append(condition, "played_at_epoch >= ? AND played_at_epoch < ?")
-		args = append(args, query.Bounds.Start, query.Bounds.End)
+const measuredSecondsSQL = "coalesce((duration_played_ms + 500) / 1000, duration_seconds)"
+const estimatedSecondsSQL = "coalesce(max(1, (track_length_ms + 500) / 1000), track_length_seconds)"
+const listenColumns = "id, played_at_epoch, title, artists_json, album, " + measuredSecondsSQL +
+	", album_artists_json, release_mbid, " + estimatedSecondsSQL
+
+func (coverage Coverage) restrict(bounds *Bounds) (Bounds, bool) {
+	if coverage.From == nil || coverage.To == nil {
+		return Bounds{}, false
 	}
+	selected := Bounds{Start: *coverage.From, End: *coverage.To}
+	if bounds != nil {
+		selected.Start = max(selected.Start, bounds.Start)
+		selected.End = min(selected.End, bounds.End)
+	}
+	return selected, selected.Start < selected.End
+}
+
+func listenFilter(query ListenQuery, bounds Bounds, orderByTime bool) (string, []any) {
+	from := "listens"
+	condition := []string{"played_at_epoch >= ?", "played_at_epoch < ?"}
+	args := []any{bounds.Start, bounds.End}
 	if query.Search != "" {
 		condition = append(condition, `(instr(viewer_lower(CAST(title AS BLOB)), ?) > 0 OR instr(viewer_lower(CAST(album AS BLOB)), ?) > 0
 			OR EXISTS (SELECT 1 FROM listen_artists AS credit
@@ -94,15 +107,20 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 		args = append(args, needle, needle, needle)
 	}
 	if query.Artist != "" {
-		condition = append(condition, "EXISTS (SELECT 1 FROM listen_artists WHERE listen_id = listens.id AND artist = ?)")
+		if orderByTime {
+			condition = append(condition, "EXISTS (SELECT 1 FROM listen_artists WHERE listen_id = listens.id AND artist = ?)")
+		} else {
+			from = "listen_artists AS credit CROSS JOIN listens ON listens.id = credit.listen_id"
+			condition = append(condition, "credit.artist = ?")
+		}
 		args = append(args, query.Artist)
 	}
 	if query.Album != nil {
 		if query.Album.ReleaseMBID != "" {
-			condition = append(condition, "album IS NOT NULL AND release_mbid = ?")
+			condition = append(condition, "album IS NOT NULL AND release_mbid <> '' AND release_mbid = ?")
 			args = append(args, query.Album.ReleaseMBID)
 		} else {
-			condition = append(condition, "release_mbid = '' AND album = ? AND "+albumCreditsSQL+" = ?")
+			condition = append(condition, "release_mbid = '' AND album IS NOT NULL AND album = ? AND "+albumCreditsSQL+" = ?")
 			args = append(args, query.Album.Title, string(jsonTuple(query.Album.Artists)))
 		}
 	}
@@ -114,35 +132,31 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 		condition = append(condition, "(played_at_epoch, id) < (?, ?)")
 		args = append(args, query.Before.PlayedAtUnix, query.Before.ID)
 	}
-	args = append(args, query.Limit+1)
+	return " FROM " + from + " WHERE " + strings.Join(condition, " AND "), args
+}
+
+func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage, error) {
+	result := ListenPage{Items: make([]Listen, 0, query.Limit+1)}
 	err := s.read(ctx, func(tx *sql.Tx) error {
 		var err error
 		result.Coverage, err = readCoverage(ctx, tx)
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `
-			SELECT id, played_at_epoch, title, artists_json, album,
-				coalesce((duration_played_ms + 500) / 1000, duration_seconds), album_artists_json, release_mbid,
-				coalesce(max(1, (track_length_ms + 500) / 1000), track_length_seconds)
-			FROM covered_listens AS listens
-			WHERE `+strings.Join(condition, " AND ")+`
-			ORDER BY played_at_epoch DESC, id DESC LIMIT ?`, args...)
+		bounds, ok := result.Coverage.restrict(query.Bounds)
+		if !ok {
+			return nil
+		}
+		filter, args := listenFilter(query, bounds, true)
+		rows, err := tx.QueryContext(ctx, "SELECT "+listenColumns+filter+
+			" ORDER BY played_at_epoch DESC, id DESC LIMIT ?", append(args, query.Limit+1)...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var row Listen
-			var artists, albumArtists string
-			if err := rows.Scan(&row.ID, &row.PlayedAtUnix, &row.Title, &artists, &row.Album, &row.DurationSeconds,
-				&albumArtists, &row.ReleaseMBID, &row.TrackLengthSeconds); err != nil {
-				return err
-			}
-			if err := json.Unmarshal([]byte(artists), &row.Artists); err != nil {
-				return err
-			}
-			if err := json.Unmarshal([]byte(albumArtists), &row.AlbumArtists); err != nil {
+			row, err := scanListen(rows)
+			if err != nil {
 				return err
 			}
 			result.Items = append(result.Items, row)
@@ -154,4 +168,21 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 		result.Items = result.Items[:query.Limit]
 	}
 	return result, err
+}
+
+type listenerRow interface {
+	Scan(...any) error
+}
+
+func scanListen(rows listenerRow, extra ...any) (row Listen, err error) {
+	var artists, albumArtists string
+	fields := []any{&row.ID, &row.PlayedAtUnix, &row.Title, &artists, &row.Album, &row.DurationSeconds,
+		&albumArtists, &row.ReleaseMBID, &row.TrackLengthSeconds}
+	if err = rows.Scan(append(fields, extra...)...); err == nil {
+		err = json.Unmarshal([]byte(artists), &row.Artists)
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(albumArtists), &row.AlbumArtists)
+	}
+	return
 }

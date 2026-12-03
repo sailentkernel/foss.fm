@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -457,5 +460,174 @@ func TestArtistVelocityUsesLocalDatesAndFullCollaborationCredits(t *testing.T) {
 	selection := get[store.Velocity](t, h, "/stats/velocity"+period+"&artists="+artists)
 	if len(selection.Artists) != 0 || len(selection.Series) != 2 || !reflect.DeepEqual(selection.Series[0], response.Series[1]) {
 		t.Fatalf("incorrect selected series: %+v", selection)
+	}
+}
+
+func TestMusicProfileKeepsLifetimeAlbumsAndPeriodCounts(t *testing.T) {
+	h := readHandler(seedDemo(t, false))
+	query := url.Values{
+		"artist": {"Glass Harbor"}, "start_date": {"2026-02-12"}, "end_date": {"2026-02-13"}, "timezone": {"Europe/Helsinki"},
+	}
+	profile := get[musicProfile](t, h, "/library/profile?"+query.Encode())
+	if profile.FirstPlayed == nil || *profile.FirstPlayed != "2026-02-10T22:00:00Z" ||
+		profile.Plays != 1 || profile.Seconds != 150 || profile.Known != 1 || profile.Estimated != 0 ||
+		len(profile.Recent) != 1 || len(profile.Tracks) != 1 || profile.Tracks[0].Plays != 1 ||
+		profile.AlbumCount != 2 || len(profile.Albums) != 2 ||
+		profile.Albums[0].Title != "Night Index" || profile.Albums[0].Plays != 0 ||
+		profile.Albums[1].Title != "Folded Maps" || profile.Albums[1].Plays != 1 {
+		t.Fatalf("unexpected music profile: %+v", profile)
+	}
+	query.Del("artist")
+	query.Set("album", profile.Albums[1].Key)
+	album := get[musicProfile](t, h, "/library/profile?"+query.Encode())
+	if album.Latest == nil || album.Latest.ID != profile.Albums[1].ListenID || album.Plays != 1 || len(album.Tracks) != 1 {
+		t.Fatalf("unexpected album profile: %+v", album)
+	}
+}
+
+func TestImportedAlbumWithoutAlbumCreditsCanQueueArtwork(t *testing.T) {
+	db := seedDemo(t, false)
+	page, err := db.ListListens(t.Context(), store.ListenQuery{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range page.Items {
+		if row.Album == nil || len(row.AlbumArtists) != 0 {
+			continue
+		}
+		batch, err := db.LookupArtwork(t.Context(), []string{row.ID}, nil, time.Now().Unix())
+		if err != nil || batch.Albums[row.ID].State != "pending" {
+			t.Fatalf("album from older history did not queue: %+v, %v", batch, err)
+		}
+		return
+	}
+	t.Fatal("fixture is missing a legacy album")
+}
+
+func TestListenCollectionSharesArtworkReferences(t *testing.T) {
+	h := readHandler(seedDemo(t, false))
+	const dates = "?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki"
+	individual := get[collectionPage](t, h, "/listens/collection"+dates)
+	references := get[collectionPage](t, h, "/listens/collection"+dates+"&mode=references")
+	if len(individual.Plays) != 5 || len(references.Plays) != 5 || len(references.Tracks) != 4 ||
+		references.NextCursor != nil {
+		t.Fatalf("unexpected collection: %+v", references)
+	}
+	firstByTrack := map[int]any{}
+	for i, play := range references.Plays {
+		track := int(play[2].(float64))
+		if _, ok := firstByTrack[track]; !ok {
+			firstByTrack[track] = individual.Plays[i][0]
+		}
+		if play[0] != nil || references.Tracks[track][5] != firstByTrack[track] ||
+			!reflect.DeepEqual(play[1:], individual.Plays[i][1:]) {
+			t.Fatalf("incorrect reference for play %v and metadata %v", play, references.Tracks[track])
+		}
+	}
+}
+
+func TestBrowseCatalogRanksArtistsAndAlbumsWithinTheSelectedDates(t *testing.T) {
+	h := readHandler(seedDemo(t, false))
+	const dates = "?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe/Helsinki"
+	type albumPage struct {
+		Items []profileAlbum `json:"items"`
+		Next  *int           `json:"next_offset"`
+	}
+	albums := get[albumPage](t, h, "/library/albums"+dates+"&limit=1")
+	if len(albums.Items) != 1 || albums.Items[0].Title != "Folded Maps" || albums.Items[0].Plays != 2 || albums.Next == nil || *albums.Next != 1 {
+		t.Fatalf("unexpected first album page %+v", albums)
+	}
+	second := get[albumPage](t, h, "/library/albums"+dates+"&limit=1&offset=1")
+	if len(second.Items) != 1 || second.Items[0].Title != "Night Index" || second.Next != nil {
+		t.Fatalf("unexpected second album page %+v", second)
+	}
+	recent := get[albumPage](t, h, "/library/albums"+dates+"&sort=recent&limit=1")
+	if len(recent.Items) != 1 || recent.Items[0].ListenID != second.Items[0].ListenID {
+		t.Fatalf("recent albums did not sort by latest listen %+v", recent)
+	}
+
+	type artistPage struct {
+		Items      []catalogArtist `json:"items"`
+		Count      int             `json:"count"`
+		TotalCount int             `json:"total_count"`
+		Total      int             `json:"total"`
+	}
+	catalog := get[artistPage](t, h, "/library/artists"+dates+"&sort=seconds&covers=true&limit=1")
+	if len(catalog.Items) != 1 || catalog.Count != 2 || catalog.TotalCount != 2 || catalog.Total != 720 {
+		t.Fatalf("unexpected artist page %+v", catalog)
+	}
+	artist := catalog.Items[0]
+	if artist.Name != "Glass Harbor" || artist.Tracks != 2 || artist.Plays != 4 || artist.Seconds != 360 ||
+		artist.Known != 3 || artist.Estimated != 0 || artist.Cover == nil || artist.Cover.ListenID != albums.Items[0].ListenID {
+		t.Fatalf("unexpected artist %+v", artist)
+	}
+
+	one := get[artistPage](t, h, "/library/artists?start_date=2026-02-13&end_date=2026-02-14&timezone=UTC&covers=true&sort=recent&limit=1")
+	if len(one.Items) != 1 || one.Items[0].Cover == nil || one.Items[0].Cover.Title != "Night Index" {
+		t.Fatalf("artist cover included plays outside the selected date range: %+v", one)
+	}
+}
+
+func TestAlbumSearchPreservesPlayCountsAcrossReleaseNames(t *testing.T) {
+	day := parseDate(t, "2026-03-01")
+	db := testStore(t, day.Unix())
+	w := store.Window{Kind: "initial", From: day, Until: day, Start: day.Unix(), End: day.AddDate(0, 0, 1).Unix()}
+	const release = "55fbf75a-9e83-4209-af00-bc710302b817"
+	first, alternate := "Album", "Different title"
+	commit(t, db, w, []store.ListenInput{
+		{PlayedAtUnix: w.Start + 1, Title: "One", Artists: []string{"Band"}, ReleaseMBID: release, Album: &first},
+		{PlayedAtUnix: w.Start + 2, Title: "Two", Artists: []string{"Band"}, ReleaseMBID: release, Album: &alternate},
+	})
+	page := get[store.LibraryPage](t, readHandler(db), "/library/search?kind=albums&q=different")
+	if len(page.Items) != 1 || page.Items[0].Name != alternate || page.Items[0].Plays != 2 || page.Items[0].ReleaseMBID != release {
+		t.Fatalf("unexpected release with alternate titles: %+v", page)
+	}
+}
+
+func TestAssetsNegotiateCompressedVersionedBundles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := "assets/index-Ab12_dE4.js"
+	data := []byte("console.log('viewer');")
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var encoded bytes.Buffer
+	gzipper := gzip.NewWriter(&encoded)
+	if _, err := gzipper.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := gzipper.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name+".gz"), encoded.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, encoding := range []string{"gzip, br", "gzip;q=0"} {
+		r := httptest.NewRequest(http.MethodGet, "/"+name, nil)
+		r.Header.Set("Accept-Encoding", encoding)
+		w := httptest.NewRecorder()
+		Assets(dir).ServeHTTP(w, r)
+		if w.Code != http.StatusOK || w.Header().Get("Vary") != "Accept-Encoding" ||
+			!strings.Contains(w.Header().Get("Cache-Control"), "immutable") ||
+			!strings.Contains(w.Header().Get("Content-Type"), "javascript") {
+			t.Fatalf("unexpected static response: %d %v", w.Code, w.Header())
+		}
+		if encoding == "gzip, br" {
+			reader, err := gzip.NewReader(w.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(reader)
+			reader.Close()
+			if err != nil || !bytes.Equal(body, data) || w.Header().Get("Content-Encoding") != "gzip" {
+				t.Fatalf("incorrect compressed body: %q, %v", body, err)
+			}
+		} else if !bytes.Equal(w.Body.Bytes(), data) || w.Header().Get("Content-Encoding") != "" {
+			t.Fatal("sent gzip to a client that disabled it")
+		}
 	}
 }

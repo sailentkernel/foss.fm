@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -88,6 +87,7 @@ type publicProfile struct {
 	Bio           *string                   `json:"bio,omitempty"`
 	AvatarVersion *int64                    `json:"avatar_version,omitempty"`
 	Connections   []accounts.ProfileSection `json:"connections"`
+	HasListening  bool                      `json:"has_listening,omitempty"`
 	Relationship  *profileRelationship      `json:"relationship,omitempty"`
 	Overview      *totals                   `json:"overview,omitempty"`
 	Artists       *[]rankedArtist           `json:"top_artists,omitempty"`
@@ -113,6 +113,11 @@ func (a api) viewProfile(w http.ResponseWriter, r *http.Request, query url.Value
 	if !ok {
 		return
 	}
+	view := query.Get("view")
+	if view != "" && view != "profile" && view != "listening" {
+		invalidQuery(w, "Choose profile or listening.")
+		return
+	}
 	profile, err := a.accounts.Store.SharedProfile(r.Context(), username, a.profile.ID)
 	if err != nil {
 		profileReadError(w, err)
@@ -134,8 +139,9 @@ func (a api) viewProfile(w http.ResponseWriter, r *http.Request, query url.Value
 	if a.profile.ID != "" && a.profile.ID != profile.ID {
 		result.Relationship = &profileRelationship{Following: profile.Following, FollowsYou: profile.FollowsYou}
 	}
-	if shares(accounts.ShareOverview) || shares(accounts.ShareArtists) || shares(accounts.ShareAlbums) ||
-		shares(accounts.ShareTracks) || shares(accounts.ShareRecent) || shares(accounts.ShareActivity) {
+	result.HasListening = shares(accounts.ShareOverview) || shares(accounts.ShareArtists) || shares(accounts.ShareAlbums) ||
+		shares(accounts.ShareTracks) || shares(accounts.ShareRecent) || shares(accounts.ShareActivity)
+	if view != "profile" && result.HasListening {
 		if err := a.sharedStats(r, profile, &result); err != nil {
 			unavailable(w)
 			return
@@ -165,35 +171,42 @@ func (a api) sharedStats(r *http.Request, profile accounts.SharedProfile, result
 	source, releaseSource := v.Active()
 	defer releaseSource()
 	shares := profile.Visibility.Shares
-	bounds := store.Bounds{Start: math.MinInt64, End: math.MaxInt64}
-	if shares(accounts.ShareOverview) {
-		data, err := source.DB.ReadOverview(ctx, bounds)
-		if err != nil {
-			return err
+	var sections store.SharedSections
+	for _, item := range []struct {
+		share accounts.ProfileSection
+		flag  store.SharedSections
+	}{
+		{accounts.ShareOverview, store.SharedTotals}, {accounts.ShareArtists, store.SharedArtists},
+		{accounts.ShareAlbums, store.SharedAlbums}, {accounts.ShareTracks, store.SharedTracks},
+	} {
+		if shares(item.share) {
+			sections |= item.flag
 		}
-		summary := wireTotals(data.Totals)
-		result.Overview = &summary
 	}
-	if shares(accounts.ShareArtists) || shares(accounts.ShareAlbums) || shares(accounts.ShareTracks) {
-		data, err := source.DB.ReadRankings(ctx, bounds, 5)
+	if sections != 0 {
+		data, err := source.DB.ReadSharedSummary(ctx, sections)
 		if err != nil {
 			return err
 		}
-		if shares(accounts.ShareArtists) {
+		if sections&store.SharedTotals != 0 {
+			summary := wireTotals(data.Totals)
+			result.Overview = &summary
+		}
+		if sections&store.SharedArtists != 0 {
 			artists := make([]rankedArtist, 0, len(data.Artists))
 			for _, item := range data.Artists {
 				artists = append(artists, rankedArtist(item))
 			}
 			result.Artists = &artists
 		}
-		if shares(accounts.ShareAlbums) {
+		if sections&store.SharedAlbums != 0 {
 			albums := make([]rankedTrack, 0, len(data.Albums))
 			for _, item := range data.Albums {
 				albums = append(albums, rankedTrack{Title: item.Title, Artists: item.Artists, Plays: item.Plays})
 			}
 			result.Albums = &albums
 		}
-		if shares(accounts.ShareTracks) {
+		if sections&store.SharedTracks != 0 {
 			tracks := make([]rankedTrack, 0, len(data.Tracks))
 			for _, item := range data.Tracks {
 				tracks = append(tracks, rankedTrack(item))
@@ -220,7 +233,7 @@ func (a api) sharedStats(r *http.Request, profile accounts.SharedProfile, result
 		if err != nil {
 			return err
 		}
-		data, err := source.DB.ReadActivity(ctx, selected.dayBounds(), time.UTC)
+		data, err := source.DB.ReadActivity(ctx, selected.dayBounds())
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,6 @@
 import { useContext, useState } from "react";
 import type { ReactNode } from "react";
-import type { ArtworkBatch, Listen } from "../api/client";
+import type { ArtworkBatch } from "../api/client";
 import { ArtworkImage, PhotoCredit } from "../components/Artwork";
 import { EmptyState, fmt } from "../components/Listening";
 import { StudioMode } from "../components/Preferences";
@@ -37,9 +37,9 @@ export function WallPoster({ artist, rank, preferences, artwork, value, preview 
   </article>;
 }
 
-export function ArtistWall({ wallArtists, count, wallPreferences, onWallChange, artwork, time, zone }: {
+export function ArtistWall({ wallArtists, count, wallPreferences, onWallChange, artwork, time, zone, pending }: {
   wallArtists: WallArtist[]; count: number; wallPreferences: WallPreferences; onWallChange: (patch: Partial<WallPreferences>) => void;
-  artwork: ArtworkBatch; time: (rows: Listen[]) => ReactNode; zone: string;
+  artwork: ArtworkBatch; time: (artist: LabArtist) => ReactNode; zone: string; pending: boolean;
 }) {
   const studio = useContext(StudioMode);
   const { layout, sort, density, fit } = wallPreferences;
@@ -78,12 +78,12 @@ export function ArtistWall({ wallArtists, count, wallPreferences, onWallChange, 
           <option value="crop">Fill tile</option><option value="whole">Show full image</option>
         </select></label>
       </div>
-      <p className="wall-artwork-note">Use Online artwork in <a href="#settings?section=history">Preferences</a> to look up missing images.</p>
+      <p className="wall-artwork-note">Administrators can enable online artwork in Server settings.</p>
     </details>}
-    {wallArtists.length ? <section className={`artist-poster-wall lab-panel${studio || layout === "list" ? " wall-list-mode" : ""}`}
+    {pending ? <p className="notice" role="status">Loading artist rankings…</p> : wallArtists.length ? <section className={`artist-poster-wall lab-panel${studio || layout === "list" ? " wall-list-mode" : ""}`}
       data-density={density} data-fit={fit} aria-label={rankLabel}>
       {wallArtists.map((artist, index) => <WallPoster key={artist.name} artist={artist} rank={index + 1}
-        preferences={wallPreferences} artwork={artwork} value={sort === "seconds" ? time(artist.items) : sort === "recent"
+        preferences={wallPreferences} artwork={artwork} value={sort === "seconds" ? time(artist) : sort === "recent"
           ? localTimestamp(new Date(artist.recent).toISOString(), zone) : `${playCount(artist.plays)}`} />)}
     </section> : <EmptyState title="No artists played in this timeframe" />}
   </>;

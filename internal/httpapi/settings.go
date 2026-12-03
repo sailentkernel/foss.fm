@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/sailentkernel/navidrome-viewer/internal/calendar"
-	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 type settingsResponse struct {
@@ -19,8 +18,13 @@ type settingsResponse struct {
 func (a api) getSettings(w http.ResponseWriter, r *http.Request, _ url.Values) {
 	source, release := a.viewer.Active()
 	defer release()
+	settings, err := a.accounts.Store.Settings(r.Context())
+	if err != nil {
+		unavailable(w)
+		return
+	}
 	writeJSON(w, http.StatusOK, settingsResponse{
-		SourceID: source.ID, Timezone: source.Settings.Timezone, OnlineArtwork: source.Settings.OnlineArtwork,
+		SourceID: source.ID, Timezone: source.Settings.Timezone, OnlineArtwork: settings.OnlineArtwork,
 		ListenBrainzURL: a.protection.originFor(r) + "/1/",
 	})
 }
@@ -40,7 +44,7 @@ func (a api) saveSettings(w http.ResponseWriter, r *http.Request, query url.Valu
 		invalidQuery(w, "Enter UTC, an IANA timezone, or a fixed offset such as +02:00.")
 		return
 	}
-	if err := a.viewer.SaveSettings(r.Context(), store.LocalSettings{Timezone: zone.String(), OnlineArtwork: input.OnlineArtwork}); err != nil {
+	if err := a.viewer.SaveTimezone(r.Context(), zone.String()); err != nil {
 		unavailable(w)
 		return
 	}

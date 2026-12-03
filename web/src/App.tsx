@@ -70,7 +70,7 @@ export default function App() {
   if (profile === undefined) return <SessionLoading />;
   let page;
   if (!profile) page = <SignedOut admin={isAdminPage} onSignedIn={(next) => {
-    if (next.is_admin && !isAdminPage) history.replaceState(null, "", "/admin");
+    if (isAdminPage && next.is_admin) history.replaceState(null, "", "/");
     updateProfile(next);
   }} />;
   else if (isAdminPage) {
@@ -127,7 +127,6 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
   const [historyError, setHistoryError] = useState("");
   const [pollVersion, setPollVersion] = useState(0);
   const refresh = useCallback(() => setPollVersion((version) => version + 1), []);
-  const sourceID = settings?.source_id;
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
@@ -137,7 +136,6 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
     return () => controller.abort();
   }, [loadVersion]);
   useEffect(() => {
-    if (!sourceID) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -164,7 +162,7 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [sourceID, pollVersion, refresh]);
+  }, [pollVersion, refresh]);
 
   if (!settings && error) return <LoadFailure error={error} onRetry={() => setLoadVersion((version) => version + 1)} />;
   if (!settings) return <SessionLoading />;

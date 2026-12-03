@@ -4,8 +4,12 @@ export const shift = (key: string, n: number) => {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+const timestampFormatters = new Map<string, Intl.DateTimeFormat>();
+
 export function localDay(instant: string, zone: string) {
-  const parts = dateFormat(instant, zone, {
+  if (zone === "UTC" && instant.endsWith("Z")) return instant.slice(0, 10);
+  const parts = dateFormat(dayFormatters, instant, zone, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -27,7 +31,7 @@ export function validZone(zone: string) {
 }
 
 function dateFormat(
-  instant: string, zone: string, options: Intl.DateTimeFormatOptions, locale?: string,
+  formatters: Map<string, Intl.DateTimeFormat>, instant: string, zone: string, options: Intl.DateTimeFormatOptions, locale: string,
 ) {
   const date = new Date(instant);
   if (/^[+-]\d\d:\d\d$/.test(zone)) {
@@ -35,11 +39,16 @@ function dateFormat(
     date.setTime(date.getTime() + (zone[0] === "-" ? -minutes : minutes) * 60000);
     zone = "UTC";
   }
-  return new Intl.DateTimeFormat(locale, { ...options, timeZone: zone }).formatToParts(date);
+  let formatter = formatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone: zone });
+    formatters.set(zone, formatter);
+  }
+  return formatter.formatToParts(date);
 }
 
 export function localTimestamp(instant: string, zone: string) {
-  return dateFormat(instant, zone, { dateStyle: "medium", timeStyle: "short" }, "en-GB")
+  return dateFormat(timestampFormatters, instant, zone, { dateStyle: "medium", timeStyle: "short" }, "en-GB")
     .map((part) => part.value).join("");
 }
 export const calendarLabel = (date: string, options: Intl.DateTimeFormatOptions) =>
@@ -81,16 +90,18 @@ export type Artist = {
   plays: number;
   songs: { title: string; artists: string[]; plays: number }[];
 };
-export function artists(rows: Listen[]): Artist[] {
+export function artists(rows: Listen[], included?: ReadonlySet<string>): Artist[] {
   const names = new Map<
     string,
     Map<string, { title: string; artists: string[]; plays: number }>
   >();
-  for (const row of rows)
+  for (const row of rows) {
+    let key: string | undefined;
     for (const name of row.artists) {
+      if (included && !included.has(name)) continue;
+      key ??= JSON.stringify([row.title, row.artists]);
       if (!names.has(name)) names.set(name, new Map());
-      const songs = names.get(name)!,
-        key = JSON.stringify([row.title, row.artists]);
+      const songs = names.get(name)!;
       const song = songs.get(key) || {
         title: row.title,
         artists: row.artists,
@@ -99,6 +110,7 @@ export function artists(rows: Listen[]): Artist[] {
       song.plays++;
       songs.set(key, song);
     }
+  }
   return [...names]
     .map(([name, songs]) => ({
       name,
@@ -112,7 +124,19 @@ export function artists(rows: Listen[]): Artist[] {
     }))
     .sort((a, b) => b.plays - a.plays || binary(a.name, b.name));
 }
-export function segments(rows: Listen[], top = artists(rows).slice(0, 3).map((artist) => artist.name)) {
+export function artistPlayCounts(rows: Listen[]) {
+  const counts = new Map<string, number>();
+  for (const row of rows)
+    for (const artist of row.artists)
+      counts.set(artist, (counts.get(artist) ?? 0) + 1);
+  return [...counts].sort(([a, x], [b, y]) => y - x || binary(a, b)).map(([name, plays]) => ({ name, plays }));
+}
+
+export function dailyTopArtists(rows: Listen[]) {
+  return artistPlayCounts(rows).slice(0, 3).map(({ name }) => name);
+}
+
+export function segments(rows: Listen[], top = dailyTopArtists(rows)) {
   const rank = new Map(top.map((name, i) => [name, i]));
   const counts = Array<number>(top.length + 1).fill(0);
   for (const row of rows) {
@@ -145,22 +169,33 @@ export function albums(rows: Listen[]) {
   return [...result.values()];
 }
 
+function mostPlayedAlbum(albums: Iterable<Album>) {
+  let best: Album | null = null;
+  for (const album of albums) {
+    if (!best || (best.plays - album.plays || binary(album.title, best.title) ||
+      binary(JSON.stringify(album.artists), JSON.stringify(best.artists)) || binary(album.key, best.key)) < 0) best = album;
+  }
+  return best;
+}
+
 export function topAlbum(rows: Listen[]) {
-  return albums(rows).sort((a, b) => b.plays - a.plays || binary(a.title, b.title) ||
-    binary(JSON.stringify(a.artists), JSON.stringify(b.artists)) || binary(a.key, b.key))[0] ?? null;
+  return mostPlayedAlbum(albums(rows));
 }
 
 export function topAlbumsByArtist(rows: Listen[]) {
-  const byArtist = new Map<string, Listen[]>();
+  const byArtist = new Map<string, Map<string, Album>>();
   for (const row of rows) {
     if (row.album === null) continue;
+    const key = albumKey(row);
     for (const artist of row.artists) {
-      const plays = byArtist.get(artist);
-      if (plays) plays.push(row);
-      else byArtist.set(artist, [row]);
+      let albums = byArtist.get(artist);
+      if (!albums) byArtist.set(artist, albums = new Map());
+      const album = albums.get(key);
+      if (album) album.plays++;
+      else albums.set(key, { key, title: row.album, artists: row.album_artists ?? row.artists, plays: 1, listenID: row.id });
     }
   }
-  return new Map([...byArtist].map(([artist, plays]) => [artist, topAlbum(plays)]));
+  return new Map([...byArtist].map(([artist, albums]) => [artist, mostPlayedAlbum(albums.values())]));
 }
 
 export function rankedTracks(rows: Listen[]) {
@@ -184,22 +219,26 @@ export function listeningTime(seconds: number, unit: string) {
 export function duration(rows: Listen[]) {
   let seconds = 0,
     known = 0;
-  for (const row of rows)
+  let estimated = 0;
+  for (const row of rows) {
     if (row.duration_seconds !== null) {
       known++;
       seconds += row.duration_seconds;
+    } else if (row.track_length_seconds) {
+      estimated++;
+      seconds += row.track_length_seconds;
     }
-  const estimated = rows.filter((row) => row.duration_seconds === null && row.track_length_seconds);
-  for (const row of estimated) seconds += row.track_length_seconds!;
-  return { seconds, known, estimated: estimated.length, missing: rows.length - known - estimated.length };
+  }
+  return { seconds, known, estimated, missing: rows.length - known - estimated };
 }
-export function connections(rows: Listen[]) {
+export function connections(rows: Listen[], included?: ReadonlySet<string>) {
   const pairs = new Map<string, { a: string; b: string; plays: number }>();
   for (const row of rows)
     for (let i = 0; i < row.artists.length; i++)
       for (let j = i + 1; j < row.artists.length; j++) {
-        const [a, b] = [row.artists[i], row.artists[j]],
-          key = JSON.stringify([a, b]),
+        const a = row.artists[i], b = row.artists[j];
+        if (included && (!included.has(a) || !included.has(b))) continue;
+        const key = JSON.stringify([a, b]),
           pair = pairs.get(key) || { a, b, plays: 0 };
         pair.plays++;
         pairs.set(key, pair);

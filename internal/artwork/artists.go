@@ -200,8 +200,8 @@ func (p *Providers) wikidataImage(ctx context.Context, entity, id string) (strin
 }
 
 type commonsFile struct {
-	ThumbURL, DescriptionURL string
-	ExtMetadata              map[string]struct{ Value string }
+	URL, ThumbURL, DescriptionURL string
+	ExtMetadata                   map[string]struct{ Value string }
 }
 
 func (p *Providers) commonsImage(ctx context.Context, filename string) (store.ArtworkResult, error) {
@@ -214,14 +214,18 @@ func (p *Providers) commonsImage(ctx context.Context, filename string) (store.Ar
 	}
 	ok, err := p.getJSON(ctx, commonsAPI, url.Values{
 		"action": {"query"}, "titles": {"File:" + filename}, "prop": {"imageinfo"}, "iiprop": {"url|extmetadata"},
-		"iiurlwidth": {"480"}, "iiextmetadatafilter": {"Artist|Attribution|LicenseShortName|LicenseUrl"},
+		"iiurlwidth": {"500"}, "iiextmetadatafilter": {"Artist|Attribution|LicenseShortName|LicenseUrl"},
 		"format": {"json"}, "formatversion": {"2"},
 	}, &response)
 	if err != nil || !ok || len(response.Query.Pages) != 1 || len(response.Query.Pages[0].ImageInfo) != 1 {
 		return store.ArtworkResult{}, err
 	}
 	file := response.Query.Pages[0].ImageInfo[0]
-	thumb, source := httpsURL(file.ThumbURL, "upload.wikimedia.org"), httpsURL(file.DescriptionURL, "commons.wikimedia.org")
+	imageURL := file.ThumbURL
+	if imageURL == "" {
+		imageURL = file.URL
+	}
+	thumb, source := httpsURL(imageURL, "upload.wikimedia.org"), httpsURL(file.DescriptionURL, "commons.wikimedia.org")
 	credit := creditText(file.ExtMetadata["Attribution"].Value)
 	if credit == "" {
 		credit = creditText(file.ExtMetadata["Artist"].Value)

@@ -3,14 +3,20 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"os"
+	"path"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
 type pageStatusKey struct{}
+
+var versionedAsset = regexp.MustCompile(`^assets/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css)$`)
 
 func servePage(w http.ResponseWriter, r *http.Request, assets http.Handler, status int) {
 	if assets == nil {
@@ -34,6 +40,13 @@ func Assets(dir string) http.Handler {
 		case status == 0:
 			if name != "" && fs.ValidPath(name) {
 				if info, err := fs.Stat(files, name); err == nil && !info.IsDir() {
+					if versionedAsset.MatchString(name) {
+						w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+						w.Header().Add("Vary", "Accept-Encoding")
+						if acceptsGzip(r.Header.Get("Accept-Encoding")) && serveCompressedAsset(w, r, files, name, info) {
+							return
+						}
+					}
 					server.ServeHTTP(w, r)
 					return
 				}
@@ -62,4 +75,20 @@ func Assets(dir string) http.Handler {
 			_, _ = w.Write(index)
 		}
 	})
+}
+
+func serveCompressedAsset(w http.ResponseWriter, r *http.Request, files fs.FS, name string, info fs.FileInfo) bool {
+	file, err := files.Open(name + ".gz")
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	content, ok := file.(io.ReadSeeker)
+	if !ok {
+		return false
+	}
+	w.Header().Set("Content-Type", mime.TypeByExtension(path.Ext(name)))
+	w.Header().Set("Content-Encoding", "gzip")
+	http.ServeContent(w, r, name, info.ModTime(), content)
+	return true
 }

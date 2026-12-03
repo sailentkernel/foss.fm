@@ -12,6 +12,22 @@ import (
 )
 
 func TestListenBrainzKeyMigration(t *testing.T) {
+	for _, schema := range []struct {
+		name          string
+		keys, artwork bool
+	}{
+		{name: "version seven"},
+		{name: "main version eight", keys: true},
+		{name: "optimize version eight", artwork: true},
+	} {
+		t.Run(schema.name, func(t *testing.T) {
+			testListenBrainzKeyMigration(t, schema.keys, schema.artwork)
+		})
+	}
+}
+
+func testListenBrainzKeyMigration(t *testing.T, hasKeys, hasArtwork bool) {
+	t.Helper()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "viewer.db")
 	root := path + ".accounts"
@@ -35,6 +51,29 @@ func TestListenBrainzKeyMigration(t *testing.T) {
 		INSERT INTO listenbrainz_tokens (account_id, digest) VALUES ('old', ?)`, digest(legacyValue)); err != nil {
 		t.Fatal(err)
 	}
+	var existingKey ListenBrainzKey
+	var existingToken string
+	if hasKeys {
+		if _, err := old.ExecContext(ctx, listenBrainzKeySchema); err != nil {
+			t.Fatal(err)
+		}
+		store := &Store{db: old, root: root}
+		existingKey, err = store.CreateListenBrainzKey(ctx, "old", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		existingToken, err = store.RevealListenBrainzKey(ctx, "old", existingKey.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hasArtwork {
+		for _, step := range []string{artworkSchema, "UPDATE server_settings SET online_artwork = 1", "PRAGMA user_version = 8"} {
+			if _, err := old.ExecContext(ctx, step); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -44,11 +83,29 @@ func TestListenBrainzKeyMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	settings, err := s.Settings(ctx)
+	if err != nil || settings.OnlineArtwork != hasArtwork {
+		t.Fatalf("migrated artwork setting: %+v, %v", settings, err)
+	}
+	var version int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 9 {
+		t.Fatalf("migrated schema version: %d, %v", version, err)
+	}
+	if hasKeys {
+		if token, err := s.RevealListenBrainzKey(ctx, "old", existingKey.ID); err != nil || token != existingToken {
+			t.Fatalf("existing key did not survive the upgrade: %v", err)
+		}
+	}
+
 	keys, err := s.ListListenBrainzKeys(ctx, "old")
-	if err != nil || len(keys) != 1 || keys[0].Suffix != "" || keys[0].CreatedAt != nil {
+	want := 1
+	if hasKeys {
+		want++
+	}
+	if err != nil || len(keys) != want || keys[want-1].Suffix != "" || keys[want-1].CreatedAt != nil {
 		t.Fatalf("migrated key metadata: %+v, %v", keys, err)
 	}
-	if _, err := s.RevealListenBrainzKey(ctx, "old", keys[0].ID); !errors.Is(err, ErrLegacyListenBrainzToken) {
+	if _, err := s.RevealListenBrainzKey(ctx, "old", keys[want-1].ID); !errors.Is(err, ErrLegacyListenBrainzToken) {
 		t.Fatalf("migrated key reveal error = %v", err)
 	}
 	newKey, err := s.CreateListenBrainzKey(ctx, "old", time.Now())

@@ -93,6 +93,19 @@ func TestKnownAlbumUsesReleaseFront(t *testing.T) {
 	}
 }
 
+func TestAlbumFallsBackToSmallerThumbnail(t *testing.T) {
+	front := "coverartarchive.org/release/" + releaseID + "/front-"
+	var calls []string
+	p := mockProviders(t, map[string]mockReply{
+		front + "500": {Status: 200, Body: make([]byte, MaxImage+1)},
+		front + "250": pngReply(t),
+	}, &calls)
+	result, err := p.Resolve(t.Context(), store.ArtworkSubject{Kind: "album", MBID: releaseID})
+	if err != nil || result.Image == nil || result.MBID != releaseID || !reflect.DeepEqual(calls, []string{front + "500", front + "250"}) {
+		t.Fatalf("smaller thumbnail resolution: %+v, %v, %v", result, err, calls)
+	}
+}
+
 func TestProviderThrottleSuppressesMoreRequests(t *testing.T) {
 	p := NewProviders()
 	p.gap = 0

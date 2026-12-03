@@ -26,7 +26,7 @@ type artworkItem struct {
 	MusicBrainzID string  `json:"musicbrainz_id"`
 }
 
-func (a api) wireArtwork(values map[string]store.Artwork) map[string]artworkItem {
+func (a api) wireArtwork(values map[string]store.Artwork, online bool, now int64) map[string]artworkItem {
 	result := make(map[string]artworkItem, len(values))
 	for id, value := range values {
 		item := artworkItem{Key: value.Key, Mode: value.Mode, State: value.State,
@@ -39,8 +39,10 @@ func (a api) wireArtwork(values map[string]store.Artwork) map[string]artworkItem
 			item.ImageURL = &src
 		case value.Mode == "hidden":
 			item.State = "hidden"
-		case !a.source.Settings.OnlineArtwork:
+		case !online:
 			item.State = "disabled"
+		case item.State == "missing" && value.NextAttempt != nil && *value.NextAttempt <= now:
+			item.State = "pending"
 		}
 		result[id] = item
 	}
@@ -62,16 +64,32 @@ func (a api) lookupArtwork(w http.ResponseWriter, r *http.Request, _ url.Values)
 		invalidQuery(w, "Select up to 100 listens and 50 artists for artwork.")
 		return
 	}
-	batch, err := a.source.DB.LookupArtwork(r.Context(), input.AlbumIDs, input.Artists, a.now().Unix())
+	now := a.now().Unix()
+	batch, err := a.source.DB.LookupArtwork(r.Context(), input.AlbumIDs, input.Artists, now)
 	if err != nil {
 		unavailable(w)
 		return
 	}
-	a.nudgeArtwork(r)
+	settings, err := a.accounts.Store.Settings(r.Context())
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	var due *int64
+	for _, items := range []map[string]store.Artwork{batch.Albums, batch.Artists} {
+		for _, item := range items {
+			if item.NextAttempt != nil && (due == nil || *item.NextAttempt < *due) {
+				due = item.NextAttempt
+			}
+		}
+	}
+	if due != nil {
+		a.nudgeArtwork(r, *due)
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Albums  map[string]artworkItem `json:"albums"`
 		Artists map[string]artworkItem `json:"artists"`
-	}{a.wireArtwork(batch.Albums), a.wireArtwork(batch.Artists)})
+	}{a.wireArtwork(batch.Albums, settings.OnlineArtwork, now), a.wireArtwork(batch.Artists, settings.OnlineArtwork, now)})
 }
 
 func (a api) checkArtworkSource(w http.ResponseWriter, sourceID string) bool {
@@ -138,7 +156,7 @@ func (a api) overrideArtwork(w http.ResponseWriter, r *http.Request, _ url.Value
 		writeError(w, http.StatusNotFound, "not_found", "The artwork item was not found.")
 		return
 	}
-	a.nudgeArtwork(r)
+	a.nudgeArtwork(r, a.now().Unix())
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -167,10 +185,8 @@ func (a api) artworkImage(w http.ResponseWriter, r *http.Request, query url.Valu
 	_, _ = w.Write(image)
 }
 
-func (a api) nudgeArtwork(r *http.Request) {
-	if a.accounts != nil && a.source.Settings.OnlineArtwork {
-		if err := a.accounts.Store.NudgeArtwork(r.Context(), a.profile.ID, a.now()); err == nil {
-			a.accounts.WakeArtwork()
-		}
+func (a api) nudgeArtwork(r *http.Request, due int64) {
+	if changed, err := a.accounts.Store.NudgeArtwork(r.Context(), a.profile.ID, due, a.now().Unix()); err == nil && changed {
+		a.accounts.WakeArtwork()
 	}
 }

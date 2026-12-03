@@ -34,31 +34,50 @@ func (s *Store) SearchLibrary(ctx context.Context, query LibraryQuery) (result L
 	switch query.Kind {
 	case "artists":
 		statement = `
-			SELECT artist AS name, count(*) AS plays, '[]', '', '', '', artist AS result_identity
-			FROM covered_listens JOIN listen_artists ON listen_id = id
-			WHERE instr(viewer_lower(CAST(artist AS BLOB)), ?) > 0
-			GROUP BY artist`
+			WITH credits AS (
+				SELECT artists_json, count(*) AS plays FROM listens
+				WHERE played_at_epoch >= ?1 AND played_at_epoch < ?2
+				GROUP BY artists_json
+			)
+			SELECT credit.value AS name, sum(plays) AS plays, '[]', '', '', '', credit.value AS result_identity
+			FROM credits CROSS JOIN json_each(artists_json) AS credit
+			WHERE credit.type = 'text'
+			GROUP BY name HAVING instr(viewer_lower(CAST(name AS BLOB)), ?3) > 0`
 	case "albums":
 		statement = `
-			WITH matching AS (
-				SELECT id, album, release_mbid, ` + albumCreditsSQL + ` AS credits, ` + albumIdentitySQL + ` AS identity,
-					instr(viewer_lower(CAST(album AS BLOB)), ?) > 0 AS matches FROM covered_listens
-				WHERE album IS NOT NULL
+			WITH legacy_names AS MATERIALIZED (
+				SELECT DISTINCT album AS name FROM listens WHERE release_mbid = '' AND album IS NOT NULL
+			), legacy AS (
+				SELECT json_array(album, json(` + albumCreditsSQL + `)) AS identity, count(*) AS plays, max(id) AS representative
+				FROM legacy_names CROSS JOIN listens ON album = name
+				WHERE release_mbid = '' AND album IS NOT NULL AND played_at_epoch >= ?1 AND played_at_epoch < ?2
+					AND instr(viewer_lower(CAST(name AS BLOB)), ?3) > 0
+				GROUP BY identity
+			), editions AS (
+				SELECT release_mbid, album, count(*) AS plays, max(id) AS listen_id
+				FROM listens
+				WHERE release_mbid <> '' AND album IS NOT NULL AND played_at_epoch >= ?1 AND played_at_epoch < ?2
+				GROUP BY release_mbid, album
 			), grouped AS (
-				SELECT identity, count(*) AS plays, max(id) FILTER (WHERE matches) AS representative
-				FROM matching GROUP BY identity
-				HAVING representative IS NOT NULL
+				SELECT identity, plays, representative FROM legacy
+				UNION ALL
+				SELECT json_array(release_mbid), sum(plays),
+					max(listen_id) FILTER (WHERE instr(viewer_lower(CAST(album AS BLOB)), ?3) > 0) AS representative
+				FROM editions GROUP BY release_mbid HAVING representative IS NOT NULL
 			)
-			SELECT album AS name, plays, credits, id, release_mbid, '', matching.identity AS result_identity
-			FROM grouped JOIN matching ON id = representative`
+			SELECT album AS name, plays, ` + albumCreditsSQL + `, id, release_mbid, '', identity AS result_identity
+			FROM grouped JOIN listens ON id = representative`
 	case "tracks":
 		statement = `
-			WITH grouped AS (
-				SELECT title, artists_json, count(*) AS plays,
+			WITH titles AS MATERIALIZED (SELECT DISTINCT title FROM listens),
+			matching AS (
+				SELECT title FROM titles WHERE instr(viewer_lower(CAST(title AS BLOB)), ?3) > 0
+			), grouped AS (
+				SELECT plays.title, artists_json, count(*) AS plays,
 					coalesce(max(id) FILTER (WHERE album IS NOT NULL), max(id)) AS representative
-				FROM covered_listens
-				WHERE instr(viewer_lower(CAST(title AS BLOB)), ?) > 0
-				GROUP BY title, artists_json
+				FROM matching CROSS JOIN listens AS plays ON plays.title = matching.title
+				WHERE played_at_epoch >= ?1 AND played_at_epoch < ?2
+				GROUP BY plays.title, artists_json
 			)
 			SELECT grouped.title AS name, plays, grouped.artists_json, id, '', coalesce(album, ''),
 				grouped.artists_json AS result_identity
@@ -71,8 +90,16 @@ func (s *Store) SearchLibrary(ctx context.Context, query LibraryQuery) (result L
 	}
 	result.Items = make([]LibraryEntry, 0, query.Limit)
 	err = s.read(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, statement+" ORDER BY "+order+" LIMIT ? OFFSET ?",
-			[]byte(query.Search), query.Limit+1, query.Offset)
+		coverage, err := readCoverage(ctx, tx)
+		if err != nil {
+			return err
+		}
+		bounds, ok := coverage.restrict(nil)
+		if !ok {
+			return nil
+		}
+		rows, err := tx.QueryContext(ctx, statement+" ORDER BY "+order+" LIMIT ?4 OFFSET ?5",
+			bounds.Start, bounds.End, []byte(query.Search), query.Limit+1, query.Offset)
 		if err != nil {
 			return err
 		}

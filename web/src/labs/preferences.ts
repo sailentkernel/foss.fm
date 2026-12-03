@@ -2,6 +2,19 @@ import { useEffect, useState } from "react";
 import { keep, stored } from "../components/Preferences";
 
 export const periodPresets = ["lifetime", "week", "month", "year", "custom"] as const;
+export const labDefinitions: Record<string, {
+    name: string;
+    description: string;
+}> = {
+    activity: { name: "Activity history", description: "See your listening habits, one day at a time." },
+    quilt: { name: "Album quilt", description: "Arrange album covers and export a PNG." },
+    velocity: { name: "Artist velocity", description: "Compare cumulative artist plays." },
+    pixels: { name: "Listening grid", description: "Daily plays and artist breakdowns." },
+    bubbles: { name: "Artist bubbles", description: "Compare artists by share of plays or listening time." },
+    wall: { name: "Artist wall", description: "Rank artists and choose how their artwork is displayed." },
+    atlas: { name: "Artist map", description: "Explore genre clusters and shared artist credits." },
+};
+
 export const wallCounts = [5, 10, 25, 50] as const;
 export const mapCounts = [8, 16, 24] as const;
 export const velocityPresets = ["7", "30", "90", "365", "custom"] as const;

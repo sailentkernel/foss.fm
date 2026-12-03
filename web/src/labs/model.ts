@@ -1,7 +1,7 @@
 import type { Activity, Listen } from "../api/client";
-import { albumKey, artistColor, binary, duration, shift } from "../model";
+import { albumKey, binary, shift } from "../model";
 import { albumLink, artistLink } from "../components/Listening";
-import type { BubbleMeasure, WallPreferences } from "./preferences";
+import type { WallPreferences } from "./preferences";
 
 export type Album = { key: string; title: string; credits: string[]; rows: Listen[]; reference: string };
 export function albums(rows: Listen[]): Album[] {
@@ -16,33 +16,36 @@ export function albums(rows: Listen[]): Album[] {
   return [...grouped.values()].sort((a, b) => b.rows.length - a.rows.length || binary(a.key, b.key));
 }
 export const artistURL = artistLink;
-export const albumURL = (album: Album) => albumLink(album.key, album.title);
+export const albumURL = (album: Pick<Album, "key" | "title">) => albumLink(album.key, album.title);
 export const palette = ["#6f8777", "#8c7e9b", "#ae8856", "#72929d", "#a07e74", "#7f8581"];
 
-export type LabArtist = { name: string; items: Listen[]; plays: number; seconds: number; recent: number };
+export type LabArtist = { name: string; plays: number; seconds: number; known: number; estimated: number; recent: number };
 
 export function labArtistTotals(rows: Listen[]): LabArtist[] {
-  const byArtist = new Map<string, { items: Listen[]; recent: number }>();
+  const byArtist = new Map<string, LabArtist>();
   for (const row of rows) {
     const playedAt = Date.parse(row.played_at);
+    const seconds = row.duration_seconds ?? row.track_length_seconds ?? 0;
+    const known = row.duration_seconds !== null;
+    const estimated = !known && !!row.track_length_seconds;
     for (const name of row.artists) {
-      const artist = byArtist.get(name) ?? { items: [], recent: playedAt };
-      artist.items.push(row);
+      let artist = byArtist.get(name);
+      if (!artist) {
+        artist = { name, plays: 0, seconds: 0, known: 0, estimated: 0, recent: playedAt };
+        byArtist.set(name, artist);
+      }
+      artist.plays++;
+      artist.seconds += seconds;
+      if (known) artist.known++;
+      if (estimated) artist.estimated++;
       artist.recent = Math.max(artist.recent, playedAt);
-      byArtist.set(name, artist);
     }
   }
-  return [...byArtist].map(([name, { items, recent }]) => ({ name, items, plays: items.length, seconds: duration(items).seconds, recent }));
+  return [...byArtist.values()];
 }
 
 export function rankLabArtists(totals: LabArtist[], sort: WallPreferences["sort"]) {
   return [...totals].sort((a, b) => b[sort] - a[sort] || binary(a.name, b.name));
-}
-
-export function bubbleRanking(totals: LabArtist[], measure: BubbleMeasure) {
-  const ranked = rankLabArtists(totals.filter(entry => entry[measure] > 0), measure);
-  return { list: ranked.slice(0, 12), count: ranked.length, total: totals.reduce((sum, entry) => sum + entry[measure], 0),
-    colors: new Map(totals.map(({ name }) => [name, artistColor(name)])) };
 }
 
 export function datesBetween(start: string, end: string) {

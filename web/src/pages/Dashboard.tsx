@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { AccountProps } from "../App";
 import { allListens, get, send } from "../api/client";
-import type { Activity, Comparison, Listen, Overview, Rankings, Settings, HistoryStatus, SettingsInput } from "../api/client";
+import type { Activity, AlbumSummary, CatalogAlbums, CatalogArtists, Comparison, Listen, Overview, Rankings, Settings, HistoryStatus, SettingsInput } from "../api/client";
 import { AccountSettings, ListenerProfile } from "../components/Account";
 import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "../components/Artwork";
 import { ErrorPage } from "../components/ErrorPage";
@@ -20,17 +20,20 @@ import { People, PublicProfileResults } from "../components/People";
 import { Icon, PageHeading, Shell } from "../components/Shell";
 import { NavidromeSettings } from "../components/NavidromeSettings";
 import { HistoryImportForm } from "../components/HistoryImport";
-import { albums, artists, calendarLabel, coverageLabels, duration, label, listeningTime, localDay, playCount, rankedTracks, shift, topAlbum, topAlbumsByArtist, validZone } from "../model";
+import { albumKey, albums, artistPlayCounts, artists, calendarLabel, coverageLabels, dailyTopArtists, duration, label, listeningTime, localDay, playCount, segments, shift, topAlbum, topAlbumsByArtist, validZone } from "../model";
+import { useCatalog } from "./useCatalog";
+import { useMusicProfile } from "./useMusicProfile";
 import { useHistory } from "./useHistory";
-import { Labs, labDefinitions } from "../labs/Labs";
 import { ArtistMap } from "../labs/ArtistMap";
 import { ArtistBubbles } from "../labs/ArtistBubbles";
 import { ArtistWall, WallPoster } from "../labs/ArtistWall";
 import { Velocity, velocityPresetsLabels } from "../labs/Velocity";
-import { albums as labAlbums, bubbleRanking, labArtistTotals, monthsBefore, observedStreak, rankLabArtists } from "../labs/model";
-import { defaultPeriod, useLabsPreferences } from "../labs/preferences";
+import { albums as labAlbums, labArtistTotals, monthsBefore, observedStreak, rankLabArtists } from "../labs/model";
+import { defaultPeriod, labDefinitions, useLabsPreferences } from "../labs/preferences";
 import type { Period } from "../labs/preferences";
 import { ListenerHeader } from "../components/ListenerHeader";
+
+const Labs = lazy(() => import("../labs/Labs"));
 
 const pages = {
   overview: "Overview", history: "Listening history", artists: "Artists", albums: "Albums",
@@ -69,17 +72,26 @@ function shiftMonth(month: string, offset: number) {
   return date.toISOString().slice(0, 7);
 }
 
-function useCollection(filter: Record<string, string> | null, revision: number | undefined, reload: number) {
-  const key = filter ? JSON.stringify(filter) : "";
+function useCollection(filter: Record<string, string> | null, revision: number | undefined, reload: number, includePlayIDs = false) {
+  const key = filter ? JSON.stringify(includePlayIDs ? filter : { ...filter, mode: "references" }) : "";
+  const completed = useRef<{ key: string; revision?: number; reload: number; rows: Listen[] }>(null);
   const [result, setResult] = useState<{ key: string; rows?: Listen[]; error?: string }>({ key: "" });
   const [progress, setProgress] = useState(0);
   useEffect(() => {
     if (!key) return;
+    const cached = completed.current;
+    if (cached?.key === key && cached.revision === revision && cached.reload === reload) {
+      setResult({ key, rows: cached.rows });
+      return;
+    }
     const abort = new AbortController();
     setProgress(0);
     setResult((previous) => previous.key === key ? { ...previous, error: undefined } : { key });
     allListens(JSON.parse(key), abort.signal, setProgress).then((rows) => {
-      if (!abort.signal.aborted) setResult({ key, rows });
+      if (!abort.signal.aborted) {
+        completed.current = { key, revision, reload, rows };
+        setResult({ key, rows });
+      }
     }).catch((error: Error) => {
       if (!abort.signal.aborted) setResult((previous) => ({ ...previous, key, error: error.message }));
     });
@@ -109,7 +121,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
   const today = localDay(new Date().toISOString(), zone);
   const [weekOffset, setWeekOffset] = useState(0);
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [labAlbumSelection, setLabAlbumSelection] = useState<string[]>([]);
+  const [quiltOrder, setQuiltOrder] = useState<"plays" | "recent">("plays");
   const [day, setDay] = useState<string | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState<string>();
@@ -138,10 +150,13 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
   const filters = { start_date: start, end_date: end, timezone: zone };
   const monthStart = month + "-01";
   const monthEnd = shiftMonth(month, 1) + "-01";
+  const monthLabel = calendarLabel(monthStart, { month: "long", year: "numeric" });
   const isAtlas = isLabs && experiment === "atlas";
   const isLabActivity = isLabs && experiment === "activity";
   const isVelocity = isLabs && experiment === "velocity";
   const isLabGrid = isLabs && experiment === "pixels";
+  const isQuilt = isLabs && experiment === "quilt";
+  const isGallery = isLabs && !experiment && !studio;
   const isWall = isLabs && experiment === "wall";
   const isBubbles = isLabs && experiment === "bubbles";
   const labMonth = labPreferences.gridMonth || today.slice(0, 7);
@@ -184,7 +199,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
       setDay(null);
       setDetail(null);
       setEditingArtwork(null);
-      setLabAlbumSelection([]);
+      setQuiltOrder("plays");
       setLimit(24);
     }
     window.addEventListener("hashchange", change);
@@ -228,16 +243,15 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     if (!statsKey) return;
     const abort = new AbortController();
     const filters = JSON.parse(statsKey);
-    setStats((previous) => previous?.key === statsKey ? { ...previous, error: undefined } : undefined);
-    Promise.all([
-      get<Overview>("stats/overview", filters, abort.signal),
-      get<Rankings>("stats/rankings", { ...filters, limit: 5 }, abort.signal),
-      lifetime ? Promise.resolve(null) : get<Comparison>("stats/comparison", filters, abort.signal),
-    ]).then(([overview, rankings, comparison]) => {
-      if (!abort.signal.aborted) setStats({ key: statsKey, overview, rankings, comparison });
-    }).catch((error: Error) => {
-      if (!abort.signal.aborted) setStats((previous) => ({ ...previous, key: statsKey, error: error.message }));
-    });
+    setStats((previous) => previous?.key === statsKey
+      ? { ...previous, error: undefined, comparison: lifetime ? null : previous.comparison } : undefined);
+    function merge(update: { overview?: Overview; rankings?: Rankings; comparison?: Comparison; error?: string }) {
+      if (!abort.signal.aborted) setStats(previous => ({ ...(previous?.key === statsKey ? previous : {}), key: statsKey, ...update }));
+    }
+    const fail = (error: Error) => merge({ error: error.message });
+    void get<Overview>("stats/overview", filters, abort.signal).then(overview => merge({ overview })).catch(fail);
+    void get<Rankings>("stats/rankings", { ...filters, limit: 5 }, abort.signal).then(rankings => merge({ rankings })).catch(fail);
+    if (!lifetime) void get<Comparison>("stats/comparison", filters, abort.signal).then(comparison => merge({ comparison })).catch(fail);
     return () => abort.abort();
   }, [statsKey, revision, reload, lifetime]);
   const summary = stats?.key === statsKey ? stats?.overview?.totals : undefined;
@@ -283,15 +297,26 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     ...(scopedAlbum ? { album: scopedAlbum } : {}),
     ...(scopedTrack ? { track: scopedTrack } : {}),
   };
-  const collectionFilter = !ready || isVelocity ? null : activityFilter ?? outsideWindow ?? (isLabs && hasWindow
-    ? { ...labRange, timezone: zone } : isProfile && Object.keys(scope).length ? scope
-    : hasWindow && (["artists", "albums"].includes(page) || scopedHistory) ? { ...filters, ...(scopedHistory ? scope : {}) } : null);
-  const { rows, error: rowsError, progress } = useCollection(collectionFilter, revision, reload);
-  const scopedRows = isProfile && !Object.keys(scope).length ? emptyListens : rows;
-  const profileRows = useMemo(() => isProfile && validDates ? scopedRows?.filter((row) => {
-    const date = localDay(row.played_at, zone);
-    return start <= date && date < end;
-  }) ?? [] : [], [isProfile, scopedRows, start, end, validDates, zone]);
+  const collectionFilter = !ready || isLabActivity ? null
+    : activityFilter ?? outsideWindow ?? (hasWindow && (isAtlas || isGallery) ? { ...labRange, timezone: zone } : null);
+  const albumCatalog = useCatalog<CatalogAlbums>("albums", hasWindow && (page === "albums" || isQuilt) ? {
+    ...filters, ...(isQuilt ? { ...labRange, sort: quiltOrder === "plays" ? "top" : "recent", limit: 6 } : {}),
+  } : null, revision, reload);
+  const artistCatalog = useCatalog<CatalogArtists>("artists", hasWindow && (page === "artists" || isWall || isBubbles) ? {
+    ...filters,
+    ...(isWall ? { ...labRange, sort: wall.sort, limit: wall.count, covers: String(!studio && wall.artwork !== "photo") }
+      : isBubbles ? { ...labRange, sort: labPreferences.bubbles, limit: 12, positive_only: "true" }
+      : { covers: String(!studio) }),
+  } : null, revision, reload);
+  const { rows, error: rowsError, progress } = useCollection(collectionFilter, revision, reload, isOther);
+  const singleDay = useCollection(isLabActivity && detail
+    ? { start_date: detail, end_date: shift(detail, 1), timezone: zone } : null, revision, reload);
+  const detailRows = isLabActivity ? singleDay.rows : rows;
+  const musicFilter = isProfile && ready && Object.keys(scope).length
+    ? { ...(validDates ? filters : { timezone: zone, start_date: today, end_date: shift(today, 1) }), ...scope }
+    : null;
+  const music = useMusicProfile(musicFilter, revision, reload);
+  const musicProfile = music.profile;
   const byDay = useMemo(() => {
     const result = new Map<string, Listen[]>();
     if (!activityKey) return result;
@@ -306,53 +331,58 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
   const topByDay = useMemo(() => page === "calendar" || isLabActivity || isLabGrid
     ? new Map([...byDay].map(([date, rows]) => [date, topAlbum(rows)])) : new Map<string, ReturnType<typeof topAlbum>>(), [byDay, page, isLabActivity, isLabGrid]);
   const pickedDay = detail ?? day;
-  const dayAlbum = pickedDay ? topByDay.get(pickedDay) : undefined;
+  const dayAlbum = useMemo(() => isLabActivity && detailRows ? topAlbum(detailRows)
+    : pickedDay ? topByDay.get(pickedDay) : undefined, [isLabActivity, detailRows, pickedDay, topByDay]);
+  const chartParts = useMemo(() => new Map(page === "overview" && activity ? activity.days.map(({ date }) => {
+    const rows = byDay.get(date) ?? emptyListens;
+    const names = dailyTopArtists(rows);
+    return [date, { names, segments: segments(rows, names) }] as const;
+  }) : []), [page, activity, byDay]);
 
   const recentFilter = day ? { start_date: day, end_date: shift(day, 1), timezone: zone } : filters;
   const feedQuery = hasWindow && page === "overview" ? recentFilter
-    : hasWindow && page === "history" && !scopedHistory ? { ...filters, q: query } : null;
+    : hasWindow && page === "history" ? { ...filters, ...scope, q: query } : null;
   const feed = useHistory(feedQuery, page === "overview" ? 5 : 20, revision);
-  const otherRows = isOther ? (rows ?? []).filter((row) =>
-    !row.artists.some((artist) => excludedArtists.includes(artist))) : [];
-  const otherArtists = isOther ? artists(otherRows) : [];
-  const historyRows = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return (scopedRows ?? []).filter((row) => !needle || [row.title, row.album, ...row.artists].some((text) => text?.toLowerCase().includes(needle)));
-  }, [scopedRows, query]);
-  const feedRows = scopedHistory ? historyRows.slice(0, limit) : feed.page?.items ?? [];
-  const atlasNodes = useMemo(() => isAtlas && rows ? artists(rows).slice(0, mapPreferences.count) : [], [isAtlas, rows, mapPreferences.count]);
+  const otherRows = useMemo(() => isOther ? (rows ?? []).filter((row) =>
+    !row.artists.some((artist) => excludedArtists.includes(artist))) : [], [isOther, rows, params]);
+  const otherArtists = useMemo(() => isOther ? artists(otherRows) : [], [isOther, otherRows]);
+  const feedRows = feed.page?.items ?? emptyListens;
+  const atlasNodes = useMemo(() => isAtlas && rows ? artistPlayCounts(rows).slice(0, mapPreferences.count) : [], [isAtlas, rows, mapPreferences.count]);
   const activeArtist = atlasNodes.find((artist) => artist.name === selectedArtist) ?? atlasNodes[0];
-  const labRecords = useMemo(() => isLabs && (!experiment || experiment === "quilt") ? labAlbums(rows ?? []) : [], [isLabs, experiment, rows]);
-  const isGallery = isLabs && !experiment && !studio;
-  const labTotals = useMemo(() => isWall || isGallery || isBubbles ? labArtistTotals(rows ?? []) : [], [isWall, isGallery, isBubbles, rows]);
-  const wallLimit = isWall ? wall.count : isGallery ? 3 : 0;
-  const wallCovers = useMemo(() => wallLimit && wall.artwork !== "photo" ? topAlbumsByArtist(rows ?? []) : undefined, [wallLimit, wall.artwork, rows]);
-  const wallArtists = useMemo(() => wallLimit ? rankLabArtists(labTotals, wall.sort).slice(0, wallLimit)
-    .map(artist => ({ ...artist, cover: wallCovers?.get(artist.name) ?? null })) : [], [wallLimit, labTotals, wall.sort, wallCovers]);
-  const bubbleData = useMemo(() => bubbleRanking(isBubbles ? labTotals : [], labPreferences.bubbles), [isBubbles, labTotals, labPreferences.bubbles]);
+  const labRecords = useMemo(() => isGallery ? labAlbums(rows ?? []).slice(0, 6)
+    : isQuilt ? (albumCatalog.page?.items ?? []).map(album => ({
+      key: album.key, title: album.title, credits: album.artists, reference: album.listen_id,
+    })) : [], [isGallery, isQuilt, rows, albumCatalog.page]);
+  const galleryArtists = useMemo(() => {
+    if (!isGallery || !rows) return [];
+    const ranked = rankLabArtists(labArtistTotals(rows), wall.sort).slice(0, 3);
+    const covers = wall.artwork !== "photo" ? topAlbumsByArtist(rows) : undefined;
+    return ranked.map(artist => ({ ...artist, cover: covers?.get(artist.name) ?? null }));
+  }, [isGallery, rows, wall.sort, wall.artwork]);
+  const wallArtists = isWall ? (artistCatalog.page?.items ?? []).map(artist => ({
+    ...artist, recent: Date.parse(artist.recent), cover: artist.cover ? displayAlbum(artist.cover) : null,
+  })) : galleryArtists;
+  const bubblePage = isBubbles ? artistCatalog.page : undefined;
 
   const shelf = useMemo(() => page === "overview" ? albums(rows ?? []).slice(0, 5) : [], [page, rows]);
   const bannerAlbums = page === "overview" && stats?.key === statsKey ? (stats.rankings?.albums ?? []).map(album => ({
     key: JSON.stringify(album.release_mbid ? [album.release_mbid] : [album.title, album.artists]),
     title: album.title, artists: album.artists, plays: album.plays, listenID: album.listen_id,
   })) : [];
-  const profileAlbums = useMemo(() => isProfile ? albums(scopedRows ?? []) : [], [isProfile, scopedRows]);
-  const profileCounts = useMemo(() => new Map(albums(profileRows).map((album) => [album.key, album.plays])), [profileRows]);
-  const albumList = useMemo(() => {
-    if (page === "artist" || page === "track") return profileAlbums.map((album) => ({ ...album, plays: profileCounts.get(album.key) ?? 0 }));
-    if (page === "albums") return albums(rows ?? []).sort((a, b) => b.plays - a.plays);
-    return [];
-  }, [page, profileAlbums, profileCounts, rows]);
-  const artistList = useMemo(() => {
-    if (page !== "artists" || !rows) return [];
-    const covers = topAlbumsByArtist(rows);
-    return artists(rows).map(({ name, plays, songs }) => ({ name, plays, tracks: songs.length, cover: covers.get(name) ?? null }));
-  }, [page, rows]);
-  const trackList = useMemo(() => page === "artist" || page === "album"
-    ? rankedTracks(profileRows).slice(0, 5) : [], [page, profileRows]);
-  const displayedAlbums = albumList.slice(0, limit);
-  const displayedArtists = artistList.slice(0, limit);
-  const heroAlbum = page === "album" || page === "track" ? profileAlbums[0] : undefined;
+  const profileAlbums = useMemo(() => (musicProfile?.albums ?? []).map(album => ({
+    key: album.key, title: album.title, artists: album.artists, plays: validDates ? album.plays : 0, listenID: album.listen_id,
+  })), [musicProfile, validDates]);
+  const labError = rowsError || activityError || (isQuilt ? albumCatalog.error : isWall || isBubbles ? artistCatalog.error : undefined);
+  const trackList = validDates ? musicProfile?.tracks ?? [] : [];
+  const profileRecent = validDates ? musicProfile?.recent ?? emptyListens : emptyListens;
+  const displayedAlbums = isProfile ? profileAlbums : page === "albums" ? albumCatalog.page?.items.map(displayAlbum) ?? [] : [];
+  const displayedArtists = page === "artists" ? (artistCatalog.page?.items ?? []).map(artist => ({
+    ...artist, cover: artist.cover ? displayAlbum(artist.cover) : null,
+  })) : [];
+  const latest = musicProfile?.latest;
+  const heroAlbum = page === "track" ? profileAlbums[0] : page === "album" && latest?.album ? {
+    title: latest.album, listenID: latest.id, artists: latest.album_artists ?? latest.artists, key: albumKey(latest),
+  } : undefined;
 
   const albumIDs = [...new Set([
     ...shelf.map((album) => album.listenID), ...displayedAlbums.map((album) => album.listenID),
@@ -360,18 +390,20 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     ...wallArtists.flatMap(({ cover }) => cover ? [cover.listenID] : []),
     ...feedRows.filter((row) => row.album).map((row) => row.id),
     ...trackList.slice(0, limit).filter(({ row }) => row.album).map(({ row }) => row.id),
-    ...(detail ? (byDay.get(detail) ?? []).slice(0, 8) : profileRows.slice(0, 5)).filter((row) => row.album).map((row) => row.id),
+    ...(detail ? (isLabActivity ? detailRows ?? [] : byDay.get(detail) ?? []).slice(0, 8) : profileRecent).filter((row) => row.album).map((row) => row.id),
     ...otherRows.slice(0, limit).filter((row) => row.album).map((row) => row.id),
+    ...(dayAlbum ? [dayAlbum.listenID] : []),
     ...Array.from(topByDay.values()).flatMap((album) => album ? [album.listenID] : []),
     ...(heroAlbum ? [heroAlbum.listenID] : []),
     ...bannerAlbums.map(album => album.listenID),
-    ...labRecords.slice(0, 6).map(album => album.reference), ...labAlbumSelection,
+    ...labRecords.map(album => album.reference),
   ])];
   const artistNames = [...new Set([
     ...rankings.map((artist) => artist.artist),
+    ...displayedArtists.map(artist => artist.name),
     ...otherArtists.slice(0, limit).map((artist) => artist.name),
     ...(activeArtist ? [activeArtist.name] : []), ...(page === "artist" && scopedArtist ? [scopedArtist] : []),
-    ...bubbleData.list.map(artist => artist.name),
+    ...(bubblePage?.items.map(artist => artist.name) ?? []),
     ...(wall.artwork !== "album" ? wallArtists.map(artist => artist.name) : []),
   ])];
   const artwork = useArtwork(settings.source_id, settings.online_artwork, albumIDs, artistNames, revision);
@@ -447,7 +479,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
 
   const timeAction = "Show listening time in " + (unit === "hours" ? "minutes" : "hours");
   const toggleTime = () => setUnit(unit === "hours" ? "minutes" : "hours");
-  const title = page === "artist" ? scopedArtist : page === "album" ? heroAlbum?.title ?? scopedTitle : page === "track" ? scopedRows?.[0]?.title ?? "Song" : page === "missing" ? "Page not found"
+  const title = page === "artist" ? scopedArtist : page === "album" ? heroAlbum?.title ?? scopedTitle : page === "track" ? latest?.title ?? "Song" : page === "missing" ? "Page not found"
     : isLabs && experiment ? labDefinitions[experiment].name : pages[page];
   const canStepPeriod = preset === "week" || preset === "month";
   const periodControls = <div className="period-controls">
@@ -470,6 +502,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
   const profileHistory = page === "artist" ? { artist: scopedArtist }
     : page === "album" ? { album: scopedAlbum, title } : { track: scopedTrack, title };
   const listNotice = (message: string, action = retry) => <p className="notice" role="alert">{message} <button className="text-link" onClick={action}>Retry</button></p>;
+  const catalog = page === "albums" ? albumCatalog : artistCatalog;
   const collectionStatus = rowsError ? listNotice(rowsError) : collectionFilter && !rows ? <p className="notice" role="status">
     Loading listening history…{progress > 0 && ` ${playCount(progress)} loaded.`}
   </p> : null;
@@ -477,16 +510,15 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     feed.busy && !feed.page ? <p className="notice" role="status">Loading listens…</p> : null;
   const table = (items: Listen[]) => <ListenTable rows={items} zone={zone} artwork={artwork.batch} edit={(row) =>
     setEditingArtwork({ kind: "album", title: row.album!, reference: row.id })} />;
-  const topNames = rankings.slice(0, 4).map((artist) => artist.artist);
-  function otherLink(date?: string) {
-    const selection = new URLSearchParams({ from: date ?? chartStart, to: date ? shift(date, 1) : chartEnd });
-    for (const name of topNames) selection.append("exclude", name);
+  function otherLink(date: string, names: string[]) {
+    const selection = new URLSearchParams({ from: date, to: shift(date, 1) });
+    for (const name of names) selection.append("exclude", name);
     return "#other?" + selection;
   }
-  const monthLabel = calendarLabel(monthStart, { month: "long", year: "numeric" });
   const artistArt = (name: string) => <ArtworkImage kind="artist" title={name} item={artwork.batch.artists[name]} />;
   const artistCredit = (name: string) => <PhotoCredit item={artwork.batch.artists[name]} />;
-  const labTime = (items: Listen[]) => <span>{timeForRows(items, unit)}</span>;
+  const labTime = (artist: { plays: number; seconds: number; known: number; estimated: number }) =>
+    <span>{formatListeningTime(artist.plays, artist, unit)}</span>;
 
   return <Shell links={[...shellLinks]} layout={appearance.value.layout} navigationColors={appearance.navigationColors} season={appearance.season}
     pageClass={page + "-page"} footer={settingsLink}>
@@ -572,9 +604,9 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
               </div>
             </SectionHeading>
             {(weekOffset > 0 || lifetime && maxWeekOffset > 0) && <p className="chart-range">{rangeLabel(chartStart, chartEnd)}</p>}
-            {activityError ? listNotice(activityError) : rowsError ? listNotice(rowsError) : hasWindow && (!activity || !rows || !summary)
+            {activityError ? listNotice(activityError) : rowsError ? listNotice(rowsError) : hasWindow && (!activity || !rows)
               ? <p role="status" className="notice">Loading daily listening…</p>
-              : activity && rows && summary && <DailyChart activity={activity} byDay={byDay} names={topNames} selected={day}
+              : activity && rows && <DailyChart activity={activity} parts={chartParts} selected={day}
                 select={(date) => setDay((previous) => previous === date ? null : date)} otherLink={otherLink} />}
             {comparison && <p className="chart-range">Previous period {comparison.play_delta === null
               ? "comparison unavailable outside the saved date range"
@@ -584,7 +616,10 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
             <SectionHeading title="Most played artists"><a className="text-link" href="#artists">View all</a></SectionHeading>
             {searchBox("Search listened artists", "Search listened artists")}
             {query.trim() ? searchResults("artists", true) :
-              rankings.length ? <ArtistCards entries={rankings.map(({ artist, plays }) => ({ name: artist, plays }))} artwork={artwork.batch} list /> :
+              rankings.length ? <ArtistCards entries={rankings.map(({ artist, plays }) => ({
+                name: artist, plays, cover: bannerAlbums.find(album => album.artists.includes(artist))
+                  ?? shelf.find(album => album.artists.includes(artist)),
+              }))} artwork={artwork.batch} list /> :
               summary && <EmptyState title="No artists in this period" />}
           </section>
         </div>
@@ -625,17 +660,17 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
           <button className="text-link" onClick={() => setDetail(day)}>Day details</button>
           <button className="text-link" onClick={clearDay}>Clear day filter</button>
         </div>}
-        {scopedHistory ? collectionStatus : feedStatus}
+        {feedStatus}
         {scopedHistory && <p className="filter-message"><span>Filtered history</span><a className="text-link" href={historyLink()}>Clear filter</a></p>}
-        {feedRows.length ? table(feedRows) : (feed.page || scopedHistory && rows) && <EmptyState title="No matching plays">
+        {feedRows.length ? table(feedRows) : feed.page && <EmptyState title="No matching plays">
           {query ? <button className="settings-button" onClick={() => updateParam("q", "")}>Clear search</button> : <p>Choose another listening period.</p>}
         </EmptyState>}
         {page === "overview" ? <div className="table-toolbar">
           {feedRows.length > 0 && <span>Showing {playCount(feedRows.length)}</span>}
           <a className="text-link" href={historyLink()}>View listening history</a>
-        </div> : (scopedHistory ? historyRows.length > limit : feed.page?.next_cursor) &&
+        </div> : feed.page?.next_cursor &&
           <div className="table-toolbar"><span>Showing {playCount(feedRows.length)}</span>
-            <button className="settings-button" disabled={feed.busy} onClick={scopedHistory ? () => setLimit((value) => value + 24) : feed.more}>
+            <button className="settings-button" disabled={feed.busy} onClick={feed.more}>
               {feed.busy ? "Loading…" : "Load more plays"}
             </button>
           </div>}
@@ -643,48 +678,51 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
 
       {(page === "albums" || page === "artists") && <section>
         <SectionHeading title={page === "albums" ? "Albums in your library" : "Artists in your library"} />
-        {hasWindow && collectionStatus}
-        {rows && (page === "artists" ? artistList.length
+        {catalog.error && listNotice(catalog.error)}
+        {catalog.busy && !catalog.page && <p className="notice" role="status">Loading {page}…</p>}
+        {catalog.page && (page === "artists" ? displayedArtists.length
           ? <ArtistCards entries={displayedArtists} artwork={artwork.batch} /> : <EmptyState title="No artists in this period" />
-          : albumList.length ? <AlbumCollection albums={displayedAlbums} artwork={artwork.batch} layout={albumLayout} /> : <EmptyState title="No albums in this period" />)}
-        {Math.max(albumList.length, artistList.length) > limit &&
-          <button className="settings-button load-more" onClick={() => setLimit((value) => value + 24)}>Load more</button>}
+          : displayedAlbums.length ? <AlbumCollection albums={displayedAlbums} artwork={artwork.batch} layout={albumLayout} /> : <EmptyState title="No albums in this period" />)}
+        {catalog.page?.next_offset != null &&
+          <button className="settings-button load-more" disabled={catalog.busy} onClick={catalog.more}>
+            {catalog.busy ? "Loading…" : "Load more"}
+          </button>}
       </section>}
 
       {isProfile && <>
-        {collectionStatus}
-        {scopedRows && (scopedRows.length ? <>
+        {music.error ? listNotice(music.error) : musicFilter && !musicProfile ? <p className="notice" role="status">Loading profile…</p> : null}
+        {(!Object.keys(scope).length || musicProfile) && (musicProfile?.first_played ? <>
           <section className={"profile-hero " + (page === "artist" ? "artist-profile" : "")}>
             {!studio && (page === "track" && !heroAlbum ?
               <div className="editable-artwork"><ArtworkImage title={title} large /></div> :
               editableArtwork(page === "artist" ? "artist" : "album", heroAlbum?.title ?? title, heroAlbum?.listenID ?? scopedArtist, true))}
             <div>
               <h1>{title}</h1>
-              <p className="profile-meta">{page === "track" ? <ArtistLinks names={scopedRows[0].artists} /> :
+              <p className="profile-meta">{page === "track" ? <ArtistLinks names={latest?.artists ?? []} /> :
                 heroAlbum ? <ArtistLinks names={heroAlbum.artists} /> :
-                `${fmt(profileAlbums.length)} ${profileAlbums.length === 1 ? "album" : "albums"} in your library`}</p>
+                `${fmt(musicProfile.album_count)} ${musicProfile.album_count === 1 ? "album" : "albums"} in your library`}</p>
               <p className="profile-period">Listening in {periodLabel}</p>
               <dl className="profile-stats">
-                <div><dt>Plays</dt><dd><a href={historyLink(profileHistory)}>{fmt(profileRows.length)}</a></dd></div>
+                <div><dt>Plays</dt><dd><a href={historyLink(profileHistory)}>{fmt(validDates ? musicProfile.plays : 0)}</a></dd></div>
                 <div><dt>Listening time</dt><dd><button className="time-value-toggle" aria-label={timeAction} onClick={toggleTime}>
-                  {timeForRows(profileRows, unit)}
+                  {formatListeningTime(validDates ? musicProfile.plays : 0, musicProfile, unit)}
                 </button></dd></div>
-                <div><dt>First played</dt><dd>{label(localDay(scopedRows.at(-1)!.played_at, zone), true)}</dd></div>
+                <div><dt>First played</dt><dd>{label(localDay(musicProfile.first_played, zone), true)}</dd></div>
               </dl>
             </div>
           </section>
           <div className={page === "artist" ? "profile-columns" : ""}>
             {page !== "album" && <section><SectionHeading title="Albums" />
               {displayedAlbums.length ? <AlbumCollection albums={displayedAlbums} artwork={artwork.batch} layout={albumLayout} /> : <EmptyState title="No album metadata" />}
-              {albumList.length > limit && <button className="settings-button load-more" onClick={() => setLimit((value) => value + 24)}>Load more albums</button>}
+              {profileAlbums.length < musicProfile.album_count && <button className="settings-button load-more" disabled={music.loadingMore} onClick={music.loadMore}>{music.loadingMore ? "Loading…" : "Load more albums"}</button>}
             </section>}
             {page !== "track" && <section><SectionHeading title="Most played tracks"><span className="chart-range">{periodLabel}</span></SectionHeading>
               {trackList.length ? <TrackRanks entries={trackList} artwork={artwork.batch} /> : <EmptyState title="No plays in this period" />}
             </section>}
           </div>
-          {profileRows.length > 0 && <section className="profile-recent">
+          {profileRecent.length > 0 && <section className="profile-recent">
             <SectionHeading title="Recently played"><a className="text-link" href={historyLink(profileHistory)}>View listening history</a></SectionHeading>
-            {table(profileRows.slice(0, 5))}
+            {table(profileRecent)}
           </section>}
         </> : <EmptyState title="Profile not found"><p>No imported plays match this profile.</p></EmptyState>)}
       </>}
@@ -713,13 +751,14 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
         </>}
       </div>}
 
-      {isLabs && <>
+      {isLabs && <Suspense fallback={<p className="notice" role="status">Loading Labs…</p>}>
         {!experiment && collectionStatus}
-        <Labs key={experiment || "gallery"} experiment={experiment} rows={rows ?? []} loaded={!!rows && (!(isLabActivity || isLabGrid) || !!activity)}
+        <Labs key={experiment || "gallery"} experiment={experiment} rows={rows ?? emptyListens} records={labRecords} loaded={isQuilt ? !hasWindow || !!albumCatalog.page : isLabActivity ? !!activity : !!rows && (!isLabGrid || !!activity)}
           range={labRange} zone={zone} activity={activity ?? null} activityMonths={activityMonths}
           onActivityMonths={next => changeLabs({ activityMonths: next })}
-          onDay={setDetail} month={labMonth} onMonthChange={gridMonth => changeLabs({ gridMonth })} onAlbumSelection={setLabAlbumSelection}
-          error={rowsError || activityError ? listNotice(rowsError || activityError!) : undefined}
+          onDay={setDetail} month={labMonth} onMonthChange={gridMonth => changeLabs({ gridMonth })}
+          quiltOrder={quiltOrder} onQuiltOrder={setQuiltOrder}
+          error={labError ? listNotice(labError) : undefined}
           prefs={{ bg: appearance.colors.background, ink: appearance.colors.foreground, accent: appearance.colors.accent }}
           art={album => <ArtworkImage title={album.title} item={artwork.batch.albums[album.reference]} />}
           velocityPreviewRange={labPreferences.velocity.preset === "custom" && labPreferences.velocity.from && labPreferences.velocity.through
@@ -732,9 +771,9 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
           wallPreviewCredits={wall.artwork !== "album" && <div className="experiment-credits">
             {wallArtists.map(({ name }) => <div key={name}>{artistCredit(name)}</div>)}
           </div>}
-          bubbles={<ArtistBubbles rows={rows ?? []} artistArt={artistArt} artistCredit={artistCredit} time={labTime} bubbleData={bubbleData}
+          bubbles={<ArtistBubbles artistArt={artistArt} artistCredit={artistCredit} time={labTime} page={bubblePage} pending={artistCatalog.busy}
             measure={labPreferences.bubbles} onMeasure={bubbles => changeLabs({ bubbles })} />}
-          wall={<ArtistWall wallArtists={wallArtists} count={labTotals.length} wallPreferences={wall} artwork={artwork.batch} zone={zone}
+          wall={<ArtistWall wallArtists={wallArtists} count={artistCatalog.page?.total_count ?? 0} pending={artistCatalog.busy} wallPreferences={wall} artwork={artwork.batch} zone={zone}
             onWallChange={patch => changeLabs({ wall: { ...wall, ...patch } })} time={labTime} />}
           velocity={<Velocity today={today} zone={zone} revision={revision} period={labPreferences.velocity}
             onPeriodChange={patch => changeLabs({ velocity: { ...labPreferences.velocity, ...patch } })} />}
@@ -751,7 +790,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
               </div>
             </ArtistMap> : <EmptyState title="No imported artists in this timeframe" />)}
           </>} />
-      </>}
+      </Suspense>}
 
       {page === "calendar" && <section className="calendar">
         <SectionHeading title={monthLabel}>
@@ -786,7 +825,10 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
       </section>}
     </>}
 
-    {detail && rows && !editingArtwork && <Details day={detail} rows={rows} zone={zone}
+    {detail && isLabActivity && !detailRows && <Dialog title={label(detail, true)} onClose={() => setDetail(null)}>
+      {singleDay.error ? listNotice(singleDay.error) : <p role="status">Loading this day’s listens…</p>}
+    </Dialog>}
+    {detail && detailRows && !editingArtwork && <Details day={detail} rows={detailRows} zone={zone}
       status={activity?.days.find((item) => item.date === detail)?.scan_status ?? "partial"} onClose={() => setDetail(null)} unit={unit} onToggleTime={toggleTime}>
       {dayAlbum && <div className="calendar-album">
         {editableArtwork("album", dayAlbum.title, dayAlbum.listenID)}
@@ -804,7 +846,6 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
 
 function HistoryPreferences({ settings, onSaved }: { settings: Settings; onSaved: (next: Settings) => void }) {
   const [timezone, setTimezone] = useState(settings.timezone);
-  const [online, setOnline] = useState(settings.online_artwork);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -815,7 +856,7 @@ function HistoryPreferences({ settings, onSaved }: { settings: Settings; onSaved
     setSaved(false);
     setWorking(true);
     try {
-      const input: SettingsInput = { timezone, online_artwork: online };
+      const input: SettingsInput = { timezone };
       const next = await send<Settings>("settings", "PUT", input);
       setTimezone(next.timezone);
       onSaved(next);
@@ -833,13 +874,6 @@ function HistoryPreferences({ settings, onSaved }: { settings: Settings; onSaved
       <label>Display timezone
         <input id="history-timezone" value={timezone} onChange={event => { setTimezone(event.target.value); setSaved(false); }} required disabled={working} />
         <small>Use UTC, an IANA timezone such as Europe/Helsinki, or an offset such as +02:00.</small>
-      </label>
-      <label className="artwork-toggle">
-        <input id="history-artwork" type="checkbox" checked={online} disabled={working}
-          onChange={event => { setOnline(event.target.checked); setSaved(false); }} />
-        <span>Online artwork
-          <small>Look up missing artwork using MusicBrainz, Cover Art Archive, Wikidata, and Wikimedia Commons.</small>
-        </span>
       </label>
       <div className="settings-actions">
         <button className="settings-button" disabled={working}>{working ? "Saving…" : "Save history settings"}</button>
@@ -886,9 +920,17 @@ function OverviewSummary({ totals, unit, timeAction, onToggleTime }: {
   </section>;
 }
 
+function displayAlbum(album: AlbumSummary) {
+  return { key: album.key, title: album.title, artists: album.artists, plays: album.plays, listenID: album.listen_id };
+}
+
 function timeForRows(rows: Listen[], unit: string) {
-  const time = duration(rows);
-  return !rows.length || time.known || time.estimated
+  return formatListeningTime(rows.length, duration(rows), unit);
+}
+
+function formatListeningTime(plays: number, time: { known: number; estimated: number; seconds: number }, unit: string) {
+  if (!plays) return listeningTime(0, unit);
+  return time.known || time.estimated
     ? (time.estimated ? "≈ " : "") + listeningTime(time.seconds, unit)
     : "Unavailable";
 }

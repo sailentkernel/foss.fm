@@ -139,6 +139,7 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 	var input struct {
 		RegistrationOpen *bool `json:"registration_open"`
 		BackgroundPaused *bool `json:"background_paused"`
+		OnlineArtwork    *bool `json:"online_artwork"`
 	}
 	if !readJSON(w, r, 1024, &input) {
 		return
@@ -148,6 +149,16 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 		return
 	}
 	settings := accounts.ServerSettings{RegistrationOpen: *input.RegistrationOpen, BackgroundPaused: *input.BackgroundPaused}
+	if input.OnlineArtwork == nil {
+		current, err := a.accounts.Store.Settings(r.Context())
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		settings.OnlineArtwork = current.OnlineArtwork
+	} else {
+		settings.OnlineArtwork = *input.OnlineArtwork
+	}
 	if err := a.accounts.Store.SaveServerSettings(r.Context(), a.profile.Username, settings, a.now()); err != nil {
 		unavailable(w)
 		return

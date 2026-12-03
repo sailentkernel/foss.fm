@@ -255,9 +255,7 @@ h1, h2, h3, h4, p { margin: 0; }
 .stack-chart[data-short-range] .chart-day { min-width:0; }
 .chart-day:hover:enabled { color:var(--ink); background:var(--surface); }
 .chart-legend { display:flex; align-items:center; flex-wrap:wrap; gap:5px 15px; margin-top:11px; }
-.chart-legend > span { min-width:0; max-width:100%; }
-.chart-legend a { display:inline-flex; align-items:center; gap:6px; min-height:26px; font-size:11px; color:var(--muted); overflow-wrap:anywhere; }
-.chart-legend a:hover { color:var(--ink); text-decoration:underline; text-underline-offset:3px; }
+.chart-legend > span { min-width:0; max-width:100%; display:inline-flex; align-items:center; gap:6px; min-height:26px; font-size:11px; color:var(--muted); overflow-wrap:anywhere; }
 .chart-legend i { width:9px; height:9px; border-radius:2px; flex-shrink:0; }
 :where([data-interface-style="classic"]) .app-shell[data-layout="top"] .sidebar { position:fixed; inset:0 0 auto 0; width:100%; height:64px; display:flex; flex-direction:row; align-items:center; gap:28px; padding:0 30px; border-right:0; border-bottom:1px solid var(--nav-line); z-index:30; }
 :where([data-interface-style="material"]) .app-shell[data-layout="top"] .sidebar { position:fixed; inset:0 0 auto; width:100%; height:72px; flex-direction:row; align-items:center; gap:clamp(12px,2vw,28px); padding:0 28px; z-index:30; }

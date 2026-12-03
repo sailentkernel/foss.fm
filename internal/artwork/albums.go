@@ -2,6 +2,7 @@ package artwork
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -35,6 +36,7 @@ type mbRelease struct {
 	ID, Title, Status, Disambiguation string
 	Group                             mbGroup    `json:"release-group"`
 	Credits                           []mbCredit `json:"artist-credit"`
+	alternate                         []string
 }
 
 func (p *Providers) album(ctx context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
@@ -71,11 +73,25 @@ func (p *Providers) album(ctx context.Context, item store.ArtworkSubject) (store
 		!sameName(group.Title, release.Title) || !sameCredits(group.Credits, release.Credits) {
 		return store.ArtworkResult{}, err
 	}
-	return p.cover(ctx, "release-group", group.ID)
+	result, err = p.cover(ctx, "release-group", group.ID)
+	if err != nil || result.Image != nil {
+		return result, err
+	}
+	for _, edition := range release.alternate {
+		result, err = p.cover(ctx, "release", edition)
+		if err != nil || result.Image != nil {
+			return result, err
+		}
+	}
+	return store.ArtworkResult{}, nil
 }
 
 func (p *Providers) cover(ctx context.Context, kind, id string) (store.ArtworkResult, error) {
-	image, mime, err := p.image(ctx, coverArt+kind+"/"+id+"/front-500")
+	endpoint := coverArt + kind + "/" + id + "/front-"
+	image, mime, err := p.image(ctx, endpoint+"500")
+	if errors.Is(err, errThumbnail) || err == nil && len(image) > 0 && mime == "" {
+		image, mime, err = p.image(ctx, endpoint+"250")
+	}
 	if err != nil || mime == "" {
 		return store.ArtworkResult{}, err
 	}
@@ -91,7 +107,7 @@ func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject)
 		if sameName(credit, "Various Artists") {
 			return mbRelease{}, nil
 		}
-		query = append(query, "artist:"+phrase(credit))
+		query = append(query, "(artistname:"+phrase(credit)+" OR creditname:"+phrase(credit)+")")
 	}
 	var response struct {
 		Count    *int
@@ -119,6 +135,9 @@ func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject)
 				!sameCredits(match.Credits, candidate.Credits) {
 				return mbRelease{}, nil
 			}
+			if len(match.alternate) < 3 && candidate.ID != match.ID && !slices.Contains(match.alternate, candidate.ID) {
+				match.alternate = append(match.alternate, candidate.ID)
+			}
 			continue
 		}
 		match = candidate
@@ -138,7 +157,7 @@ func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject)
 }
 
 func searchQuery(query string) url.Values {
-	return url.Values{"query": {query}, "fmt": {"json"}, "limit": {"25"}}
+	return url.Values{"query": {query}, "fmt": {"json"}, "limit": {"100"}}
 }
 
 func phrase(value string) string {

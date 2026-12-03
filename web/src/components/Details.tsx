@@ -1,5 +1,5 @@
 import { Icon } from "./Shell";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import type { Activity, Listen } from "../api/client";
 import { coverageLabels, playCount, artists, duration, label, listeningTime, localDay } from "../model";
@@ -47,7 +47,8 @@ export function ArtistList({
   selected?: string;
   names?: string[];
 }) {
-  const list = artists(rows).filter((a) => !names || names.includes(a.name));
+  const selection = names ? JSON.stringify(names) : "";
+  const list = useMemo(() => artists(rows, selection ? new Set<string>(JSON.parse(selection)) : undefined), [rows, selection]);
   return (
     <>
       <p className="notice">

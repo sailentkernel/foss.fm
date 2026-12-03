@@ -174,8 +174,7 @@ adds one play to the overall total and one to each credited artist.
 **Search** finds artists, albums, and tracks in your history. **Labs** includes
 activity charts, artist comparisons, and an album quilt you can export as a PNG.
 Use **Preferences → Appearance** to switch between Material You, Classic, and
-Studio. You can set your display timezone and enable automatic artwork under
-**Listening history**.
+Studio. You can set your display timezone under **Listening history**. An administrator can enable online artwork for the instance in **Administration → Server settings**. The instance setting starts off until an administrator enables it. Existing cached covers and local uploads remain available.
 
 ![Labs with the album quilt preview, activity history, and artist velocity](docs/images/labs.webp)
 

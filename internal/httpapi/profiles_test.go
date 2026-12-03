@@ -52,7 +52,11 @@ func TestPublicProfileSharesOnlySelectedSections(t *testing.T) {
 		accounts.ShareBio, accounts.ShareAvatar, accounts.ShareOverview, accounts.ShareRecent, accounts.ShareAlbums, accounts.ShareActivity,
 	}}
 	accountRequest(t, h, "PUT", preferences, selected, alex, nil, 200)
-	shared := accountRequest(t, h, "GET", view, nil, nil, nil, 200)
+	header := decode[publicProfile](t, accountRequest(t, h, "GET", view+"&view=profile", nil, nil, nil, 200))
+	if !header.HasListening || header.Bio == nil || header.Overview != nil || header.Recent != nil {
+		t.Fatalf("header unexpectedly included listening data: %+v", header)
+	}
+	shared := accountRequest(t, h, "GET", view+"&view=listening", nil, nil, nil, 200)
 	var result publicProfile
 	if err := json.Unmarshal(shared.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
