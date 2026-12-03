@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
 	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
@@ -283,4 +284,67 @@ func TestListenBrainzTokenManagementIsAccountScoped(t *testing.T) {
 	active(first, true)
 	active(second, false)
 	listenBrainzRequest(t, h, "POST", "/1/submit-listens", secondToken, nil, 401)
+}
+
+func TestListenBrainzKeyListRevealAndDelete(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	_, h := accountHandler(t, &now)
+	owner := cookieFrom(t, accountRequest(t, h, "POST", "/auth/register", credentialsFor("key-owner"), nil, nil, 201))
+	other := cookieFrom(t, accountRequest(t, h, "POST", "/auth/register", credentialsFor("other-listener"), nil, nil, 201))
+	const path = "/listenbrainz/tokens"
+	const secret = path + "/secret"
+	accountRequest(t, h, "GET", path, nil, nil, nil, 401)
+	accountRequest(t, h, "POST", path, nil, owner, func(r *http.Request) {
+		r.Header.Set("Origin", "https://other.example")
+	}, 403)
+	create := func() accounts.ListenBrainzKey {
+		t.Helper()
+		return decode[accounts.ListenBrainzKey](t, accountRequest(t, h, "POST", path, nil, owner, nil, 201))
+	}
+	first, second := create(), create()
+	if first.ID == second.ID || first.CreatedAt == nil || !first.CreatedAt.Equal(now) {
+		t.Fatal("created keys must have distinct IDs and a creation date")
+	}
+	list := func(cookie *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		return accountRequest(t, h, "GET", path, nil, cookie, nil, 200)
+	}
+	if body := list(other).Body.String(); body != "[]\n" {
+		t.Fatalf("other account's list: %q", body)
+	}
+	response := list(owner)
+	if keys := decode[[]accounts.ListenBrainzKey](t, response); len(keys) != 2 || keys[0].ID != second.ID || keys[1].ID != first.ID {
+		t.Fatal("the owner's list should contain both keys, newest first")
+	}
+	validate := func(token string, want bool) {
+		t.Helper()
+		result := listenBrainzRequest(t, h, "GET", "/1/validate-token", token, nil, 200)
+		if got := decode[struct{ Valid bool }](t, result).Valid; got != want {
+			t.Fatalf("token valid = %t, want %t", got, want)
+		}
+	}
+	reveal := func(key accounts.ListenBrainzKey) string {
+		t.Helper()
+		result := accountRequest(t, h, "GET", secret+"?id="+key.ID, nil, owner, nil, 200)
+		token := decode[struct{ Token string }](t, result).Token
+		if len(key.Suffix) != 4 || !strings.HasSuffix(token, key.Suffix) || strings.Contains(response.Body.String(), token) {
+			t.Fatal("token does not match the metadata-only list")
+		}
+		return token
+	}
+	accountRequest(t, h, "GET", secret+"?id="+first.ID, nil, nil, nil, 401)
+	accountRequest(t, h, "GET", secret+"?id="+first.ID, nil, other, nil, 404)
+	accountRequest(t, h, "DELETE", path+"?id="+first.ID, nil, other, nil, 204)
+	firstToken, secondToken := reveal(first), reveal(second)
+	validate(firstToken, true)
+	validate(secondToken, true)
+	for range 2 {
+		accountRequest(t, h, "DELETE", path+"?id="+first.ID, nil, owner, nil, 204)
+	}
+	accountRequest(t, h, "GET", secret+"?id="+first.ID, nil, owner, nil, 404)
+	validate(firstToken, false)
+	validate(secondToken, true)
+	if keys := decode[[]accounts.ListenBrainzKey](t, list(owner)); len(keys) != 1 || keys[0].ID != second.ID {
+		t.Fatal("only the chosen key should disappear")
+	}
 }
