@@ -33,10 +33,10 @@ type mbGroup struct {
 }
 
 type mbRelease struct {
-	ID, Title, Status, Disambiguation string
-	Group                             mbGroup    `json:"release-group"`
-	Credits                           []mbCredit `json:"artist-credit"`
-	alternate                         []string
+	ID, Title, Status string
+	Group             mbGroup    `json:"release-group"`
+	Credits           []mbCredit `json:"artist-credit"`
+	alternate         []string
 }
 
 func (p *Providers) album(ctx context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
@@ -62,20 +62,21 @@ func (p *Providers) album(ctx context.Context, item store.ArtworkSubject) (store
 			return store.ArtworkResult{}, err
 		}
 	}
-	if !store.ValidMBID(release.Group.ID) || !ordinaryRelease(release) {
-		return store.ArtworkResult{}, nil
-	}
-	var group mbGroup
-	ok, err := p.getJSON(ctx, musicBrainz+"release-group/"+release.Group.ID, url.Values{
-		"fmt": {"json"}, "inc": {"artist-credits"},
-	}, &group)
-	if err != nil || !ok || group.ID != release.Group.ID || !ordinaryGroup(group) ||
-		!sameName(group.Title, release.Title) || !sameCredits(group.Credits, release.Credits) {
-		return store.ArtworkResult{}, err
-	}
-	result, err = p.cover(ctx, "release-group", group.ID)
-	if err != nil || result.Image != nil {
-		return result, err
+	if store.ValidMBID(release.Group.ID) && ordinaryRelease(release) {
+		var group mbGroup
+		ok, err := p.getJSON(ctx, musicBrainz+"release-group/"+release.Group.ID, url.Values{
+			"fmt": {"json"}, "inc": {"artist-credits"},
+		}, &group)
+		if err != nil {
+			return store.ArtworkResult{}, err
+		}
+		if ok && group.ID == release.Group.ID && ordinaryGroup(group) &&
+			sameName(group.Title, release.Title) && sameCredits(group.Credits, release.Credits) {
+			result, err = p.cover(ctx, "release-group", group.ID)
+			if err != nil || result.Image != nil {
+				return result, err
+			}
+		}
 	}
 	for _, edition := range release.alternate {
 		result, err = p.cover(ctx, "release", edition)
@@ -169,7 +170,7 @@ func sameName(first, second string) bool {
 }
 
 func ordinaryRelease(release mbRelease) bool {
-	return release.Status == "Official" && release.Disambiguation == "" && ordinaryGroup(release.Group) &&
+	return release.Status == "Official" && ordinaryGroup(release.Group) &&
 		len(creditIDs(release.Credits)) != 0
 }
 

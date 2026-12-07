@@ -24,7 +24,7 @@ const (
 	coverArt    = "https://coverartarchive.org/"
 	wikidataAPI = "https://www.wikidata.org/w/api.php"
 	commonsAPI  = "https://commons.wikimedia.org/w/api.php"
-	userAgent   = "NavidromeViewer/0.1 (+https://github.com/sailentkernel)"
+	userAgent   = "foss.fm-artwork-bot/0.1 (+https://github.com/sailentkernel/foss.fm/issues)"
 	MaxImage    = 2 << 20
 )
 
@@ -42,22 +42,61 @@ type artistMatch struct {
 	until time.Time
 }
 
+// Each provider family has a shared, cancellable gate for every account and
+// both workers. Wikimedia's Action API and media requests share the same gate.
+type requestGate struct {
+	slot     chan struct{}
+	next     time.Time
+	cooldown time.Time
+}
+
+func (g *requestGate) throttle(header string) error {
+	delay := max(time.Minute, retryAfter(header))
+	g.cooldown = time.Now().Add(delay)
+	return &providerError{retryAfter: delay}
+}
+
 type Providers struct {
-	http    *http.Client
-	gap     time.Duration
-	mbMu    sync.Mutex
-	nextMB  time.Time
-	limitMu sync.Mutex
-	limited map[string]time.Time
-	cacheMu sync.Mutex
-	artists map[string]artistMatch
+	http      *http.Client
+	gap       time.Duration
+	music     requestGate
+	archive   requestGate
+	wikimedia requestGate
+	cacheMu   sync.Mutex
+	artists   map[string]artistMatch
 }
 
 func NewProviders() *Providers {
-	return &Providers{
-		http: &http.Client{Timeout: 10 * time.Second, CheckRedirect: artworkRedirect},
-		gap:  1050 * time.Millisecond, artists: make(map[string]artistMatch),
-		limited: make(map[string]time.Time),
+	p := &Providers{
+		gap: 1050 * time.Millisecond, artists: make(map[string]artistMatch),
+		music: requestGate{slot: make(chan struct{}, 1)}, archive: requestGate{slot: make(chan struct{}, 1)},
+		wikimedia: requestGate{slot: make(chan struct{}, 1)},
+	}
+	p.http = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if err := artworkRedirect(req, via); err != nil {
+			return err
+		}
+		// fetch holds this gate until the response is consumed, including redirects.
+		gate := p.gateForHost(via[0].URL.Hostname())
+		if !pause(req.Context(), time.Until(gate.next)) {
+			return req.Context().Err()
+		}
+		gate.next = time.Now().Add(p.gap)
+		return nil
+	}}
+	return p
+}
+
+func (p *Providers) gateForHost(host string) *requestGate {
+	switch host {
+	case "musicbrainz.org":
+		return &p.music
+	case "coverartarchive.org":
+		return &p.archive
+	case "www.wikidata.org", "commons.wikimedia.org", "upload.wikimedia.org":
+		return &p.wikimedia
+	default:
+		return nil
 	}
 }
 
@@ -76,7 +115,7 @@ func artworkRedirect(req *http.Request, via []*http.Request) error {
 		// verify that exact ID. Keep the rate limit at one call per lookup.
 		return http.ErrUseLastResponse
 	}
-	if req.URL.Scheme != "https" {
+	if req.URL.Scheme != "https" || !allowedMediaPath(req.URL) {
 		return http.ErrUseLastResponse
 	}
 	req.Header.Del("Referer")
@@ -112,27 +151,44 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", accept)
 	host := req.URL.Hostname()
-	if host == "musicbrainz.org" {
-		p.mbMu.Lock()
-		defer p.mbMu.Unlock()
-		if !pause(ctx, time.Until(p.nextMB)) {
-			return nil, ctx.Err()
-		}
+	gate := p.gateForHost(host)
+	if gate == nil {
+		return nil, errUnavailable
 	}
-	p.limitMu.Lock()
-	delay := time.Until(p.limited[host])
-	p.limitMu.Unlock()
-	if delay > 0 {
+	actionAPI := gate == &p.wikimedia && req.URL.Path == "/w/api.php"
+	if !allowedMediaPath(req.URL) {
+		return nil, nil
+	}
+	select {
+	case gate.slot <- struct{}{}:
+		defer func() { <-gate.slot }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if delay := time.Until(gate.cooldown); delay > 0 {
 		return nil, &providerError{retryAfter: delay}
 	}
-	if host == "musicbrainz.org" {
-		p.nextMB = time.Now().Add(p.gap)
+	if !pause(ctx, time.Until(gate.next)) {
+		return nil, ctx.Err()
+	}
+	started := time.Now()
+	gate.next = started.Add(p.gap)
+	if actionAPI {
+		defer func() {
+			if time.Since(started) > time.Second {
+				gate.next = time.Now().Add(5 * time.Second)
+			}
+		}()
 	}
 	resp, err := p.http.Do(req)
 	if err != nil {
 		return nil, errUnavailable
 	}
 	defer resp.Body.Close()
+	retry := resp.Header.Get("Retry-After")
+	if resp.StatusCode >= 400 && retry != "" {
+		return nil, gate.throttle(retry)
+	}
 	switch resp.StatusCode {
 	case http.StatusNotFound, http.StatusGone:
 		if host == "coverartarchive.org" && resp.Request != nil && resp.Request.URL.Hostname() != host {
@@ -140,11 +196,7 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 		}
 		return nil, nil
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-		delay := max(time.Minute, retryAfter(resp.Header.Get("Retry-After")))
-		p.limitMu.Lock()
-		p.limited[host] = time.Now().Add(delay)
-		p.limitMu.Unlock()
-		return nil, &providerError{retryAfter: delay}
+		return nil, gate.throttle(retry)
 	case http.StatusOK:
 	default:
 		return nil, errUnavailable
@@ -156,7 +208,25 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	if err != nil || int64(len(data)) > limit || len(data) == 0 {
 		return nil, errUnavailable
 	}
+	if actionAPI {
+		var envelope struct {
+			Error struct{ Code string }
+		}
+		if json.Unmarshal(data, &envelope) == nil {
+			switch envelope.Error.Code {
+			case "maxlag", "ratelimited":
+				return nil, gate.throttle(retry)
+			case "":
+			default:
+				return nil, errUnavailable
+			}
+		}
+	}
 	return data, nil
+}
+
+func allowedMediaPath(link *url.URL) bool {
+	return link.Hostname() != "upload.wikimedia.org" || !strings.HasPrefix(link.Path, "/wikipedia/commons/archive/")
 }
 
 func (p *Providers) image(ctx context.Context, endpoint string) ([]byte, string, error) {

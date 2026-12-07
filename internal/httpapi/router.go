@@ -117,6 +117,9 @@ func (a api) handler(assets http.Handler) http.Handler {
 		routes["/api/v1/profiles/follow"] = map[string]endpoint{"PUT": {"", api.followProfile, false}}
 		routes["/api/v1/admin/accounts"] = map[string]endpoint{"GET": {"after prefix", api.adminAccounts, false}, "PUT": {"", api.adminBan, false}, "DELETE": {"", api.adminDeleteAccount, false}}
 		routes["/api/v1/admin/logs"] = map[string]endpoint{"GET": {"before", api.adminLogs, false}}
+		routes["/api/v1/admin/artwork"] = map[string]endpoint{
+			"GET": {"", api.adminArtwork, false}, "POST": {"", api.backfillArtwork, false},
+		}
 		routes["/api/v1/admin/settings"] = map[string]endpoint{"GET": {"", api.adminSettings, false}, "PUT": {"", api.saveAdminSettings, false}}
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

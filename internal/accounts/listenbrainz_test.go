@@ -88,7 +88,7 @@ func testListenBrainzKeyMigration(t *testing.T, hasKeys, hasArtwork bool) {
 		t.Fatalf("migrated artwork setting: %+v, %v", settings, err)
 	}
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 9 {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 10 {
 		t.Fatalf("migrated schema version: %d, %v", version, err)
 	}
 	if hasKeys {

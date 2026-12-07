@@ -10,6 +10,7 @@ import { DeleteAccountDialog } from "../components/DeleteAccountDialog";
 type Account = components["schemas"]["AdminAccount"];
 type Log = components["schemas"]["AdminLog"];
 type ServerSettings = components["schemas"]["ServerSettings"];
+type ArtworkBackfill = components["schemas"]["ArtworkBackfill"];
 type Page<T> = { items: T[]; next_cursor: string | null };
 
 const sections = { accounts: "Accounts", logs: "Activity log", server: "Server settings" } as const;
@@ -393,6 +394,73 @@ function Settings() {
         </form>
       ) : error ? <LoadError message={error} retry={() => setAttempt((value) => value + 1)} /> :
         <p className="notice" role="status">Loading server settings…</p>}
+      {settings && <ArtworkBackfillControl enabled={settings.online_artwork} paused={settings.background_paused} />}
     </section>
   );
+}
+
+
+function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused: boolean }) {
+  const [status, setStatus] = useState<ArtworkBackfill>();
+  const [requested, setRequested] = useState(0);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function update() {
+      try {
+        const progress = await get<ArtworkBackfill>("admin/artwork", {}, controller.signal);
+        if (controller.signal.aborted) return;
+        setStatus(progress);
+        if (!paused && (progress.libraries_to_scan || progress.due_libraries)) timer = setTimeout(update, 5000);
+      } catch {
+        if (!controller.signal.aborted && !paused) timer = setTimeout(update, 15000);
+      }
+    }
+    void update();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [enabled, paused, requested]);
+
+  async function queueArtwork() {
+    setWorking(true);
+    setError("");
+    try {
+      setStatus(await send<ArtworkBackfill>("admin/artwork", "POST", {}));
+      setRequested(value => value + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  const scanning = status?.libraries_to_scan ?? 0;
+  const fetching = status?.due_libraries ?? 0;
+  const progress = !enabled ? "Save Online artwork as enabled to start a scan."
+    : paused && (scanning || fetching) ? "Artwork work is queued. It will resume when background processing is enabled."
+    : scanning ? `${scanning} ${scanning === 1 ? "library" : "libraries"} waiting or being scanned.`
+    : fetching ? `Artwork lookups are queued for ${fetching} ${fetching === 1 ? "library" : "libraries"}.`
+    : requested ? "Scan complete. Provider retries continue in the background." : "";
+
+  return <section aria-labelledby="admin-artwork">
+    <div className="admin-section-heading">
+      <div>
+        <h3 id="admin-artwork">Library artwork</h3>
+        <p>Queue missing album covers and artist photos for all active accounts. Local uploads and existing artwork are kept.</p>
+      </div>
+      <button className="settings-button" disabled={!enabled || working || scanning > 0} onClick={() => void queueArtwork()}>
+        {working ? "Queueing…" : "Fetch all artwork"}
+      </button>
+    </div>
+    {(progress || error) && <div className="admin-feedback">
+      {progress && <p role="status">{progress}</p>}
+      {error && <p className="settings-error" role="alert">{error}</p>}
+    </div>}
+  </section>;
 }

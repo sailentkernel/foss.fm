@@ -187,6 +187,23 @@ activity charts, artist comparisons, and an album quilt you can export as a PNG.
 Use **Preferences → Appearance** to switch between Material You, Classic, and
 Studio. You can set your display timezone under **Listening history**. An administrator can enable online artwork for the instance in **Administration → Server settings**. The instance setting starts off until an administrator enables it. Existing cached covers and local uploads remain available.
 
+Use **Administration → Server settings → Fetch all artwork** to queue missing
+album covers and artist photos across active accounts, including artwork for
+items nobody has opened yet. The scan also retries previously unmatched artwork.
+It preserves local uploads, hidden artwork, cached images, and provider retry delays.
+The queue persists across restarts and follows the background-processing setting.
+
+Album covers use MusicBrainz and the Cover Art Archive. Artist photos use
+MusicBrainz, Wikidata and Wikimedia Commons, with the photo’s license and credit.
+Requests are serialized within each provider family across accounts and spaced
+at least 1.05 seconds apart at the start of each lookup. The Wikimedia Action
+API also uses `maxlag`, with a five-second pause after slow responses. Provider
+cooldowns honor `Retry-After`. Large libraries can take hours to fill. [MusicBrainz
+rate limits](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting) ·
+[Cover Art Archive API](https://musicbrainz.org/doc/Cover_Art_Archive/API) ·
+[Wikimedia robot policy](https://wikitech.wikimedia.org/wiki/Robot_policy)
+
+
 ![Labs with the album quilt preview, activity history, and artist velocity](docs/images/labs.webp)
 
 ## Server settings

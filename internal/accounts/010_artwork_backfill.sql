@@ -1,0 +1,1 @@
+ALTER TABLE schedules ADD COLUMN art_scan INTEGER NOT NULL DEFAULT 0 CHECK (art_scan IN (0, 1));

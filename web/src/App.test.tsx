@@ -980,6 +980,35 @@ it.each(["/", "/admin"])("opens Viewer after an administrator signs in from %s",
   expect(fetcher.mock.calls.some(([url]) => apiPath(url).startsWith("admin/"))).toBe(false);
 });
 
+it("queues missing artwork only after online artwork is saved as enabled", async () => {
+  history.replaceState(null, "", "/admin#server");
+  let server = { registration_open: true, online_artwork: false, background_paused: false };
+  let queued = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    switch (apiPath(url)) {
+      case "auth/session": return json({ ...profile, is_admin: true });
+      case "admin/settings":
+        if (init?.method === "PUT") server = JSON.parse(String(init.body));
+        return json(server);
+      case "admin/artwork":
+        if (init?.method === "POST") queued++;
+        return json({ libraries_to_scan: queued ? 2 : 0, due_libraries: 0 });
+      default: return json({});
+    }
+  }));
+  render(<App />);
+  const fetchArtwork = await screen.findByRole("button", { name: "Fetch all artwork" }) as HTMLButtonElement;
+  expect(fetchArtwork.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: /Online artwork/ }));
+  expect(fetchArtwork.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  await waitFor(() => expect(fetchArtwork.disabled).toBe(false));
+  fireEvent.click(fetchArtwork);
+  await screen.findByText("2 libraries waiting or being scanned.");
+  expect(fetchArtwork.disabled).toBe(true);
+  expect(queued).toBe(1);
+});
+
 it("does not load admin data for a signed-in member at the admin URL", async () => {
   history.replaceState(null, "", "/admin");
   const fetcher = vi.fn(async (input: string) => {

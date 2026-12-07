@@ -139,4 +139,23 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(p.ID)
+	now = now.Add(time.Minute)
+	status, err := s.StartArtworkBackfill(ctx, now.Unix())
+	if err != nil || status.LibrariesToScan != 1 {
+		t.Fatalf("could not schedule bulk discovery: %+v, %v", status, err)
+	}
+	job, err := s.ClaimArtwork(ctx, now)
+	if err != nil || job.AccountID != p.ID || !job.Scan {
+		t.Fatalf("bulk discovery did not use the artwork worker: %+v, %v", job, err)
+	}
+	if err := s.FinishArtworkScan(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishArtwork(ctx, job, nil); err != nil {
+		t.Fatal(err)
+	}
+	status, err = s.ArtworkBackfill(ctx, now.Unix())
+	if err != nil || status != (ArtworkBackfill{}) {
+		t.Fatalf("scan did not finish: %+v, %v", status, err)
+	}
 }

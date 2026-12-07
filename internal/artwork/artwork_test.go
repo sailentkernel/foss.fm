@@ -127,6 +127,64 @@ func TestProviderThrottleSuppressesMoreRequests(t *testing.T) {
 	}
 }
 
+func TestCoverArtRedirectsShareTheProviderPace(t *testing.T) {
+	p := NewProviders()
+	p.gap = 10 * time.Millisecond
+	var starts []time.Time
+	p.http.Transport = providerTransport(func(req *http.Request) (*http.Response, error) {
+		starts = append(starts, time.Now())
+		headers := make(http.Header)
+		status := http.StatusOK
+		if req.URL.Hostname() == "coverartarchive.org" {
+			status = http.StatusTemporaryRedirect
+			headers.Set("Location", "https://archive.org/cover.jpg")
+		}
+		return &http.Response{StatusCode: status, Header: headers, Body: io.NopCloser(strings.NewReader("cover"))}, nil
+	})
+	for range 2 {
+		if _, err := p.fetch(t.Context(), coverArt+"front-500", "image/jpeg", 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(starts) != 4 {
+		t.Fatalf("expected two lookups and two redirects, got %d requests", len(starts))
+	}
+	for i := 1; i < len(starts); i++ {
+		// fetch records the start just before handing off to the transport.
+		if elapsed := starts[i].Sub(starts[i-1]); elapsed < p.gap-time.Millisecond {
+			t.Fatalf("request %d bypassed the shared provider pace after %s", i+1, elapsed)
+		}
+	}
+}
+
+func TestWikimediaMaxlagPausesTheWholeProvider(t *testing.T) {
+	p := NewProviders()
+	p.gap = 0
+	calls := 0
+	p.http.Transport = providerTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.Hostname() != "www.wikidata.org" || req.URL.Query().Get("maxlag") != "5" {
+			t.Fatalf("unexpected Wikidata request: %s", req.URL)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Retry-After": {"120"}},
+			Body: io.NopCloser(strings.NewReader(`{"error":{"code":"maxlag"}}`))}, nil
+	})
+	_, err := p.wikidataImage(t.Context(), "Q123", artistID)
+	var throttle *providerError
+	if !errors.As(err, &throttle) || throttle.retryAfter < 119*time.Second {
+		t.Fatalf("Wikidata maxlag was not treated as a provider cooldown: %v", err)
+	}
+	for _, request := range []string{commonsAPI, "https://upload.wikimedia.org/example.png"} {
+		_, err := p.fetch(t.Context(), request, "application/json", 100)
+		if !errors.As(err, &throttle) || throttle.retryAfter < 119*time.Second {
+			t.Fatalf("Wikimedia cooldown did not cover %s: %v", request, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("requests sent during Wikimedia cooldown: %d", calls)
+	}
+}
+
 func TestArtistGenresOnlyUsesAnUnambiguousMatch(t *testing.T) {
 	const search = "musicbrainz.org/ws/2/artist"
 	lookup := search + "/" + artistID
@@ -160,7 +218,8 @@ func TestAlbumSearchAndAmbiguity(t *testing.T) {
 	candidate := func(id string, types []string) map[string]any {
 		return map[string]any{
 			"id": id, "title": "Folded Maps", "status": "Official", "artist-credit": credits,
-			"release-group": map[string]any{"id": groupID, "primary-type": "Album", "secondary-types": types},
+			"disambiguation": "streaming service release",
+			"release-group":  map[string]any{"id": groupID, "primary-type": "Album", "secondary-types": types},
 		}
 	}
 	artist := func(id string) map[string]string { return map[string]string{"id": id, "name": "Glass Harbor"} }
