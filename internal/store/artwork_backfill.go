@@ -10,7 +10,7 @@ import (
 
 // QueueLibraryArtwork discovers subjects from covered history, including ones
 // that have never appeared in the browser. It only reopens automatic misses.
-func (s *Store) QueueLibraryArtwork(ctx context.Context, now int64) error {
+func (s *Store) QueueLibraryArtwork(ctx context.Context, scanID, now int64) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		coverage, err := readCoverage(ctx, tx)
 		if err != nil {
@@ -64,16 +64,40 @@ func (s *Store) QueueLibraryArtwork(ctx context.Context, now int64) error {
 		}
 		for batch := range slices.Chunk(subjects, 256) {
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt)
-				SELECT value->>'Key', value->>'Kind', value->>'Name', value->'Credits', value->>'MBID', 1, 'pending', ?
+				INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt, scan_id)
+				SELECT value->>'Key', value->>'Kind', value->>'Name', value->'Credits', value->>'MBID', 1, 'pending', ?, ?
 				FROM json_each(?) WHERE true
-				ON CONFLICT (key) DO UPDATE SET eligible = 1, credits_json = excluded.credits_json,
-					state = 'pending', next_attempt = excluded.next_attempt
-				WHERE artwork.mode = 'auto' AND artwork.image IS NULL AND artwork.state = 'missing'`,
-				now, string(jsonTuple(batch))); err != nil {
+				ON CONFLICT (key) DO UPDATE SET eligible = 1, scan_id = excluded.scan_id,
+					credits_json = CASE WHEN artwork.state = 'missing' THEN excluded.credits_json ELSE artwork.credits_json END,
+					state = CASE WHEN artwork.state = 'missing' THEN 'pending' ELSE artwork.state END,
+					next_attempt = CASE WHEN artwork.state = 'missing' THEN excluded.next_attempt ELSE artwork.next_attempt END
+				WHERE artwork.mode = 'auto' AND artwork.image IS NULL
+					AND artwork.state IN ('missing', 'pending', 'retrying') AND artwork.scan_id <> excluded.scan_id`,
+				now, scanID, string(jsonTuple(batch))); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+type ArtworkProgress struct {
+	Total    int64 `json:"total"`
+	Ready    int64 `json:"ready"`
+	Missing  int64 `json:"missing"`
+	Pending  int64 `json:"pending"`
+	Retrying int64 `json:"retrying"`
+	Skipped  int64 `json:"skipped"`
+}
+
+func (s *Store) ArtworkProgress(ctx context.Context, scanID int64) (result ArtworkProgress, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT count(*), count(*) FILTER (WHERE state = 'ready'),
+			count(*) FILTER (WHERE mode = 'auto' AND state = 'missing'),
+			count(*) FILTER (WHERE mode = 'auto' AND state = 'pending'),
+			count(*) FILTER (WHERE mode = 'auto' AND state = 'retrying'),
+			count(*) FILTER (WHERE mode = 'hidden')
+		FROM artwork WHERE scan_id > 0 AND scan_id = ?`, scanID).
+		Scan(&result.Total, &result.Ready, &result.Missing, &result.Pending, &result.Retrying, &result.Skipped)
+	return
 }

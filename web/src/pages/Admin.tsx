@@ -415,7 +415,9 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
         const progress = await get<ArtworkBackfill>("admin/artwork", {}, controller.signal);
         if (controller.signal.aborted) return;
         setStatus(progress);
-        if (!paused && (progress.libraries_to_scan || progress.due_libraries)) timer = setTimeout(update, 5000);
+        if (!paused && (progress.libraries_to_scan || progress.pending || progress.retrying)) {
+          timer = setTimeout(update, progress.failed_libraries || !progress.pending && !progress.libraries_to_scan ? 15000 : 4000);
+        }
       } catch {
         if (!controller.signal.aborted && !paused) timer = setTimeout(update, 15000);
       }
@@ -441,12 +443,21 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
   }
 
   const scanning = status?.libraries_to_scan ?? 0;
-  const fetching = status?.due_libraries ?? 0;
+  const pending = status?.pending ?? 0;
+  const retrying = status?.retrying ?? 0;
+  const active = scanning > 0 || pending > 0 || retrying > 0;
+  const total = status?.total ?? 0;
+  const completed = (status?.ready ?? 0) + (status?.missing ?? 0) + (status?.skipped ?? 0);
+  const issue = status?.issue === "storage_limit"
+    ? "Artwork storage has reached its limit. Check the data volume’s free space."
+    : status?.issue === "store_busy" ? "The artwork database is busy. The worker will retry."
+    : status?.failed_libraries ? "The worker could not access artwork storage. Check the server logs for details." : "";
   const progress = !enabled ? "Save Online artwork as enabled to start a scan."
-    : paused && (scanning || fetching) ? "Artwork work is queued. It will resume when background processing is enabled."
+    : paused && active ? "Paused. Artwork work will resume when background processing is enabled."
     : scanning ? `${scanning} ${scanning === 1 ? "library" : "libraries"} waiting or being scanned.`
-    : fetching ? `Artwork lookups are queued for ${fetching} ${fetching === 1 ? "library" : "libraries"}.`
-    : requested ? "Scan complete. Provider retries continue in the background." : "";
+    : pending ? "Fetching artwork…"
+    : retrying ? "Some lookups are waiting for provider retries."
+    : status?.scan_id && !issue ? (total ? "Scan complete." : "Scan complete. There was no missing artwork to queue.") : "";
 
   return <section aria-labelledby="admin-artwork">
     <div className="admin-section-heading">
@@ -454,12 +465,26 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
         <h3 id="admin-artwork">Library artwork</h3>
         <p>Queue missing album covers and artist photos for all active accounts. Local uploads and existing artwork are kept.</p>
       </div>
-      <button className="settings-button" disabled={!enabled || working || scanning > 0} onClick={() => void queueArtwork()}>
+      <button className="settings-button" disabled={!enabled || working || (scanning > 0 || pending > 0) && !issue}
+        onClick={() => void queueArtwork()}>
         {working ? "Queueing…" : "Fetch all artwork"}
       </button>
     </div>
-    {(progress || error) && <div className="admin-feedback">
+    {status?.scan_id ? <div className="artwork-scan-progress">
+      {(scanning > 0 || total > 0) && <>
+        <label htmlFor="artwork-scan-progress">
+          {scanning ? "Finding artwork to fetch" : `${completed.toLocaleString()} of ${total.toLocaleString()} artwork items checked`}
+        </label>
+        <progress id="artwork-scan-progress" max={Math.max(total, 1)} value={scanning ? undefined : completed} />
+      </>}
+      {total > 0 && <p>
+        {status.ready.toLocaleString()} ready · {status.missing.toLocaleString()} unavailable · {pending.toLocaleString()} queued · {retrying.toLocaleString()} retrying
+        {status.skipped > 0 && ` · ${status.skipped.toLocaleString()} skipped`}
+      </p>}
+    </div> : null}
+    {(progress || issue || error) && <div className="admin-feedback">
       {progress && <p role="status">{progress}</p>}
+      {issue && <p className="settings-error" role="alert">{issue}</p>}
       {error && <p className="settings-error" role="alert">{error}</p>}
     </div>}
   </section>;

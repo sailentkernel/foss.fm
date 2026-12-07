@@ -14,15 +14,18 @@ const variousArtists = "89ad4ac3-39f7-470e-963a-56509c546377"
 
 type mbArtist struct {
 	ID, Name  string
+	Aliases   []struct{ Name string }
 	Relations []struct {
-		Type string
-		URL  struct{ Resource string }
+		Type  string
+		Ended bool
+		URL   struct{ Resource string }
 	}
 }
 
 type mbCredit struct {
-	Name   string
-	Artist mbArtist
+	Name       string
+	JoinPhrase string `json:"joinphrase"`
+	Artist     mbArtist
 }
 
 type mbGroup struct {
@@ -103,12 +106,13 @@ func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject)
 	if len(item.Credits) == 0 || len(item.Credits) > 4 {
 		return mbRelease{}, nil
 	}
-	query := []string{"release:" + phrase(item.Name)}
+	query := []string{"release:" + phrase(item.Name), "status:official"}
 	for _, credit := range item.Credits {
 		if sameName(credit, "Various Artists") {
 			return mbRelease{}, nil
 		}
-		query = append(query, "(artistname:"+phrase(credit)+" OR creditname:"+phrase(credit)+")")
+		name := phrase(credit)
+		query = append(query, "(artistname:"+name+" OR creditname:"+name+" OR artist:"+name+")")
 	}
 	var response struct {
 		Count    *int
@@ -143,13 +147,13 @@ func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject)
 		}
 		match = candidate
 	}
-	if match.ID == "" {
+	if match.ID == "" || joinedCreditMatches(match.Credits, item.Credits) {
 		return match, nil
 	}
 	for _, credit := range item.Credits {
 		id, err := p.findArtist(ctx, credit)
 		if err != nil || id == "" || !slices.ContainsFunc(match.Credits, func(known mbCredit) bool {
-			return known.Artist.ID == id && (sameName(known.Name, credit) || sameName(known.Artist.Name, credit))
+			return known.Artist.ID == id && (sameName(known.Name, credit) || known.Artist.matches(credit))
 		}) {
 			return mbRelease{}, err
 		}
@@ -197,7 +201,27 @@ func sameCredits(first, second []mbCredit) bool {
 	return len(firstIDs) != 0 && slices.Equal(firstIDs, creditIDs(second))
 }
 
+// Imports often save a collaboration as a single display credit. Use the
+// provider's full join phrases so names containing "&" are never split by guess.
+func joinedCreditMatches(credits []mbCredit, names []string) bool {
+	if len(names) != 1 || len(credits) < 2 {
+		return false
+	}
+	var joined strings.Builder
+	for i, credit := range credits {
+		if credit.Name == "" || i < len(credits)-1 && credit.JoinPhrase == "" {
+			return false
+		}
+		joined.WriteString(credit.Name)
+		joined.WriteString(credit.JoinPhrase)
+	}
+	return sameName(joined.String(), names[0])
+}
+
 func creditNamesMatch(credits []mbCredit, names []string) bool {
+	if joinedCreditMatches(credits, names) {
+		return true
+	}
 	if len(credits) != len(names) {
 		return false
 	}

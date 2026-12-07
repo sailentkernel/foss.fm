@@ -86,6 +86,9 @@ func BenchmarkLargeHistory(b *testing.B) {
 			return err
 		}},
 		{"albums", func() error { _, err := s.BrowseAlbums(ctx, CatalogQuery{Bounds: lifetime, Limit: 24}); return err }},
+		{"artwork_discovery", func() error {
+			return s.QueueLibraryArtwork(ctx, time.Now().UnixNano(), time.Now().Unix())
+		}},
 		{"profile", func() error {
 			_, err := s.ReadMusicProfile(ctx, ListenQuery{Bounds: &lifetime, Artist: "Artist 0999"}, 24, 0)
 			return err

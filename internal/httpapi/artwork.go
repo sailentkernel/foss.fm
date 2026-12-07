@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -65,14 +66,18 @@ func (a api) lookupArtwork(w http.ResponseWriter, r *http.Request, _ url.Values)
 		return
 	}
 	now := a.now().Unix()
-	batch, err := a.source.DB.LookupArtwork(r.Context(), input.AlbumIDs, input.Artists, now)
-	if err != nil {
-		unavailable(w)
-		return
-	}
 	settings, err := a.accounts.Store.Settings(r.Context())
 	if err != nil {
-		unavailable(w)
+		artworkUnavailable(w, err)
+		return
+	}
+	batch, err := a.source.DB.LookupArtwork(r.Context(), input.AlbumIDs, input.Artists, now, settings.OnlineArtwork)
+	if err != nil {
+		artworkUnavailable(w, err)
+		return
+	}
+	if batch.QueueError != nil && len(batch.Albums)+len(batch.Artists) == 0 {
+		artworkUnavailable(w, batch.QueueError)
 		return
 	}
 	var due *int64
@@ -83,13 +88,28 @@ func (a api) lookupArtwork(w http.ResponseWriter, r *http.Request, _ url.Values)
 			}
 		}
 	}
-	if due != nil {
+	if due != nil && settings.OnlineArtwork {
 		a.nudgeArtwork(r, *due)
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Albums  map[string]artworkItem `json:"albums"`
-		Artists map[string]artworkItem `json:"artists"`
-	}{a.wireArtwork(batch.Albums, settings.OnlineArtwork, now), a.wireArtwork(batch.Artists, settings.OnlineArtwork, now)})
+		Albums     map[string]artworkItem `json:"albums"`
+		Artists    map[string]artworkItem `json:"artists"`
+		QueueIssue string                 `json:"queue_issue,omitempty"`
+	}{a.wireArtwork(batch.Albums, settings.OnlineArtwork, now), a.wireArtwork(batch.Artists, settings.OnlineArtwork, now),
+		store.StorageFailure(batch.QueueError)})
+}
+
+func artworkUnavailable(w http.ResponseWriter, err error) {
+	code := store.StorageFailure(err)
+	slog.Warn("artwork request failed", "code", code, "error", err)
+	switch code {
+	case "storage_limit":
+		writeError(w, http.StatusInsufficientStorage, code, "The server is out of room for new artwork. Saved artwork is still available.")
+	case "store_busy":
+		writeError(w, http.StatusServiceUnavailable, code, "The artwork store is busy. Retry in a moment.")
+	default:
+		unavailable(w)
+	}
 }
 
 func (a api) checkArtworkSource(w http.ResponseWriter, sourceID string) bool {
@@ -149,7 +169,7 @@ func (a api) overrideArtwork(w http.ResponseWriter, r *http.Request, _ url.Value
 	}
 	updated, err := a.source.DB.OverrideArtwork(r.Context(), input.Key, mode, pin, mime, input.Image, a.now().Unix())
 	if err != nil {
-		unavailable(w)
+		artworkUnavailable(w, err)
 		return
 	}
 	if !updated {
@@ -173,7 +193,7 @@ func (a api) artworkImage(w http.ResponseWriter, r *http.Request, query url.Valu
 	}
 	image, mime, err := a.source.DB.ArtworkImage(r.Context(), key, revision)
 	if err != nil {
-		unavailable(w)
+		artworkUnavailable(w, err)
 		return
 	}
 	if image == nil {

@@ -3,8 +3,11 @@ package accounts
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 type Job struct {
@@ -12,6 +15,7 @@ type Job struct {
 	Generation int64
 	Lease      int64
 	Scan       bool
+	ScanID     int64
 }
 
 func (s *Store) NudgeArtwork(ctx context.Context, id string, due, now int64) (bool, error) {
@@ -34,7 +38,8 @@ func (s *Store) ClaimArtwork(ctx context.Context, now time.Time) (Job, error) {
 		WHERE (SELECT background_paused = 0 AND online_artwork = 1 FROM server_settings WHERE id = 1)
 		AND account_id = (SELECT account_id FROM schedules JOIN accounts ON accounts.id = schedules.account_id
 			WHERE banned = 0 AND art_due <= ?1 AND art_lease <= ?1 ORDER BY art_due, account_id LIMIT 1)
-		RETURNING account_id, generation, art_scan`, now.Unix(), job.Lease).Scan(&job.AccountID, &job.Generation, &job.Scan)
+		RETURNING account_id, generation, art_scan, art_scan_id`, now.Unix(), job.Lease).
+		Scan(&job.AccountID, &job.Generation, &job.Scan, &job.ScanID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -51,8 +56,12 @@ func (s *Store) FinishArtwork(ctx context.Context, job Job, next *int64) error {
 var ErrArtworkDisabled = errors.New("online artwork is disabled")
 
 type ArtworkBackfill struct {
-	LibrariesToScan int64 `json:"libraries_to_scan"`
-	DueLibraries    int64 `json:"due_libraries"`
+	store.ArtworkProgress
+	ScanID          int64  `json:"scan_id"`
+	LibrariesToScan int64  `json:"libraries_to_scan"`
+	DueLibraries    int64  `json:"due_libraries"`
+	FailedLibraries int64  `json:"failed_libraries"`
+	Issue           string `json:"issue"`
 }
 
 func (s *Store) ArtworkBackfill(ctx context.Context, now int64) (ArtworkBackfill, error) {
@@ -63,10 +72,24 @@ func readArtworkBackfill(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, now int64) (result ArtworkBackfill, err error) {
 	err = db.QueryRowContext(ctx, `
-		SELECT count(*) FILTER (WHERE art_scan = 1),
-			count(*) FILTER (WHERE art_scan = 0 AND art_due <= ?)
-		FROM schedules JOIN accounts ON id = account_id WHERE banned = 0`, now+2).
-		Scan(&result.LibrariesToScan, &result.DueLibraries)
+		WITH run AS (SELECT artwork_scan_id AS id FROM server_settings WHERE id = 1),
+		libraries AS (
+			SELECT schedules.* FROM schedules JOIN accounts ON accounts.id = account_id
+			WHERE banned = 0 AND art_scan_id > 0 AND art_scan_id = (SELECT id FROM run)
+		)
+		SELECT (SELECT id FROM run),
+			count(*) FILTER (WHERE art_scan = 1),
+			count(*) FILTER (WHERE art_scan = 0 AND art_due <= ?),
+			count(*) FILTER (WHERE art_error <> ''),
+			CASE WHEN count(*) FILTER (WHERE art_error = 'storage_limit') > 0 THEN 'storage_limit'
+				WHEN count(*) FILTER (WHERE art_error = 'store_busy') > 0 THEN 'store_busy'
+				WHEN count(*) FILTER (WHERE art_error <> '') > 0 THEN 'store_unavailable' ELSE '' END,
+			coalesce(sum(art_progress->>'$.total'), 0), coalesce(sum(art_progress->>'$.ready'), 0),
+			coalesce(sum(art_progress->>'$.missing'), 0), coalesce(sum(art_progress->>'$.pending'), 0),
+			coalesce(sum(art_progress->>'$.retrying'), 0), coalesce(sum(art_progress->>'$.skipped'), 0)
+		FROM libraries`, now+2).
+		Scan(&result.ScanID, &result.LibrariesToScan, &result.DueLibraries, &result.FailedLibraries, &result.Issue,
+			&result.Total, &result.Ready, &result.Missing, &result.Pending, &result.Retrying, &result.Skipped)
 	return
 }
 
@@ -85,14 +108,21 @@ func (s *Store) StartArtworkBackfill(ctx context.Context, now int64) (ArtworkBac
 		return ArtworkBackfill{}, ErrArtworkDisabled
 	}
 	status, err := readArtworkBackfill(ctx, tx, now)
-	if err != nil || status.LibrariesToScan != 0 {
+	if err != nil || (status.LibrariesToScan != 0 || status.Pending != 0) && status.FailedLibraries == 0 {
 		return status, err
 	}
+	var scanID int64
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE server_settings SET artwork_scan_id = artwork_scan_id + 1 WHERE id = 1 RETURNING artwork_scan_id
+	`).Scan(&scanID); err != nil {
+		return ArtworkBackfill{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO schedules (account_id, sync_due, poll_due, art_due, art_scan)
-		SELECT id, 0, 0, ?1, 1 FROM accounts WHERE banned = 0
-		ON CONFLICT (account_id) DO UPDATE SET art_scan = 1, generation = generation + 1,
-			art_due = min(coalesce(art_due, excluded.art_due), excluded.art_due)`, now); err != nil {
+		INSERT INTO schedules (account_id, sync_due, poll_due, art_due, art_scan, art_scan_id)
+		SELECT id, 0, 0, ?1, 1, ?2 FROM accounts WHERE banned = 0
+		ON CONFLICT (account_id) DO UPDATE SET art_scan = 1, art_scan_id = excluded.art_scan_id,
+			art_progress = '{}', art_error = '', generation = generation + 1,
+			art_due = min(coalesce(art_due, excluded.art_due), excluded.art_due)`, now, scanID); err != nil {
 		return ArtworkBackfill{}, err
 	}
 	result, err := readArtworkBackfill(ctx, tx, now)
@@ -102,8 +132,21 @@ func (s *Store) StartArtworkBackfill(ctx context.Context, now int64) (ArtworkBac
 	return result, tx.Commit()
 }
 
-func (s *Store) FinishArtworkScan(ctx context.Context, job Job) error {
+// SaveArtworkProgress snapshots history counts in the shared scheduler database,
+// so polling never opens account history databases. A newer scan owns its own rows.
+func (s *Store) SaveArtworkProgress(ctx context.Context, job Job, counts *store.ArtworkProgress, scanned bool, issue string) error {
+	var payload any
+	if counts != nil {
+		body, err := json.Marshal(counts)
+		if err != nil {
+			return err
+		}
+		payload = string(body)
+	}
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE schedules SET art_scan = 0 WHERE account_id = ? AND art_lease = ?`, job.AccountID, job.Lease)
+		UPDATE schedules SET art_scan = CASE WHEN ? THEN 0 ELSE art_scan END,
+			art_progress = coalesce(?, art_progress), art_error = ?
+		WHERE account_id = ? AND art_lease = ? AND art_scan_id = ?`,
+		scanned, payload, issue, job.AccountID, job.Lease, job.ScanID)
 	return err
 }

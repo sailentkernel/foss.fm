@@ -17,36 +17,73 @@ export function useArtwork(sourceID: string, online: boolean, albumIDs: string[]
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let lastBatch = "";
+    let loading = false;
     async function load() {
+      loading = true;
       try {
         const groups = Array.from({ length: Math.max(Math.ceil(ids.length / 100), Math.ceil(names.length / 50)) }, (_, index) => ({
           source_id: sourceID,
           album_listen_ids: ids.slice(index * 100, (index + 1) * 100),
           artists: names.slice(index * 50, (index + 1) * 50),
         }));
-        const results = await Promise.all(groups.map((group) =>
+        const results = await Promise.allSettled(groups.map((group) =>
           send<ArtworkBatch>("artwork/lookup", "POST", group, controller.signal)));
         if (controller.signal.aborted) return;
-        const next: ArtworkBatch = {
-          albums: Object.assign(Object.create(null), ...results.map((part) => part.albums)),
-          artists: Object.assign(Object.create(null), ...results.map((part) => part.artists)),
-        };
-        const serialized = JSON.stringify(next);
-        if (serialized !== lastBatch) {
-          lastBatch = serialized;
-          setBatch(next);
+        const received = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+        const incomplete = results.some(result => result.status === "rejected" || result.value.queue_issue);
+        if (received.length > 0) {
+          const next: ArtworkBatch = {
+            albums: Object.assign(Object.create(null), ...received.map(part => part.albums)),
+            artists: Object.assign(Object.create(null), ...received.map(part => part.artists)),
+          };
+          const serialized = JSON.stringify(next);
+          if (serialized !== lastBatch) {
+            lastBatch = serialized;
+            setBatch(previous => {
+              const albums = Object.assign(Object.create(null), next.albums);
+              const artists = Object.assign(Object.create(null), next.artists);
+              results.forEach((result, index) => {
+                if (result.status === "fulfilled" && !result.value.queue_issue) return;
+                const group = groups[index];
+                for (const id of group.album_listen_ids) {
+                  if (!albums[id] && previous.albums[id]) albums[id] = previous.albums[id];
+                }
+                for (const name of group.artists) {
+                  if (!artists[name] && previous.artists[name]) artists[name] = previous.artists[name];
+                }
+              });
+              return { albums, artists };
+            });
+          }
+          const items = [...Object.values(next.albums), ...Object.values(next.artists)];
+          if (items.some(item => item.state === "pending")) {
+            timer = setTimeout(load, 4000);
+            return;
+          }
+          if (items.some(item => item.state === "retrying")) {
+            timer = setTimeout(load, 30000);
+            return;
+          }
         }
-        const items = [...Object.values(next.albums), ...Object.values(next.artists)];
-        if (items.some(item => item.state === "pending")) timer = setTimeout(load, 4000);
-        else if (items.some(item => item.state === "retrying")) timer = setTimeout(load, 30000);
+        if (incomplete) timer = setTimeout(load, 15000);
       } catch {
         if (!controller.signal.aborted) timer = setTimeout(load, 15000);
+      } finally {
+        loading = false;
       }
     }
+    function onVisibility() {
+      if (document.visibilityState === "visible" && !loading) {
+        clearTimeout(timer);
+        void load();
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibility);
     void load();
     return () => {
       controller.abort();
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [studio, sourceID, online, selection, revision, historyRevision]);
   return { batch: studio ? empty : batch, refresh: () => setRevision((version) => version + 1) };

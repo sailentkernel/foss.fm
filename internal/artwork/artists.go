@@ -4,7 +4,9 @@ import (
 	"context"
 	"html"
 	"net/url"
+	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +20,12 @@ var (
 	ccLicense  = regexp.MustCompile(`^CC (BY|BY-SA) (1\.0|2\.0|2\.5|3\.0|4\.0)$`)
 )
 
+func (a mbArtist) matches(name string) bool {
+	return sameName(a.Name, name) || slices.ContainsFunc(a.Aliases, func(alias struct{ Name string }) bool {
+		return sameName(alias.Name, name)
+	})
+}
+
 func (p *Providers) findArtist(ctx context.Context, name string) (string, error) {
 	key := store.ArtworkName(name)
 	p.cacheMu.Lock()
@@ -30,14 +38,14 @@ func (p *Providers) findArtist(ctx context.Context, name string) (string, error)
 		Count   *int
 		Artists []mbArtist
 	}
-	ok, err := p.getJSON(ctx, musicBrainz+"artist", searchQuery("artist:"+phrase(name)), &response)
+	ok, err := p.getJSON(ctx, musicBrainz+"artist", searchQuery("artist:"+phrase(name)+" OR alias:"+phrase(name)), &response)
 	if err != nil || !ok {
 		return "", err
 	}
 	var id string
 	if response.Count != nil && *response.Count == len(response.Artists) {
 		for _, item := range response.Artists {
-			if !sameName(item.Name, name) {
+			if !item.matches(name) {
 				continue
 			}
 			if id != "" || !store.ValidMBID(item.ID) || item.ID == variousArtists {
@@ -64,14 +72,14 @@ func (p *Providers) ArtistGenres(ctx context.Context, name string) ([]string, er
 		return genres, err
 	}
 	var artist struct {
-		ID, Name string
-		Genres   []struct {
+		mbArtist
+		Genres []struct {
 			Name  string
 			Count int
 		}
 	}
-	ok, err := p.getJSON(ctx, musicBrainz+"artist/"+id, url.Values{"fmt": {"json"}, "inc": {"genres"}}, &artist)
-	if err != nil || !ok || artist.ID != id || !sameName(artist.Name, name) {
+	ok, err := p.getJSON(ctx, musicBrainz+"artist/"+id, url.Values{"fmt": {"json"}, "inc": {"genres+aliases"}}, &artist)
+	if err != nil || !ok || artist.ID != id || !artist.matches(name) {
 		return genres, err
 	}
 	sort.Slice(artist.Genres, func(i, j int) bool {
@@ -103,13 +111,13 @@ func (p *Providers) artist(ctx context.Context, item store.ArtworkSubject) (stor
 		}
 	}
 	var artist mbArtist
-	ok, err := p.getJSON(ctx, musicBrainz+"artist/"+id, url.Values{"fmt": {"json"}, "inc": {"url-rels"}}, &artist)
-	if err != nil || !ok || artist.ID != id || (item.MBID == "" && !sameName(artist.Name, item.Name)) {
+	ok, err := p.getJSON(ctx, musicBrainz+"artist/"+id, url.Values{"fmt": {"json"}, "inc": {"url-rels+aliases"}}, &artist)
+	if err != nil || !ok || artist.ID != id || (item.MBID == "" && !artist.matches(item.Name)) {
 		return store.ArtworkResult{}, err
 	}
 	var entity string
 	for _, rel := range artist.Relations {
-		if rel.Type != "wikidata" {
+		if rel.Type != "wikidata" || rel.Ended {
 			continue
 		}
 		candidate := entityID(rel.URL.Resource)
@@ -118,18 +126,63 @@ func (p *Providers) artist(ctx context.Context, item store.ArtworkSubject) (stor
 		}
 		entity = candidate
 	}
-	if entity == "" {
-		return store.ArtworkResult{}, nil
+	var filename string
+	if entity != "" {
+		filename, err = p.wikidataImage(ctx, entity, id)
+		if err != nil {
+			return store.ArtworkResult{}, err
+		}
 	}
-	filename, err := p.wikidataImage(ctx, entity, id)
-	if err != nil || filename == "" {
-		return store.ArtworkResult{}, err
+	if filename == "" {
+		for _, rel := range artist.Relations {
+			if rel.Type != "image" || rel.Ended {
+				continue
+			}
+			candidate := commonsFilename(rel.URL.Resource)
+			if candidate != "" {
+				if filename != "" && filename != candidate {
+					return store.ArtworkResult{}, nil
+				}
+				filename = candidate
+			}
+		}
+	}
+	if filename == "" {
+		return store.ArtworkResult{}, nil
 	}
 	result, err := p.commonsImage(ctx, filename)
 	if result.Image != nil {
 		result.MBID = id
 	}
 	return result, err
+}
+
+// A MusicBrainz image relationship supplies identity. Commons still
+// supplies the file, the license and the attribution for that exact image.
+func commonsFilename(raw string) string {
+	link, err := url.Parse(raw)
+	if err != nil || link.User != nil || (link.Scheme != "https" && link.Scheme != "http") {
+		return ""
+	}
+	var filename string
+	switch link.Host {
+	case "commons.wikimedia.org":
+		for _, prefix := range []string{"/wiki/File:", "/wiki/Special:FilePath/"} {
+			if name, ok := strings.CutPrefix(link.Path, prefix); ok {
+				filename = name
+				break
+			}
+		}
+	case "upload.wikimedia.org":
+		if parts := strings.Split(link.Path, "/"); len(parts) == 6 && parts[1] == "wikipedia" &&
+			parts[2] == "commons" && len(parts[3]) == 1 && len(parts[4]) == 2 {
+			filename = path.Base(link.Path)
+		}
+	}
+	if strings.ContainsAny(filename, "/#") {
+		return ""
+	}
+	return strings.TrimSpace(strings.ReplaceAll(filename, "_", " "))
 }
 
 func entityID(raw string) string {
