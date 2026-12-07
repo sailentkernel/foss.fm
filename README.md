@@ -169,6 +169,17 @@ Navidrome usually sends track length, so foss.fm marks those listening-time
 totals as approximate. Plays without duration still count. A collaboration
 adds one play to the overall total and one to each credited artist.
 
+## Export or correct listening history
+
+Open **History** and choose **Export CSV** or **Export JSON** to download every
+play matching your current date range and search. For your full history, use
+the export buttons under **Preferences → Listening history**. Exports include
+UTC timestamps and artist credits.
+
+Choose **Edit play** next to a track in **History** to correct its details or
+delete that individual play. The correction updates your listening totals and
+charts, and the play's timestamp is entered in UTC.
+
 ## Explore the dashboard
 
 **Search** finds artists, albums, and tracks in your history. **Labs** includes

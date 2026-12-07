@@ -1,0 +1,10 @@
+CREATE TABLE deleted_listens (
+    id TEXT PRIMARY KEY NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE TRIGGER skip_deleted_listens
+BEFORE INSERT ON listens
+WHEN EXISTS (SELECT 1 FROM deleted_listens WHERE id = NEW.id)
+BEGIN
+    SELECT RAISE(IGNORE);
+END;

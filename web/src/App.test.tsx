@@ -996,6 +996,78 @@ it("keeps album identity when opening an album’s history", async () => {
   expect(queries[0].get("start_date")).toBeTruthy();
 });
 
+it("edits a play and requires confirmation before deleting it", async () => {
+  history.replaceState(null, "", "/#history");
+  const original: Listen = historyPage.items[0];
+  let items = [original];
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = apiPath(url);
+    if (path === "listens") return json({ ...historyPage, items });
+    if (path !== "history/listen") return json(defaults[path]);
+    expect(new URL(url, "http://localhost").searchParams.get("id")).toBe(original.id);
+    writes.push(init!.method!);
+    if (init?.method === "PUT") {
+      const correction = JSON.parse(String(init.body));
+      expect(correction).toMatchObject({ title: "Fixed title", artists: original.artists, played_at: original.played_at.replace("Z", ".000Z") });
+      items = [{ ...original, title: correction.title }];
+      return json(items[0]);
+    }
+    items = [];
+    return new Response(null, { status: 204 });
+  }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: `Edit play of ${original.title}` }));
+  let dialog = screen.getByRole("dialog", { name: "Edit play" });
+  fireEvent.change(within(dialog).getByLabelText("Track title"), { target: { value: "Fixed title" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete play…" }));
+  const confirmation = screen.getByRole("dialog", { name: "Delete this play?" });
+  expect(writes).toEqual([]);
+  fireEvent.click(within(confirmation).getByRole("button", { name: "Back to edit" }));
+  dialog = screen.getByRole("dialog", { name: "Edit play" });
+  expect((within(dialog).getByLabelText("Track title") as HTMLInputElement).value).toBe("Fixed title");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await screen.findByText("Play updated.");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit play of Fixed title" }));
+  dialog = screen.getByRole("dialog", { name: "Edit play" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete play…" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Delete this play?" })).getByRole("button", { name: "Delete play" }));
+  await screen.findByText("Play deleted.");
+  await screen.findByText("No matching plays");
+  expect(writes).toEqual(["PUT", "DELETE"]);
+});
+
+it("downloads a history file with the active filters and signed-in account", async () => {
+  history.replaceState(null, "", "/#history?q=Harbor&artist=Glass+Harbor");
+  const createObjectURL = vi.fn(() => "blob:history-fixture");
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createObjectURL;
+  });
+  const downloads: string[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push(this.download);
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = apiPath(url);
+    if (path !== "history/export") return json(defaults[path]);
+    const params = new URL(url, "http://localhost").searchParams;
+    expect(params.get("q")).toBe("Harbor");
+    expect(params.get("artist")).toBe("Glass Harbor");
+    expect(params.get("start_date")).toBeTruthy();
+    expect(params.get("format")).toBe("csv");
+    expect(new Headers(init?.headers).get("X-Viewer-Account")).toBe(profile.username);
+    return new Response("played_at,title\n", { headers: { "content-type": "text/csv" } });
+  }));
+  try {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Export matching plays as CSV" }));
+    await waitFor(() => expect(downloads).toEqual(["listening-history.csv"]));
+    expect(createObjectURL).toHaveBeenCalledOnce();
+  } finally {
+    click.mockRestore();
+  }
+});
+
 it("searches the library by type and opens the exact song", async () => {
   history.replaceState(null, "", "/#search?q=Night");
   const searches: URLSearchParams[] = [];

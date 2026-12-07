@@ -93,8 +93,9 @@ export function ArtistCards({ entries, artwork, list = false }: {
   </div>;
 }
 
-export function ListenTable({ rows, zone, artwork, edit }: {
+export function ListenTable({ rows, zone, artwork, edit, editListen }: {
   rows: Listen[]; zone: string; artwork: ArtworkBatch; edit?: (row: Listen) => void;
+  editListen?: (row: Listen) => void;
 }) {
   const studio = useContext(StudioMode);
   return <table className="track-table">
@@ -113,6 +114,8 @@ export function ListenTable({ rows, zone, artwork, edit }: {
           </span>}
           <div className="track-name"><strong><a href={trackLink(row.title, row.artists)}>{row.title}</a></strong><small><ArtistLinks names={row.artists} /></small>
             {href && <small className="mobile-album"><a href={href}>{row.album}</a></small>}
+            {editListen && <button className="text-link listen-edit" onClick={() => editListen(row)}
+              aria-label={`Edit play of ${row.title}`}>Edit play</button>}
           </div>
         </div></td>
         <td>{href ? <a href={href}>{row.album}</a> : <span>Album not supplied</span>}</td>
