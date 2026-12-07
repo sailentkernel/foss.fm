@@ -114,9 +114,12 @@ func (a api) rankings(w http.ResponseWriter, r *http.Request, query url.Values, 
 }
 
 type activityDay struct {
-	Date       string `json:"date"`
-	Plays      *int64 `json:"plays"`
-	ScanStatus string `json:"scan_status"`
+	Date       string        `json:"date"`
+	Plays      *int64        `json:"plays"`
+	ScanStatus string        `json:"scan_status"`
+	Album      *profileAlbum `json:"album,omitempty"`
+	Artists    []string      `json:"artists,omitempty"`
+	Segments   []int64       `json:"segments,omitempty"`
 }
 
 type activity struct {
@@ -124,8 +127,17 @@ type activity struct {
 	Days []activityDay `json:"days"`
 }
 
-func (a api) activity(w http.ResponseWriter, r *http.Request, _ url.Values, selected selection) {
-	data, err := a.db.ReadActivity(r.Context(), selected.dayBounds())
+func (a api) activity(w http.ResponseWriter, r *http.Request, query url.Values, selected selection) {
+	var details []string
+	switch detail := query.Get("detail"); detail {
+	case "":
+	case "album", "artists":
+		details = append(details, detail)
+	default:
+		invalidQuery(w, "Choose album or artists for daily details.")
+		return
+	}
+	data, err := a.db.ReadActivity(r.Context(), selected.dayBounds(), details...)
 	if err != nil {
 		unavailable(w)
 		return
@@ -135,7 +147,12 @@ func (a api) activity(w http.ResponseWriter, r *http.Request, _ url.Values, sele
 		Days:       make([]activityDay, 0, len(data.Days)),
 	}
 	for _, day := range data.Days {
-		result.Days = append(result.Days, activityDay(day))
+		item := activityDay{Date: day.Date, Plays: day.Plays, ScanStatus: day.ScanStatus, Artists: day.Artists, Segments: day.Segments}
+		if day.Album != nil {
+			album := wireAlbumSummary(*day.Album)
+			item.Album = &album
+		}
+		result.Days = append(result.Days, item)
 	}
 	writeJSON(w, http.StatusOK, result)
 }

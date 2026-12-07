@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { get } from "../api/client";
+import { getPlayData } from "../api/client";
 import type { LibraryPage } from "../api/client";
 import { useArtwork } from "./Artwork";
 import { AlbumCollection, ArtistCards, EmptyState, SectionHeading, TrackRanks } from "./Listening";
@@ -26,7 +26,7 @@ export function SearchResults({ kind, query, sort, sourceID, online, revision, c
     setPending(true);
     setState((previous) => previous?.key === key ? { ...previous, error: undefined } : undefined);
     const timer = setTimeout(() => {
-      void get<LibraryPage>("library/search", { kind, q: needle, sort, limit: compact ? 5 : 24, offset }, controller.signal)
+      void getPlayData<LibraryPage>("library/search", { kind, q: needle, sort, limit: compact ? 5 : 24, offset }, controller.signal, revision, request.attempt)
         .then((result) => {
           if (!controller.signal.aborted) setState(previous => ({
             key,

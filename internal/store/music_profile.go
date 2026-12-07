@@ -42,7 +42,7 @@ func (s *Store) ReadMusicProfile(ctx context.Context, query ListenQuery, albumLi
 		if !hasPlays {
 			selected = Bounds{}
 		}
-		filter, args := listenFilter(ListenQuery{Artist: query.Artist, Album: query.Album, Track: query.Track}, full, false)
+		filter, args := listenFilter(ListenQuery{Artist: query.Artist, Album: query.Album, Track: query.Track}, full)
 		const inPeriod = "(played_at_epoch >= ? AND played_at_epoch < ?)"
 		periodArgs := append([]any{selected.Start, selected.End}, args...)
 		err = tx.QueryRowContext(ctx, `
@@ -71,10 +71,10 @@ func (s *Store) ReadMusicProfile(ctx context.Context, query ListenQuery, albumLi
 				return err
 			}
 		}
-		filter, args = listenFilter(query, full, true)
+		filter, args = listenFilter(query, full)
 		if query.Artist == "" {
 			row, err := scanListen(tx.QueryRowContext(ctx, "SELECT "+listenColumns+filter+
-				" ORDER BY played_at_epoch DESC, id DESC LIMIT 1", args...))
+				listenOrder(query)+" LIMIT 1", args...))
 			if err != nil {
 				return err
 			}
@@ -83,9 +83,9 @@ func (s *Store) ReadMusicProfile(ctx context.Context, query ListenQuery, albumLi
 		if result.Plays == 0 {
 			return nil
 		}
-		filter, args = listenFilter(query, selected, true)
+		filter, args = listenFilter(query, selected)
 		rows, err := tx.QueryContext(ctx, "SELECT "+listenColumns+filter+
-			" ORDER BY played_at_epoch DESC, id DESC LIMIT 5", args...)
+			listenOrder(query)+" LIMIT 5", args...)
 		if err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func profileAlbums(ctx context.Context, tx *sql.Tx, result *MusicProfile, filter
 }
 
 func profileTracks(ctx context.Context, tx *sql.Tx, result *MusicProfile, query ListenQuery, bounds Bounds) error {
-	filter, args := listenFilter(query, bounds, false)
+	filter, args := listenFilter(query, bounds)
 	rows, err := tx.QueryContext(ctx, `
 		WITH ranked AS (
 			SELECT id AS representative, count(*) AS plays, max(played_at_epoch) AS latest

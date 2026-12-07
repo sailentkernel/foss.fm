@@ -172,6 +172,10 @@ func applyHistoryFilters(params *store.ListenQuery, query url.Values, now time.T
 		return nil, errors.New("q must contain at most 100 Unicode characters.")
 	}
 	params.Search = strings.ToLower(strings.TrimSpace(text))
+	params.ExcludedArtists, err = excludedArtists(query)
+	if err != nil {
+		return nil, err
+	}
 	return selected, listenScope(params, query)
 }
 

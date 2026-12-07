@@ -96,17 +96,36 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	if version == 9 {
+		// optimize2 originally shipped the rollup schema as version 9. Main
+		// shipped deleted listens as version 9, so these databases need the
+		// deletion migration and can skip recreating the existing rollups.
+		var hasRollups, hasDeletedListens bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'listen_rollups'),
+				EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'deleted_listens')
+		`).Scan(&hasRollups, &hasDeletedListens); err != nil {
+			return err
+		}
+		if hasRollups {
+			if !hasDeletedListens {
+				if err := applyMigration(ctx, tx, "00009_deleted_listens.sql"); err != nil {
+					return err
+				}
+			}
+			version = 10
+			if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 10"); err != nil {
+				return err
+			}
+		}
+	}
 	for i, name := range files[version:] {
 		next := version + i + 1
 		if !strings.HasPrefix(name, fmt.Sprintf("%05d_", next)) {
 			return fmt.Errorf("unexpected migration filename %s", name)
 		}
-		body, err := migrations.Files.ReadFile(name)
-		if err != nil {
+		if err := applyMigration(ctx, tx, name); err != nil {
 			return err
-		}
-		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", next)); err != nil {
 			return err
@@ -117,6 +136,17 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}
 	if hasCredentials {
 		return truncateWAL(ctx, conn)
+	}
+	return nil
+}
+
+func applyMigration(ctx context.Context, tx *sql.Tx, name string) error {
+	body, err := migrations.Files.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, string(body)); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
 }

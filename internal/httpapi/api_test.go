@@ -363,10 +363,49 @@ func TestActivityWhenClocksRollBackAcrossMidnight(t *testing.T) {
 		{"2010-11-06", "2010-11-07", "partial", 1},
 		{"2010-11-07", "2010-11-08", "scanned", 2},
 	} {
-		got := get[activity](t, h, "/stats/activity?timezone=America/St_Johns&start_date="+tc.start+"&end_date="+tc.end)
+		dates := "?timezone=America/St_Johns&start_date=" + tc.start + "&end_date=" + tc.end
+		got := get[activity](t, h, "/stats/activity"+dates+"&detail=artists")
 		if len(got.Days) != 1 || got.Days[0].Plays == nil || *got.Days[0].Plays != tc.plays || got.Days[0].ScanStatus != tc.status {
 			t.Fatalf("unexpected activity for %s %#v", tc.start, got)
 		}
+		if !reflect.DeepEqual(got.Days[0].Artists, []string{"Glass Harbor"}) ||
+			!reflect.DeepEqual(got.Days[0].Segments, []int64{tc.plays, 0}) {
+			t.Fatalf("incorrect segments for %s: %+v", tc.start, got.Days[0])
+		}
+		day := get[struct {
+			store.Breakdown
+			Recent []listen
+		}](t, h, "/stats/breakdown"+dates+"&mode=day")
+		if day.Plays != tc.plays || len(day.Recent) != int(tc.plays) || len(day.Artists) != 1 || len(day.Artists[0].Songs) != int(tc.plays) {
+			t.Fatalf("incorrect daily breakdown for %s: %+v", tc.start, day)
+		}
+		velocity := get[store.Velocity](t, h, "/stats/velocity"+dates)
+		if len(velocity.Series) != 1 || !reflect.DeepEqual(velocity.Series[0].Values, []int64{tc.plays}) {
+			t.Fatalf("incorrect velocity for %s: %+v", tc.start, velocity)
+		}
+	}
+}
+
+func TestCompactListeningViews(t *testing.T) {
+	h := readHandler(seedDemo(t, false))
+	const dates = "?start_date=2026-02-11&end_date=2026-02-14&timezone=Europe%2FHelsinki"
+	graph := get[store.ArtistMap](t, h, "/stats/artist-map"+dates)
+	if len(graph.Nodes) != 2 || graph.Nodes[0].Plays != 4 || len(graph.Edges) != 1 || graph.Edges[0].Plays != 3 {
+		t.Fatalf("incorrect artist map: %+v", graph)
+	}
+	tracks := get[store.ArtistTracks](t, h, "/library/artist-tracks"+dates+"&artist=Glass+Harbor&limit=1")
+	if len(tracks.Items) != 1 || tracks.NextOffset == nil || *tracks.NextOffset != 1 {
+		t.Fatalf("unexpected track page: %+v", tracks)
+	}
+	calendar := get[activity](t, h, "/stats/activity"+dates+"&detail=album")
+	if calendar.Days[0].Album == nil || calendar.Days[0].Album.Title != "Folded Maps" {
+		t.Fatalf("calendar is missing the daily top album: %+v", calendar.Days[0])
+	}
+	exclude := "&exclude=" + url.QueryEscape(`["Glass Harbor"]`)
+	other := get[store.Breakdown](t, h, "/stats/breakdown"+dates+exclude)
+	feed := get[listenPage](t, h, "/listens"+dates+exclude)
+	if other.Plays != 1 || len(feed.Items) != 1 || len(other.Artists) != 1 || other.Artists[0].Name != "North Circuit" {
+		t.Fatalf("collaborations leaked into the excluded play breakdown: %+v, %+v", other, feed)
 	}
 }
 

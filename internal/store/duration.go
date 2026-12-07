@@ -52,3 +52,19 @@ func (s *durationSum) milliseconds(args []driver.Value) *big.Int {
 }
 
 func (s *durationSum) Final(*sqlite.FunctionContext) {}
+
+// Sum nonnegative seconds without overflowing an SQLite integer accumulator.
+// Each half fits in 32 bits per row, so both sums fit in any supported history.
+// The final cast saturates at int64 after adding the rounded millisecond remainder.
+func sumWholeSecondsSQL(column string) string {
+	return "cast(" + splitSecondsSumSQL(column) + " AS INTEGER)"
+}
+
+func summedDurationSQL(seconds, milliseconds string) string {
+	return "cast(" + splitSecondsSumSQL(seconds) +
+		" + (coalesce(sum(" + milliseconds + "), 0) + 500) / 1000 AS INTEGER)"
+}
+
+func splitSecondsSumSQL(column string) string {
+	return "coalesce(sum(" + column + " >> 32), 0) * 4294967296 + coalesce(sum(" + column + " & 4294967295), 0)"
+}

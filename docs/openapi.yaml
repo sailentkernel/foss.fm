@@ -847,6 +847,10 @@ paths:
           schema: {type: string}
         - $ref: '#/components/parameters/ListenLimit'
         - $ref: '#/components/parameters/Cursor'
+        - name: exclude
+          in: query
+          description: JSON array of up to four exact artist names. Any play credited to an excluded artist is omitted.
+          schema: {type: string}
       responses:
         '200':
           description: One page of matches with its date filter and scanned interval.
@@ -953,7 +957,7 @@ paths:
         - $ref: '#/components/parameters/Timezone'
         - name: sort
           in: query
-          schema: {type: string, enum: [plays, recent, top], default: plays}
+          schema: {type: string, enum: [plays, recent, top, latest], default: plays}
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 50, default: 24}
@@ -1077,6 +1081,75 @@ paths:
         '502': {description: The genre provider was unavailable.}
         '503':
           $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/stats/breakdown:
+    get:
+      operationId: getListeningBreakdown
+      summary: Summarize listening, with track counts and recent plays for a single day
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - name: mode
+          in: query
+          description: Include track counts, the top album and up to eight recent plays for one local date.
+          schema: {type: string, enum: [day]}
+        - name: exclude
+          in: query
+          description: JSON array of up to four exact artist names. Any play credited to an excluded artist is omitted.
+          schema: {type: string}
+      responses:
+        '200':
+          description: Totals and artists for the selected dates.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListeningBreakdown'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+  /api/v1/stats/artist-map:
+    get:
+      operationId: getArtistMap
+      summary: Return ranked artist nodes and shared-credit edges
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 24, default: 24}
+      responses:
+        '200':
+          description: Artist graph for the selected range.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ArtistMap'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+  /api/v1/library/artist-tracks:
+    get:
+      operationId: getArtistTracks
+      summary: Page through an artist’s tracks in the selected period
+      parameters:
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - name: artist
+          in: query
+          required: true
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 24}
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: Tracks and their play counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ArtistTracks'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
   /api/v1/stats/velocity:
     get:
       operationId: artistVelocity
@@ -1197,6 +1270,10 @@ paths:
         - $ref: '#/components/parameters/StartDate'
         - $ref: '#/components/parameters/EndDate'
         - $ref: '#/components/parameters/Timezone'
+        - name: detail
+          in: query
+          description: Add the top album or the artist chart breakdown to each day.
+          schema: {type: string, enum: [album, artists]}
       responses:
         '200':
           description: Daily counts and coverage for the selected range.
@@ -2356,6 +2433,70 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/Listen'
+    ListeningBreakdown:
+      type: object
+      required: [plays, seconds, known, estimated, artists]
+      properties:
+        plays: {type: integer}
+        seconds: {type: integer}
+        known: {type: integer}
+        estimated: {type: integer}
+        artists:
+          type: array
+          items:
+            type: object
+            required: [name, plays]
+            properties:
+              name: {type: string}
+              plays: {type: integer}
+              songs:
+                type: array
+                items: {$ref: '#/components/schemas/ArtistTrack'}
+        album:
+          $ref: '#/components/schemas/AlbumSummary'
+        recent:
+          type: array
+          items: {$ref: '#/components/schemas/Listen'}
+    ArtistMap:
+      type: object
+      required: [nodes, edges, latest]
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [name, plays]
+            properties:
+              name: {type: string}
+              plays: {type: integer}
+        edges:
+          type: array
+          items:
+            type: object
+            required: [a, b, plays]
+            properties:
+              a: {type: string}
+              b: {type: string}
+              plays: {type: integer}
+        latest: {type: string, format: date-time, nullable: true}
+    ArtistTrack:
+      type: object
+      required: [title, artists, plays]
+      properties:
+        title: {type: string}
+        artists:
+          type: array
+          items: {type: string}
+        plays: {type: integer}
+    ArtistTracks:
+      type: object
+      required: [items, next_offset, data_revision]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ArtistTrack'}
+        data_revision: {type: integer, format: int64}
+        next_offset: {type: integer, nullable: true}
     Activity:
       type: object
       additionalProperties: false
@@ -2385,6 +2526,16 @@ components:
           nullable: true
           description: Null when unscanned. Scanned and partial dates report the observed count, including zero.
         scan_status: {type: string, enum: [scanned, partial, unscanned]}
+        album:
+          $ref: '#/components/schemas/AlbumSummary'
+        artists:
+          type: array
+          description: Top three artists in rank order, when requested and present.
+          items: {type: string}
+        segments:
+          type: array
+          description: Exclusive play counts for the ranked artists, followed by the count for all other artists.
+          items: {type: integer}
     Period:
       type: object
       additionalProperties: false

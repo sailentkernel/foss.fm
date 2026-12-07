@@ -1,28 +1,32 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import type { Activity, Listen } from "../api/client";
-import { artistColor, dailyTopArtists, calendarLabel, coverageLabels, label, localDay, playCount, shift } from "../model";
+import type { Activity, ArtistMapData, Velocity } from "../api/client";
+import { artistColor, calendarLabel, coverageLabels, label, playCount, shift } from "../model";
 import { albumURL, artistURL, datesBetween, observedStreak, contrast, mix } from "./model";
 import type { Album, LabColors } from "./model";
 import { CoverageKey, EmptyState, fmt } from "../components/Listening";
 import { StudioMode } from "../components/Preferences";
 import { Icon } from "../components/Shell";
 import type { IconName } from "../components/Shell";
-import { ExperimentPreview, previewData } from "./ExperimentPreview";
+import { ExperimentPreview } from "./ExperimentPreview";
+import type { PreviewData } from "./ExperimentPreview";
 import { labDefinitions } from "./preferences";
 import { FlameGallery, StreakFlame, flameStageFor, streakDays } from "./StreakFlame";
 import "./labs.css";
 type AlbumTile = Pick<Album, "key" | "title" | "credits" | "reference">;
 type Props = {
     experiment: string;
-    rows: Listen[];
+    previewMap?: ArtistMapData;
+    previewActivity?: Activity;
+    previewVelocity?: Velocity;
+    previewFirst: string;
+    previewLast: string;
     records: AlbumTile[];
     loaded: boolean;
     range: {
         start_date: string;
         end_date: string;
     };
-    zone: string;
     activity: Activity | null;
     activityMonths: number;
     onActivityMonths: (value: number) => void;
@@ -54,9 +58,18 @@ const previewIcons: Record<string, IconName> = {
     activity: "history", velocity: "overview", pixels: "calendar", bubbles: "artists", wall: "artists", atlas: "atlas",
 };
 
-function LabGallery({ rows, records, zone, loaded, range, art, wallPreview, wallPreviewCredits, velocityPreviewRange, month }: Props) {
+function LabGallery({ previewMap, previewActivity, previewVelocity, previewFirst, previewLast, records, range, art, wallPreview, wallPreviewCredits, velocityPreviewRange, month }: Props) {
     const studio = useContext(StudioMode);
-    const previews = useMemo(() => studio ? null : previewData(rows, zone), [studio, rows, zone]);
+    const previews = useMemo<PreviewData | null>(() => {
+        if (!previewMap || !previewLast) return null;
+        const days = previewActivity?.days ?? [];
+        return {
+            first: previewFirst, last: previewLast, ranked: previewMap.nodes, edges: previewMap.edges,
+            counts: new Map(days.map(day => [day.date, day.plays ?? 0])),
+            velocityStart: days.find(day => day.plays)?.date ?? previewLast,
+            series: previewVelocity?.series ?? [],
+        };
+    }, [previewMap, previewActivity, previewVelocity, previewFirst, previewLast]);
     if (studio) {
         const descriptions: Record<string, string> = {
             quilt: "Arrange album titles and export a PNG.",
@@ -88,13 +101,14 @@ function LabGallery({ rows, records, zone, loaded, range, art, wallPreview, wall
                 </div>
             </a>
         </section>
-        {loaded && !rows.length && <EmptyState title="No imported plays in this period" />}
+        {previewMap && !previewMap.latest && <EmptyState title="No imported plays in this period" />}
         <section className="experiment-gallery" aria-label="More listening experiments">
             {Object.entries(labDefinitions).filter(([key]) => key !== "quilt").map(([key, lab]) => (
                 <div className="experiment-entry" key={key}>
                     <a href={"#labs/" + key} className="experiment-link">
                         <div className="experiment-preview lab-panel" data-experiment={key} aria-hidden="true">
-                            {previews ? key === "wall" ? wallPreview : <ExperimentPreview experiment={key} data={previews} />
+                            {previews && (key === "velocity" ? previewVelocity : key === "pixels" || key === "activity" ? previewActivity : true)
+                                ? key === "wall" ? wallPreview : <ExperimentPreview experiment={key} data={previews} />
                                 : <span className="experiment-empty-icon"><Icon name={previewIcons[key]} /></span>}
                         </div>
                         <div className="experiment-caption">
@@ -103,7 +117,7 @@ function LabGallery({ rows, records, zone, loaded, range, art, wallPreview, wall
                                 {previews && key === "pixels" && previews.last.slice(0, 7) !== month && <p>
                                     Preview from {calendarLabel(previews.last, { month: "long", year: "numeric" })}. Opens in {calendarLabel(month + "-01", { month: "long", year: "numeric" })}.
                                 </p>}
-                                {previews && key === "velocity" && <p>
+                                {previews && previewVelocity && key === "velocity" && <p>
                                     Preview from {label(previews.velocityStart)} to {label(previews.last, true)}. Opens with {velocityPreviewRange}.
                                 </p>}
                             </div>
@@ -287,23 +301,13 @@ function ActivityHistory({ activity, activityMonths, onActivityMonths, onDay }: 
       </>}
     </section>;
 }
-function PixelGrid({ rows, activity, zone, onDay, range, prefs, month, onMonthChange }: Props) {
+function PixelGrid({ activity, onDay, range, prefs, month, onMonthChange }: Props) {
     const [mode, setMode] = useState("volume");
     const start = range.start_date;
     const dates = datesBetween(start, range.end_date);
     const offset = (new Date(start + "T12:00:00Z").getUTCDay() + 6) % 7;
-    const byDay = useMemo(() => {
-      const groups = new Map<string, Listen[]>();
-      for (const row of rows) {
-        const day = localDay(row.played_at, zone);
-        const items = groups.get(day) ?? [];
-        items.push(row);
-        groups.set(day, items);
-      }
-      return new Map([...groups].map(([day, items]) => [day, { plays: items.length, artist: dailyTopArtists(items)[0] }]));
-    }, [rows, zone]);
-    const coverage = new Map(activity?.days.map(day => [day.date, day.scan_status]));
-    const max = Math.max(1, ...Array.from(byDay.values(), day => day.plays));
+    const byDay = new Map(activity?.days.map(day => [day.date, day]));
+    const max = Math.max(1, ...Array.from(byDay.values(), day => day.plays ?? 0));
 
     return <>
       <div className="month-tools">
@@ -323,8 +327,10 @@ function PixelGrid({ rows, activity, zone, onDay, range, prefs, month, onMonthCh
         <div className="listening-pixels">
           {Array.from({ length: offset }, (_, index) => <span key={"blank" + index} />)}
           {dates.map(date => {
-            const { plays, artist } = byDay.get(date) ?? { plays: 0, artist: undefined };
-            const status = coverage.get(date) ?? "unscanned";
+            const day = byDay.get(date);
+            const plays = day?.plays ?? 0;
+            const artist = day?.artists?.[0];
+            const status = day?.scan_status ?? "unscanned";
             const fill = mode === "artists" && artist ? artistColor(artist)
               : plays ? mix(prefs.accent, prefs.bg, .38 + plays / max * .62) : mix(prefs.bg, prefs.ink, .92);
             const ink = contrast(fill, "#000000") >= 4.5 ? "#000000" : "#ffffff";
@@ -337,7 +343,7 @@ function PixelGrid({ rows, activity, zone, onDay, range, prefs, month, onMonthCh
             </button>;
           })}
         </div>
-        <CoverageKey days={dates.map(date => ({ scan_status: coverage.get(date) ?? "unscanned" }))} />
+        <CoverageKey days={dates.map(date => ({ scan_status: byDay.get(date)?.scan_status ?? "unscanned" }))} />
       </div>
       <p className="lab-footnote">Select a day for its artists, tracks and listening history.</p>
     </>;

@@ -33,7 +33,7 @@ func (a api) browseAlbums(w http.ResponseWriter, r *http.Request, query url.Valu
 		return
 	}
 	switch params.Sort {
-	case "", "plays", "recent", "top":
+	case "", "plays", "recent", "top", "latest":
 	default:
 		invalidQuery(w, "Choose an album sort order.")
 		return

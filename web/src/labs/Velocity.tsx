@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
-import { get } from "../api/client";
+import { getPlayData } from "../api/client";
 import type { Velocity as VelocityResponse } from "../api/client";
 import { EmptyState, fmt } from "../components/Listening";
 import { artistColor, label, playCount, shift } from "../model";
@@ -28,7 +28,7 @@ export function Velocity({ today, zone, revision, period, onPeriodChange }: {
   useEffect(() => {
     if (!valid) return;
     const controller = new AbortController();
-    void get<VelocityResponse>("stats/velocity", range, controller.signal).then((data) => {
+    void getPlayData<VelocityResponse>("stats/velocity", range, controller.signal, revision, retry).then((data) => {
       if (!controller.signal.aborted) setBase({ key: rangeKey, data });
     }).catch((error: Error) => {
       if (!controller.signal.aborted) setBase({ key: rangeKey, error: error.message });
@@ -45,7 +45,7 @@ export function Velocity({ today, zone, revision, period, onPeriodChange }: {
   useEffect(() => {
     if (!valid || !requested || requested === "[]") return;
     const controller = new AbortController();
-    void get<VelocityResponse>("stats/velocity", { ...range, artists: requested }, controller.signal).then((data) => {
+    void getPlayData<VelocityResponse>("stats/velocity", { ...range, artists: requested }, controller.signal, revision, retry).then((data) => {
       if (!controller.signal.aborted) setResult({ key: seriesKey, data });
     }).catch((error: Error) => {
       if (!controller.signal.aborted) setResult({ key: seriesKey, error: error.message });

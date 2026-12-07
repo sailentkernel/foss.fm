@@ -606,6 +606,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats/breakdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summarize listening, with track counts and recent plays for a single day */
+        get: operations["getListeningBreakdown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stats/artist-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Return ranked artist nodes and shared-credit edges */
+        get: operations["getArtistMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/artist-tracks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page through an artist’s tracks in the selected period */
+        get: operations["getArtistTracks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stats/velocity": {
         parameters: {
             query?: never;
@@ -1281,6 +1332,43 @@ export interface components {
             recent: components["schemas"]["Listen"][];
             latest: components["schemas"]["Listen"] | null;
         };
+        ListeningBreakdown: {
+            plays: number;
+            seconds: number;
+            known: number;
+            estimated: number;
+            artists: {
+                name: string;
+                plays: number;
+                songs?: components["schemas"]["ArtistTrack"][];
+            }[];
+            album?: components["schemas"]["AlbumSummary"];
+            recent?: components["schemas"]["Listen"][];
+        };
+        ArtistMap: {
+            nodes: {
+                name: string;
+                plays: number;
+            }[];
+            edges: {
+                a: string;
+                b: string;
+                plays: number;
+            }[];
+            /** Format: date-time */
+            latest: string | null;
+        };
+        ArtistTrack: {
+            title: string;
+            artists: string[];
+            plays: number;
+        };
+        ArtistTracks: {
+            items: components["schemas"]["ArtistTrack"][];
+            /** Format: int64 */
+            data_revision: number;
+            next_offset: number | null;
+        };
         Activity: {
             range: components["schemas"]["DateRange"];
             coverage: components["schemas"]["Coverage"];
@@ -1295,6 +1383,11 @@ export interface components {
             plays: number | null;
             /** @enum {string} */
             scan_status: "scanned" | "partial" | "unscanned";
+            album?: components["schemas"]["AlbumSummary"];
+            /** @description Top three artists in rank order, when requested and present. */
+            artists?: string[];
+            /** @description Exclusive play counts for the ranked artists, followed by the count for all other artists. */
+            segments?: number[];
         };
         Period: {
             range: components["schemas"]["DateRange"];
@@ -2520,6 +2613,8 @@ export interface operations {
                 limit?: components["parameters"]["ListenLimit"];
                 /** @description Omit for the first page. For a later page pass the previous next_cursor unchanged. An empty or malformed value is invalid. */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description JSON array of up to four exact artist names. Any play credited to an excluded artist is omitted. */
+                exclude?: string;
             };
             header?: never;
             path?: never;
@@ -2648,7 +2743,7 @@ export interface operations {
                  * @example Europe/Helsinki
                  */
                 timezone?: components["parameters"]["Timezone"];
-                sort?: "plays" | "recent" | "top";
+                sort?: "plays" | "recent" | "top" | "latest";
                 limit?: number;
                 offset?: number;
             };
@@ -2807,6 +2902,125 @@ export interface operations {
             503: components["responses"]["StoreUnavailable"];
         };
     };
+    getListeningBreakdown: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
+                 * @example 2026-02-11
+                 */
+                start_date?: components["parameters"]["StartDate"];
+                /**
+                 * @description Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+                 * @example 2026-02-14
+                 */
+                end_date?: components["parameters"]["EndDate"];
+                /**
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
+                 * @example Europe/Helsinki
+                 */
+                timezone?: components["parameters"]["Timezone"];
+                /** @description Include track counts, the top album and up to eight recent plays for one local date. */
+                mode?: "day";
+                /** @description JSON array of up to four exact artist names. Any play credited to an excluded artist is omitted. */
+                exclude?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Totals and artists for the selected dates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListeningBreakdown"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+        };
+    };
+    getArtistMap: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
+                 * @example 2026-02-11
+                 */
+                start_date?: components["parameters"]["StartDate"];
+                /**
+                 * @description Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+                 * @example 2026-02-14
+                 */
+                end_date?: components["parameters"]["EndDate"];
+                /**
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
+                 * @example Europe/Helsinki
+                 */
+                timezone?: components["parameters"]["Timezone"];
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artist graph for the selected range. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtistMap"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+        };
+    };
+    getArtistTracks: {
+        parameters: {
+            query: {
+                /**
+                 * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
+                 * @example 2026-02-11
+                 */
+                start_date?: components["parameters"]["StartDate"];
+                /**
+                 * @description Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+                 * @example 2026-02-14
+                 */
+                end_date?: components["parameters"]["EndDate"];
+                /**
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
+                 * @example Europe/Helsinki
+                 */
+                timezone?: components["parameters"]["Timezone"];
+                artist: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tracks and their play counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtistTracks"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+        };
+    };
     artistVelocity: {
         parameters: {
             query?: {
@@ -2945,6 +3159,8 @@ export interface operations {
                  * @example Europe/Helsinki
                  */
                 timezone?: components["parameters"]["Timezone"];
+                /** @description Add the top album or the artist chart breakdown to each day. */
+                detail?: "album" | "artists";
             };
             header?: never;
             path?: never;

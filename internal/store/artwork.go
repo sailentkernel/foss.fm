@@ -164,8 +164,8 @@ func artworkSubjects(ctx context.Context, tx *sql.Tx, albumIDs, artistNames []st
 	rows, err = tx.QueryContext(ctx, `
 		SELECT DISTINCT value FROM json_each(?) AS names
 		WHERE EXISTS (
-			SELECT 1 FROM listen_artists AS credit CROSS JOIN listens ON id = credit.listen_id
-			WHERE credit.artist = names.value AND played_at_epoch >= ? AND played_at_epoch < ?
+			SELECT 1 FROM listen_artists AS credit
+			WHERE credit.artist = names.value AND artist_played_at >= ? AND artist_played_at < ?
 		)`, string(jsonTuple(artistNames)), bounds.Start, bounds.End)
 	if err != nil {
 		return nil, nil, err

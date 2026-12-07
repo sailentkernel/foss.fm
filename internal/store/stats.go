@@ -21,22 +21,26 @@ type Overview struct {
 
 func totals(ctx context.Context, tx *sql.Tx, bounds Bounds) (Totals, error) {
 	var result Totals
-	err := tx.QueryRowContext(ctx, `
-		WITH selected AS (
-			SELECT title, artists_json, duration_seconds, track_length_seconds, duration_played_ms, track_length_ms,
-				(duration_played_ms IS NOT NULL OR duration_seconds IS NOT NULL) AS measured
-			FROM listens
-			WHERE played_at_epoch >= ? AND played_at_epoch < ?
+	source, err := aggregateListens(ctx, tx, bounds)
+	if err != nil {
+		return result, err
+	}
+	err = tx.QueryRowContext(ctx, `
+		WITH tracks AS (
+			SELECT artists_json, sum(plays) AS plays, sum(known) AS known, sum(estimated) AS estimated,
+				`+sumWholeSecondsSQL("known_seconds")+` AS known_seconds, sum(known_ms) AS known_ms,
+				`+sumWholeSecondsSQL("estimated_seconds")+` AS estimated_seconds, sum(estimated_ms) AS estimated_ms
+			FROM `+source+` WHERE first_at >= ? AND first_at < ?
+			GROUP BY title, artists_json
 		)
-		SELECT count(*),
-			(SELECT count(*) FROM (SELECT DISTINCT title, artists_json FROM selected)),
+		SELECT coalesce(sum(plays), 0), count(*),
 			(SELECT count(DISTINCT credit.value)
-				FROM (SELECT DISTINCT artists_json FROM selected) CROSS JOIN json_each(artists_json) AS credit),
-			coalesce(viewer_duration_sum(duration_seconds, duration_played_ms), 0),
-			count(*) FILTER (WHERE measured), count(*) FILTER (WHERE NOT measured),
-			coalesce(viewer_duration_sum(track_length_seconds, track_length_ms) FILTER (WHERE NOT measured), 0),
-			count(coalesce(track_length_ms, track_length_seconds)) FILTER (WHERE NOT measured)
-		FROM selected`, bounds.Start, bounds.End).Scan(
+				FROM (SELECT DISTINCT artists_json FROM tracks) CROSS JOIN json_each(artists_json) AS credit),
+			`+summedDurationSQL("known_seconds", "known_ms")+`,
+			coalesce(sum(known), 0), coalesce(sum(plays - known), 0),
+			`+summedDurationSQL("estimated_seconds", "estimated_ms")+`,
+			coalesce(sum(estimated), 0)
+		FROM tracks`, bounds.Start, bounds.End).Scan(
 		&result.Plays, &result.UniqueTracks, &result.UniqueArtists, &result.KnownDurationSeconds,
 		&result.PlaysWithDuration, &result.PlaysWithoutDuration, &result.EstimatedDurationSeconds, &result.PlaysWithEstimatedDuration)
 	return result, err
@@ -101,11 +105,15 @@ func (s *Store) ReadRankings(ctx context.Context, bounds Bounds, limit int) (res
 }
 
 func rankedAlbums(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]RankedAlbum, error) {
+	source, err := aggregateListens(ctx, tx, bounds)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `
 		WITH ranked AS (
-			SELECT `+albumIdentitySQL+` AS album_key, min(id) AS listen_id, count(*) AS plays
-			FROM listens
-			WHERE album IS NOT NULL AND played_at_epoch >= ? AND played_at_epoch < ?
+			SELECT `+albumIdentitySQL+` AS album_key, min(min_id) AS listen_id, sum(plays) AS plays
+			FROM `+source+`
+			WHERE album IS NOT NULL AND first_at >= ? AND first_at < ?
 			GROUP BY album_key
 			ORDER BY plays DESC, album_key COLLATE BINARY LIMIT ?
 		)
@@ -132,10 +140,14 @@ func rankedAlbums(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]
 }
 
 func rankedArtists(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]RankedArtist, error) {
+	source, err := aggregateListens(ctx, tx, bounds)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `
 		WITH credits AS (
-			SELECT artists_json, count(*) AS plays FROM listens
-			WHERE played_at_epoch >= ? AND played_at_epoch < ? GROUP BY artists_json
+			SELECT artists_json, sum(plays) AS plays FROM `+source+`
+			WHERE first_at >= ? AND first_at < ? GROUP BY artists_json
 		)
 		SELECT credit.value AS artist, sum(plays) AS plays FROM credits CROSS JOIN json_each(artists_json) AS credit
 		WHERE credit.type = 'text' GROUP BY artist ORDER BY plays DESC, artist COLLATE BINARY LIMIT ?`, bounds.Start, bounds.End, limit)
@@ -155,9 +167,13 @@ func rankedArtists(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([
 }
 
 func rankedTracks(ctx context.Context, tx *sql.Tx, bounds Bounds, limit int) ([]RankedTrack, error) {
+	source, err := aggregateListens(ctx, tx, bounds)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT title, artists_json, count(*) AS plays FROM listens
-		WHERE played_at_epoch >= ? AND played_at_epoch < ?
+		SELECT title, artists_json, sum(plays) AS plays FROM `+source+`
+		WHERE first_at >= ? AND first_at < ?
 		GROUP BY title, artists_json
 		ORDER BY plays DESC, title COLLATE BINARY, artists_json COLLATE viewer_artist_order LIMIT ?`,
 		bounds.Start, bounds.End, limit)
@@ -189,6 +205,9 @@ type ActivityDay struct {
 	Date       string
 	Plays      *int64
 	ScanStatus string
+	Album      *AlbumSummary
+	Artists    []string
+	Segments   []int64
 }
 
 type Activity struct {
@@ -196,24 +215,39 @@ type Activity struct {
 	Days     []ActivityDay
 }
 
-func (s *Store) ReadActivity(ctx context.Context, dates []DayBounds) (result Activity, err error) {
+func (s *Store) ReadActivity(ctx context.Context, dates []DayBounds, details ...string) (result Activity, err error) {
 	err = s.read(ctx, func(tx *sql.Tx) error {
 		var err error
 		if result.Coverage, err = readCoverage(ctx, tx); err != nil {
 			return err
 		}
-		counts, err := activityCounts(ctx, tx, dates, result.Coverage)
+		intervals := activityIntervals(dates, result.Coverage)
+		counts, err := activityCounts(ctx, tx, intervals)
 		if err != nil {
 			return err
 		}
 		result.Days = make([]ActivityDay, 0, len(dates))
+		index := make(map[string]int, len(dates))
 		for _, date := range dates {
 			day := ActivityDay{Date: date.Date, ScanStatus: dayScanStatus(date, result.Coverage)}
 			if day.ScanStatus != "unscanned" {
 				count := counts[date.Date]
 				day.Plays = &count
 			}
+			index[date.Date] = len(result.Days)
 			result.Days = append(result.Days, day)
+		}
+		for _, detail := range details {
+			switch detail {
+			case "album":
+				if err := activityAlbums(ctx, tx, intervals, result.Days, index); err != nil {
+					return err
+				}
+			case "artists":
+				if err := activityArtists(ctx, tx, intervals, result.Days, index); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
@@ -254,7 +288,7 @@ func activityBounds(dates []DayBounds) Bounds {
 	return bounds
 }
 
-func activityCounts(ctx context.Context, tx *sql.Tx, dates []DayBounds, coverage Coverage) (map[string]int64, error) {
+func activityIntervals(dates []DayBounds, coverage Coverage) string {
 	intervals := make([][]any, 0, len(dates))
 	for _, day := range dates {
 		for _, span := range day.Intervals {
@@ -263,16 +297,20 @@ func activityCounts(ctx context.Context, tx *sql.Tx, dates []DayBounds, coverage
 			}
 		}
 	}
+	return string(jsonTuple(intervals))
+}
+
+func activityCounts(ctx context.Context, tx *sql.Tx, intervals string) (map[string]int64, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT value->>0 AS day, sum((
 			SELECT count(*) FROM listens WHERE played_at_epoch >= value->>1 AND played_at_epoch < value->>2
 		))
-		FROM json_each(?) GROUP BY day`, string(jsonTuple(intervals)))
+		FROM json_each(?) GROUP BY day`, intervals)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := make(map[string]int64, len(dates))
+	result := make(map[string]int64)
 	for rows.Next() {
 		var day string
 		var count int64

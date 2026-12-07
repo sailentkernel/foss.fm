@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { get } from "../api/client";
+import { getPlayData } from "../api/client";
 import type { MusicProfile } from "../api/client";
 
 export function useMusicProfile(filter: Record<string, string> | null, revision: number | undefined, reload: number) {
@@ -12,7 +12,7 @@ export function useMusicProfile(filter: Record<string, string> | null, revision:
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
-    get<MusicProfile>("library/profile", JSON.parse(key), controller.signal).then(profile => {
+    getPlayData<MusicProfile>("library/profile", JSON.parse(key), controller.signal, revision, reload).then(profile => {
       if (!controller.signal.aborted) setResult({ key, profile });
     }).catch((error: Error) => {
       if (!controller.signal.aborted) setResult({ key, error: error.message });
@@ -23,7 +23,7 @@ export function useMusicProfile(filter: Record<string, string> | null, revision:
   useEffect(() => {
     if (!key || !profile || request?.profile !== profile) return;
     const controller = new AbortController();
-    get<MusicProfile>("library/profile", { ...JSON.parse(key), album_offset: request.offset }, controller.signal).then(next => {
+    getPlayData<MusicProfile>("library/profile", { ...JSON.parse(key), album_offset: request.offset }, controller.signal, revision, reload).then(next => {
       const albums = new Map([...profile.albums, ...next.albums].map(album => [album.key, album]));
       if (!controller.signal.aborted) setResult({ key, profile: { ...next, albums: [...albums.values()] } });
     }).catch((error: Error) => {
@@ -32,7 +32,7 @@ export function useMusicProfile(filter: Record<string, string> | null, revision:
       if (!controller.signal.aborted) setRequest(undefined);
     });
     return () => controller.abort();
-  }, [key, profile, request]);
+  }, [key, profile, request, revision, reload]);
 
   return {
     profile,
