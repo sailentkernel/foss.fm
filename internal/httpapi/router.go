@@ -62,10 +62,11 @@ func New(app *viewer.Accounts, cfg config.Config, assets http.Handler) http.Hand
 
 func (a api) handler(assets http.Handler) http.Handler {
 	const dates = "start_date end_date timezone"
+	const historyFilters = dates + " q artist album track"
 	routes := map[string]map[string]endpoint{
 		"/api/v1/health":             {"GET": {"", api.health, false}},
 		"/api/v1/listens/recent":     {"GET": {"limit cursor", api.recent, true}},
-		"/api/v1/listens":            {"GET": {dates + " q artist album track limit cursor", api.history, true}},
+		"/api/v1/listens":            {"GET": {historyFilters + " limit cursor", api.history, true}},
 		"/api/v1/listens/collection": {"GET": {dates + " cursor mode", api.collection, true}},
 		"/api/v1/library/profile":    {"GET": {dates + " artist album track album_offset", api.musicProfile, true}},
 		"/api/v1/library/albums":     {"GET": {dates + " sort limit offset", statsRoute(false, api.browseAlbums), true}},
@@ -89,6 +90,10 @@ func (a api) handler(assets http.Handler) http.Handler {
 		}
 		routes["/api/v1/listenbrainz/tokens/secret"] = map[string]endpoint{"GET": {"id", api.revealListenBrainzKey, false}}
 		routes["/api/v1/history/import"] = map[string]endpoint{"POST": {"format", api.importHistory, false}}
+		routes["/api/v1/history/export"] = map[string]endpoint{"GET": {historyFilters + " format", api.exportHistory, true}}
+		routes["/api/v1/history/listen"] = map[string]endpoint{
+			"PUT": {"id", api.updateListen, true}, "DELETE": {"id", api.deleteListen, true},
+		}
 		routes["/api/v1/library/artist-genres"] = map[string]endpoint{"POST": {"", api.artistGenres, true}}
 		routes["/api/v1/auth/login"] = map[string]endpoint{"POST": {"", api.login, false}}
 		routes["/api/v1/auth/register"] = map[string]endpoint{"POST": {"", api.register, false}}

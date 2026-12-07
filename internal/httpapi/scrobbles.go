@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sailentkernel/navidrome-viewer/internal/calendar"
@@ -140,26 +141,15 @@ func (a api) history(w http.ResponseWriter, r *http.Request, query url.Values) {
 		invalidQuery(w, err.Error())
 		return
 	}
-	selected, err := selectDates(query, false, false, a.now())
+	selected, err := applyHistoryFilters(&params, query, a.now())
 	if err != nil {
 		invalidQuery(w, err.Error())
 		return
 	}
 	var applied *dateRange
 	if selected != nil {
-		params.Bounds = &selected.Bounds
 		wire := selected.wire()
 		applied = &wire
-	}
-	text := query.Get("q")
-	if !utf8.ValidString(text) || utf8.RuneCountInString(text) > 100 {
-		invalidQuery(w, "q must contain at most 100 Unicode characters.")
-		return
-	}
-	params.Search = strings.ToLower(strings.TrimSpace(text))
-	if err := listenScope(&params, query); err != nil {
-		invalidQuery(w, err.Error())
-		return
 	}
 	page, err := a.readListens(r, params)
 	if err != nil {
@@ -167,6 +157,22 @@ func (a api) history(w http.ResponseWriter, r *http.Request, query url.Values) {
 		return
 	}
 	writeJSON(w, http.StatusOK, historyPage{listenPage: page, Range: applied})
+}
+
+func applyHistoryFilters(params *store.ListenQuery, query url.Values, now time.Time) (*selection, error) {
+	selected, err := selectDates(query, false, false, now)
+	if err != nil {
+		return nil, err
+	}
+	if selected != nil {
+		params.Bounds = &selected.Bounds
+	}
+	text := query.Get("q")
+	if !utf8.ValidString(text) || utf8.RuneCountInString(text) > 100 {
+		return nil, errors.New("q must contain at most 100 Unicode characters.")
+	}
+	params.Search = strings.ToLower(strings.TrimSpace(text))
+	return selected, listenScope(params, query)
 }
 
 func listenScope(params *store.ListenQuery, query url.Values) error {

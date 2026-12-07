@@ -10,10 +10,12 @@ export function Dialog({
   title,
   children,
   onClose,
+  busy = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  busy?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -23,10 +25,14 @@ export function Dialog({
     return () => { dialog?.close(); prior?.focus(); };
   }, []);
   return (
-    <dialog ref={ref} onCancel={onClose} aria-labelledby="detail-title">
+    <dialog ref={ref} onCancel={(event) => {
+      event.preventDefault();
+      if (!busy) onClose();
+    }} aria-labelledby="detail-title">
       <button
         className="dialog-close"
         onClick={onClose}
+        disabled={busy}
         aria-label="Close detail"
       >
         <Icon name="close" />

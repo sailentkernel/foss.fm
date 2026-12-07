@@ -926,6 +926,10 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 :where([data-interface-style="material"]) .dialog-close { z-index:2; width:40px; height:40px; border-radius:50%; font-size:22px; background:var(--surface-high); box-shadow:none; }
 .dialog-close:hover { background: var(--hover); }
 .dialog-content .track-table { margin: 10px 0; }
+.track-name .listen-edit { font-size: 12px; }
+.history-export .settings-actions { margin-block: 8px; }
+.listen-editor { margin-top: 16px; }
+.listen-editor-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
 .dialog-intro { margin-bottom: 14px; }
 .artist-disclosure, .others-disclosure { border-bottom: 1px solid var(--line); padding: 6px 0; font-size: 13px; }
 .artist-disclosure > summary, .others-disclosure > summary { min-height: 34px; padding: 8px 4px; cursor: pointer; }
@@ -1251,7 +1255,7 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 .profile-edit-forms .source-form { max-width:none; }
 .profile-field { display:grid; gap:6px; }
 .profile-edit-forms .source-form + .source-form { border-top:1px solid var(--line); padding-top:20px; }
-.profile-edit-forms textarea {
+.profile-edit-forms textarea, .listen-editor textarea {
   width:100%; resize:vertical; padding:10px 12px; font:inherit; color:var(--ink);
   border:1px solid var(--line-strong); border-radius:var(--radius-small); background:var(--surface-2);
 }

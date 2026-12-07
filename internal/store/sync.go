@@ -182,14 +182,12 @@ func insertListenRows(ctx context.Context, tx *sql.Tx, rows []ListenInput, servi
 		if err != nil {
 			return 0, err
 		}
-		if service != "" {
-			count, err := result.RowsAffected()
-			if err != nil {
-				return 0, err
-			}
-			if count == 0 {
-				continue
-			}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		if count == 0 {
+			continue
 		}
 		for _, artist := range row.Artists {
 			if _, err := credit.ExecContext(ctx, id, artist); err != nil {
