@@ -200,6 +200,22 @@ available space on the data volume.
 
 Album covers use MusicBrainz and the Cover Art Archive. Artist photos use
 MusicBrainz, Wikidata and Wikimedia Commons, with the photo’s license and credit.
+Albums with a known release ID can fetch a front cover directly from the archive
+while MusicBrainz is temporarily unavailable.
+The scanner groups MusicBrainz artist searches and album searches separately.
+It shrinks a batch when results exceed the API's 100-result page and checks the
+exact names and artist credits before saving artwork.
+
+On a personal instance, set `VIEWER_ARTWORK_AUDIODB_KEY=123` in the Compose
+`.env` file to opt in to TheAudioDB's free API for backup covers and artist
+photos. Set `VIEWER_ARTWORK_FANART_KEY` to a Fanart.tv project key for backup
+album covers when a release group can be identified. Both providers reuse the
+albums returned for an artist. TheAudioDB's free tier allows 30 requests per
+minute. Backups run during a MusicBrainz cooldown. The queue checks MusicBrainz
+again after about one minute or the provider's longer retry delay. [TheAudioDB API
+and limits](https://www.theaudiodb.com/free_music_api) · [TheAudioDB terms](https://www.theaudiodb.com/docs_terms_of_use.php) ·
+[Fanart.tv API](https://api.fanart.tv/)
+
 Requests are serialized within each provider family across accounts and spaced
 at least 1.05 seconds apart at the start of each lookup. The Wikimedia Action
 API also uses `maxlag`, with a five-second pause after slow responses. Provider

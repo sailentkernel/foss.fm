@@ -227,35 +227,74 @@ func readArtwork(ctx context.Context, tx *sql.Tx, keys []string) (map[string]Art
 	return items, rows.Err()
 }
 
-func (s *Store) ArtworkDue(ctx context.Context, kind string) (*int64, error) {
+type ArtworkSelection int
+
+const (
+	ArtworkIdentifiedAlbums ArtworkSelection = 1 << iota
+	ArtworkUnidentifiedAlbums
+	ArtworkArtists
+	ArtworkAll = ArtworkIdentifiedAlbums | ArtworkUnidentifiedAlbums | ArtworkArtists
+)
+
+// Keep the values in step with ArtworkSelection. A set of bits selects multiple groups.
+const artworkSelectionSQL = `(? = ? OR (? & CASE
+	WHEN kind = 'artist' THEN 4
+	WHEN pinned_mbid <> '' OR source_mbid <> '' OR resolved_mbid <> '' THEN 1
+	ELSE 2 END) <> 0)`
+
+func (s *Store) ArtworkDue(ctx context.Context, selection ArtworkSelection) (*int64, error) {
 	var due *int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT (SELECT next_attempt FROM artwork WHERE mode = 'auto' AND next_attempt IS NOT NULL
-			AND (? = '' OR kind = ?) ORDER BY next_attempt, key LIMIT 1)`, kind, kind).Scan(&due)
+		SELECT (SELECT next_attempt FROM artwork WHERE mode = 'auto' AND image IS NULL AND next_attempt IS NOT NULL
+			AND `+artworkSelectionSQL+` ORDER BY next_attempt, key LIMIT 1)`, selection, ArtworkAll, selection).Scan(&due)
 	return due, err
 }
 
 type ArtworkJob struct {
 	ArtworkSubject
-	Failures int
-	Revision int64
+	MatchedReleaseID string
+	Failures         int
+	Revision         int64
 }
 
-func (s *Store) NextArtwork(ctx context.Context, now int64, kind string) (*ArtworkJob, error) {
-	var job ArtworkJob
-	var credits string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT key, kind, name, credits_json, coalesce(nullif(pinned_mbid, ''), source_mbid), failures, revision
-		FROM artwork WHERE mode = 'auto' AND next_attempt <= ? AND (? = '' OR kind = ?)
-		ORDER BY priority DESC, next_attempt, key LIMIT 1`, now, kind, kind).
-		Scan(&job.Key, &job.Kind, &job.Name, &credits, &job.MBID, &job.Failures, &job.Revision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+func (s *Store) NextArtwork(ctx context.Context, now int64, selection ArtworkSelection) (*ArtworkJob, error) {
+	jobs, err := s.ArtworkJobs(ctx, now, selection, 1)
+	if err != nil || len(jobs) == 0 {
+		return nil, err
 	}
+	return &jobs[0], nil
+}
+
+func (s *Store) ArtworkJobs(ctx context.Context, now int64, selection ArtworkSelection, limit int) ([]ArtworkJob, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT key, kind, name, credits_json,
+			coalesce(nullif(pinned_mbid, ''), source_mbid), resolved_mbid, failures, revision
+		FROM artwork WHERE mode = 'auto' AND image IS NULL AND next_attempt <= ? AND `+artworkSelectionSQL+`
+		ORDER BY priority DESC, next_attempt, key LIMIT ?`, now, selection, ArtworkAll, selection, limit)
 	if err != nil {
 		return nil, err
 	}
-	return &job, json.Unmarshal([]byte(credits), &job.Credits)
+	defer rows.Close()
+	jobs := make([]ArtworkJob, 0, limit)
+	for rows.Next() {
+		var job ArtworkJob
+		var credits string
+		if err := rows.Scan(&job.Key, &job.Kind, &job.Name, &credits, &job.MBID, &job.MatchedReleaseID, &job.Failures, &job.Revision); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(credits), &job.Credits); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, job)
+	}
+	return jobs, rows.Err()
+}
+
+// DeferArtwork keeps a partially checked job eligible for the remaining provider lookup.
+func (s *Store) DeferArtwork(ctx context.Context, job ArtworkJob, until int64, matchedReleaseID string) error {
+	return s.exec(ctx, `UPDATE artwork SET next_attempt = max(next_attempt, ?),
+		resolved_mbid = coalesce(nullif(?, ''), resolved_mbid)
+		WHERE key = ? AND revision = ? AND mode = 'auto' AND image IS NULL`, until, matchedReleaseID, job.Key, job.Revision)
 }
 
 type ArtworkResult struct {
@@ -268,7 +307,7 @@ func (s *Store) FinishArtwork(ctx context.Context, job ArtworkJob, result Artwor
 		_, err := tx.ExecContext(ctx, `
 			UPDATE artwork SET resolved_mbid = ?, mime = ?, credit = ?, license = ?, license_url = ?, source_url = ?,
 				image = ?, state = ?, next_attempt = ?, failures = ?, revision = revision + 1
-			WHERE key = ? AND revision = ? AND mode = 'auto'`,
+			WHERE key = ? AND revision = ? AND mode = 'auto' AND image IS NULL`,
 			result.MBID, result.MIME, result.Credit, result.License, result.LicenseURL, result.SourceURL,
 			result.Image, state, next, failures, job.Key, job.Revision)
 		return err

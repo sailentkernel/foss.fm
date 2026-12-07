@@ -28,40 +28,40 @@ func (a mbArtist) matches(name string) bool {
 
 func (p *Providers) findArtist(ctx context.Context, name string) (string, error) {
 	key := store.ArtworkName(name)
-	p.cacheMu.Lock()
-	saved, exists := p.artists[key]
-	p.cacheMu.Unlock()
-	if exists && time.Now().Before(saved.until) {
-		return saved.id, nil
+	if saved, exists := p.artists.get(key); exists {
+		return saved, nil
 	}
 	var response struct {
 		Count   *int
 		Artists []mbArtist
 	}
-	ok, err := p.getJSON(ctx, musicBrainz+"artist", searchQuery("artist:"+phrase(name)+" OR alias:"+phrase(name)), &response)
+	ok, err := p.getJSON(ctx, musicBrainz+"artist", searchQuery(artistQuery(name)), &response)
 	if err != nil || !ok {
 		return "", err
 	}
-	var id string
+	id := ""
 	if response.Count != nil && *response.Count == len(response.Artists) {
-		for _, item := range response.Artists {
-			if !item.matches(name) {
-				continue
+		id = matchArtistName(name, response.Artists)
+	}
+	p.artists.put(key, id, time.Hour, 4096)
+	return id, nil
+}
+
+func artistQuery(name string) string {
+	return "artist:" + phrase(name) + " OR alias:" + phrase(name)
+}
+
+func matchArtistName(name string, artists []mbArtist) string {
+	var id string
+	for _, artist := range artists {
+		if artist.matches(name) {
+			if id != "" || !store.ValidMBID(artist.ID) || artist.ID == variousArtists {
+				return ""
 			}
-			if id != "" || !store.ValidMBID(item.ID) || item.ID == variousArtists {
-				id = ""
-				break
-			}
-			id = item.ID
+			id = artist.ID
 		}
 	}
-	p.cacheMu.Lock()
-	if len(p.artists) >= 512 {
-		clear(p.artists)
-	}
-	p.artists[key] = artistMatch{id: id, until: time.Now().Add(time.Hour)}
-	p.cacheMu.Unlock()
-	return id, nil
+	return id
 }
 
 // ArtistGenres returns positively voted MusicBrainz genres for an unambiguous artist.
