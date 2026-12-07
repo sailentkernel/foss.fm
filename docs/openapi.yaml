@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Viewer API
+  title: foss.fm API
   version: 1.0.0
   description: |
     Same-origin API for history, local settings, ingestion status, and cached artwork.
@@ -55,7 +55,7 @@ paths:
   /1/validate-token:
     get:
       operationId: validateListenBrainzToken
-      summary: Check the receiver token and return its Viewer username if valid
+      summary: Check the receiver token and return its foss.fm username if valid
       security: [{ListenBrainzToken: []}]
       responses:
         '200':
@@ -289,7 +289,7 @@ paths:
         '409':
           description: The legacy key has no recoverable secret.
         '503':
-          description: Viewer could not read the key.
+          description: foss.fm could not read the key.
   /api/v1/auth/register:
     post:
       operationId: register
@@ -316,7 +316,7 @@ paths:
       operationId: login
       security: []
       summary: Start a new browser session
-      description: Accepts local credentials or, when enabled, LDAP credentials. A first LDAP sign-in creates a Viewer account while registration is open.
+      description: Accepts local credentials or, when enabled, LDAP credentials. A first LDAP sign-in creates a foss.fm account while registration is open.
       requestBody:
         $ref: '#/components/requestBodies/Credentials'
       responses:
@@ -325,14 +325,14 @@ paths:
         '401':
           description: Invalid credentials.
         '403':
-          description: The LDAP user needs a new Viewer account and registration is closed.
+          description: The LDAP user needs a new foss.fm account and registration is closed.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '429':
           $ref: '#/components/responses/RateLimit'
         '503':
-          description: Viewer or its LDAP server is temporarily unavailable.
+          description: foss.fm or its LDAP server is temporarily unavailable.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -1620,7 +1620,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
     AdminRequired:
-      description: A Viewer administrator session is required.
+      description: A foss.fm administrator session is required.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -2016,7 +2016,7 @@ components:
         id:
           type: string
           pattern: '^[a-f0-9]{64}\.[1-9][0-9]*$'
-          description: Viewer row key, which can change after a source correction.
+          description: foss.fm row key, which can change after a source correction.
         played_at:
           $ref: '#/components/schemas/Instant'
         title: {type: string, minLength: 1}

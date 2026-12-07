@@ -90,7 +90,7 @@ func (a *Accounts) Acquire(ctx context.Context, id string) (*Viewer, func(), err
 	a.mu.Lock()
 	if a.closing {
 		a.mu.Unlock()
-		return nil, nil, errors.New("Viewer is shutting down")
+		return nil, nil, errors.New("foss.fm is shutting down")
 	}
 	// A request or job authenticated before deletion must not reopen its history.
 	if _, err := a.Store.Username(ctx, id); err != nil {
@@ -182,7 +182,7 @@ func (a *Accounts) removeDeletedHistory(ctx context.Context, id string) {
 	}
 	a.mu.Unlock()
 	if err := a.Store.RemoveDeletedHistory(ctx, id); err != nil && ctx.Err() == nil {
-		slog.Error("could not remove deleted Viewer history", "error", err)
+		slog.Error("could not remove deleted foss.fm history", "error", err)
 	}
 }
 
@@ -277,11 +277,11 @@ func (a *Accounts) cleanup() {
 	defer ticker.Stop()
 	for a.ctx.Err() == nil {
 		if err := a.Store.Clean(a.ctx, time.Now()); err != nil && a.ctx.Err() == nil {
-			slog.Error("could not clean Viewer account store")
+			slog.Error("could not clean foss.fm account store")
 		}
 		ids, err := a.Store.PendingHistoryDeletions(a.ctx)
 		if err != nil && a.ctx.Err() == nil {
-			slog.Error("could not read pending Viewer account deletions", "error", err)
+			slog.Error("could not read pending foss.fm account deletions", "error", err)
 		}
 		for _, id := range ids {
 			a.removeDeletedHistory(a.ctx, id)

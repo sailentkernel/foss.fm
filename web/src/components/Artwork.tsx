@@ -100,9 +100,9 @@ export function PhotoCredit({ item }: { item?: ArtworkItem }) {
 const artworkStates: Record<ArtworkItem["state"], string> = {
   pending: "Artwork lookup is queued.",
   ready: "Artwork is available.",
-  missing: "Viewer could not find a confident match with usable artwork.",
+  missing: "foss.fm could not find a confident match with usable artwork.",
   retrying: "The artwork provider is temporarily unavailable.",
-  hidden: "Image hidden on this Viewer.",
+  hidden: "Image hidden on this foss.fm instance.",
   disabled: "Online artwork is off.",
 };
 

@@ -6,9 +6,9 @@ import { APIError } from "../api/client";
 const errors = {
   403: ["Access denied", "You don’t have permission to open this page."],
   404: ["Page not found", "This page may have moved or the address may be incorrect."],
-  405: ["Method not allowed", "Viewer can’t open this page with that request."],
-  500: ["Something went wrong", "Viewer couldn’t load this page. Please try again."],
-  503: ["Viewer is unavailable", "The server couldn’t load this page. Try again in a moment."],
+  405: ["Method not allowed", "foss.fm can’t open this page with that request."],
+  500: ["Something went wrong", "foss.fm couldn’t load this page. Please try again."],
+  503: ["foss.fm is unavailable", "The server couldn’t load this page. Try again in a moment."],
 } as const;
 
 export type PageErrorStatus = keyof typeof errors;
@@ -26,7 +26,7 @@ export function ErrorPage({ status, message, onRetry, embedded = false }: {
   const [heading, description] = errors[status];
   useEffect(() => {
     const previous = document.title;
-    document.title = `${heading} · Viewer`;
+    document.title = `${heading} · foss.fm`;
     return () => { document.title = previous; };
   }, [heading]);
 
@@ -40,7 +40,7 @@ export function ErrorPage({ status, message, onRetry, embedded = false }: {
         <p role={status >= 500 ? "alert" : undefined}>{message || description}</p>
         <div className="settings-actions error-actions">
           {onRetry && <button className="settings-button primary" onClick={onRetry}>Try again</button>}
-          <a className={`settings-button${onRetry ? "" : " primary"}`} href={embedded ? "#overview" : "/"}>{embedded ? "Back to overview" : "Back to Viewer"}</a>
+          <a className={`settings-button${onRetry ? "" : " primary"}`} href={embedded ? "#overview" : "/"}>{embedded ? "Back to overview" : "Back to foss.fm"}</a>
         </div>
       </section>
     </Container>

@@ -85,10 +85,10 @@ func (a api) logRequests(next http.Handler, routes map[string]map[string]endpoin
 					panic(http.ErrAbortHandler)
 				}
 				if strings.HasPrefix(path, "/1/") {
-					listenBrainzError(response, http.StatusInternalServerError, "Viewer could not complete the request.")
+					listenBrainzError(response, http.StatusInternalServerError, "foss.fm could not complete the request.")
 				} else if knownAPI || route == "api" {
 					response.Header().Set("Cache-Control", "no-store")
-					writeError(response, http.StatusInternalServerError, "internal_error", "Viewer could not complete the request.")
+					writeError(response, http.StatusInternalServerError, "internal_error", "foss.fm could not complete the request.")
 				} else {
 					servePage(response, r, assets, http.StatusInternalServerError)
 				}

@@ -37,7 +37,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	app, err := viewer.OpenAccounts(ctx, cfg, true)
 	if err != nil {
-		return fmt.Errorf("open Viewer data: %w", err)
+		return fmt.Errorf("open foss.fm data: %w", err)
 	}
 	defer app.Close()
 	cfg.AdminPassword = ""
@@ -50,7 +50,7 @@ func manageToken(ctx context.Context, cfg config.Config, args []string) error {
 		return errors.New(usage)
 	}
 	flags := flag.NewFlagSet("dashboard token "+args[1], flag.ContinueOnError)
-	username := flags.String("account", "", "Viewer username")
+	username := flags.String("account", "", "foss.fm username")
 	if err := flags.Parse(args[2:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -67,7 +67,7 @@ func manageToken(ctx context.Context, cfg config.Config, args []string) error {
 	defer db.Close()
 	profile, err := db.Profile(ctx, accounts.NormalizeUsername(*username))
 	if err != nil {
-		return fmt.Errorf("find Viewer account: %w", err)
+		return fmt.Errorf("find foss.fm account: %w", err)
 	}
 	if args[1] == "revoke" {
 		return db.RevokeListenBrainzToken(ctx, profile.ID)

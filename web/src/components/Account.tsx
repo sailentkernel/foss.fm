@@ -183,7 +183,7 @@ function ProfileEditor({ profile, onProfile }: { profile: Profile; onProfile: (p
 function readBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Viewer could not read that image."));
+    reader.onerror = () => reject(new Error("foss.fm could not read that image."));
     reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
     reader.readAsDataURL(file);
   });

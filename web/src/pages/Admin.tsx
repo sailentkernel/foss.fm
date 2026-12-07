@@ -27,7 +27,7 @@ export default function Admin({ profile, onSignOut, appearance }: { profile: Pro
 
   useEffect(() => {
     const previous = document.title;
-    document.title = "Administration · Viewer";
+    document.title = "Administration · foss.fm";
     const change = () => {
       if (location.hash !== "#main") setSection(currentSection());
     };
@@ -59,7 +59,7 @@ export default function Admin({ profile, onSignOut, appearance }: { profile: Pro
       }))}
       footer={<button className="nav-link" disabled={signingOut} onClick={() => void signOut()}>Sign out</button>}>
       <PageHeading title="Administration" subtitle={`Signed in as ${profile.username}`}>
-        <a className="settings-button" href="/">Open Viewer</a>
+        <a className="settings-button" href="/">Open foss.fm</a>
       </PageHeading>
       {error && <p className="settings-error notice" role="alert">{error}</p>}
       {section === "accounts" && <Accounts />}
@@ -150,7 +150,7 @@ function Accounts() {
       <div className="admin-section-heading">
         <div>
           <h2 id="admin-accounts">Accounts</h2>
-          <p>Manage who can sign in to this Viewer instance.</p>
+          <p>Manage who can sign in to this foss.fm instance.</p>
         </div>
         <form className="admin-search" onSubmit={searchAccounts}>
           <label className="sr-only" htmlFor="account-search">Username starts with</label>
@@ -240,7 +240,7 @@ function BanDialog({ account, onClose, onSaved }: {
       onCancel={(event) => { event.preventDefault(); if (!working) onClose(); }}>
       <h2 id="ban-title">{action} {account.username}?</h2>
       <p id="ban-description">{account.banned ? "This member will be able to sign in again." :
-        "This member will be signed out. Viewer will stop starting background jobs for their account until you unban them."}</p>
+        "This member will be signed out. foss.fm will stop starting background jobs for their account until you unban them."}</p>
       <form className="settings-actions" onSubmit={(event) => void confirm(event)}>
         <button type="button" className="settings-button" onClick={onClose} disabled={working}>Cancel</button>
         <button className="settings-button primary" disabled={working}>{working ? "Saving…" : action + " account"}</button>
@@ -255,8 +255,8 @@ const logLabels: Record<string, string> = {
   account_unbanned: "Account unbanned",
   account_deleted: "Account deleted",
   server_settings_changed: "Server settings changed",
-  server_started: "Viewer started",
-  server_stopped: "Viewer stopped",
+  server_started: "foss.fm started",
+  server_stopped: "foss.fm stopped",
   background_error: "Background job failed",
   server_error: "Server error",
   sign_in: "Sign-in",
@@ -357,21 +357,21 @@ function Settings() {
       <div className="admin-section-heading">
         <div>
           <h2 id="admin-server">Server settings</h2>
-          <p>These settings apply to the whole Viewer instance.</p>
+          <p>These settings apply to the whole foss.fm instance.</p>
         </div>
       </div>
       {draft ? (
         <form onSubmit={(event) => void save(event)}>
           <div className="admin-switches">
             <label>
-              <span><strong>Allow new registrations</strong><small>Let visitors create a Viewer account from the sign-in page.</small></span>
+              <span><strong>Allow new registrations</strong><small>Let visitors create a foss.fm account from the sign-in page.</small></span>
               <input type="checkbox" checked={draft.registration_open} disabled={working} onChange={(event) => {
                 setDraft({ ...draft, registration_open: event.target.checked });
                 setMessage("");
               }} />
             </label>
             <label>
-              <span><strong>Online artwork</strong><small>Look up missing album covers and artist photos for this Viewer instance.</small></span>
+              <span><strong>Online artwork</strong><small>Look up missing album covers and artist photos for this foss.fm instance.</small></span>
               <input type="checkbox" checked={draft.online_artwork} disabled={working} onChange={(event) => {
                 setDraft({ ...draft, online_artwork: event.target.checked });
                 setMessage("");
