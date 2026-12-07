@@ -35,9 +35,9 @@ func (s *Store) ListCollection(ctx context.Context, query ListenQuery, reference
 		if !ok {
 			return nil
 		}
-		filter, args := listenFilter(query, bounds, true)
+		filter, args := listenFilter(query, bounds)
 		rows, err := tx.QueryContext(ctx, "SELECT "+listenColumns+filter+
-			" ORDER BY played_at_epoch DESC, id DESC LIMIT ?", append(args, limit+1)...)
+			listenOrder(query)+" LIMIT ?", append(args, limit+1)...)
 		if err != nil {
 			return err
 		}

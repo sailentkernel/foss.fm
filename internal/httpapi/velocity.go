@@ -29,7 +29,7 @@ func (a api) velocity(w http.ResponseWriter, r *http.Request, query url.Values) 
 		}
 		artists = unique
 	}
-	result, err := a.db.ReadVelocity(r.Context(), dates.dayBounds(), dates.zone, artists)
+	result, err := a.db.ReadVelocity(r.Context(), dates.dayBounds(), artists)
 	if err != nil {
 		unavailable(w)
 		return

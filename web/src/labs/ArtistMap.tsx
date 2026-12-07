@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { send } from "../api/client";
-import type { Listen } from "../api/client";
+import type { ArtistMapData, ArtistTracks, Filters } from "../api/client";
 import { fmt } from "../components/Listening";
 import { keep, stored } from "../components/Preferences";
-import { connections, playCount } from "../model";
+import { playCount } from "../model";
+import { useCatalog } from "../pages/useCatalog";
 import { genreGraph, webPath } from "./artist-graph";
 import type { ArtistNode } from "./artist-graph";
 import { mapCounts } from "./preferences";
@@ -31,14 +32,18 @@ function readGenres(key: string): Map<string, string[]> {
 
 const genreName = (genre: string) => genre || "Unclassified";
 
-export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sourceID, storageKey, preferences, onMapChange }: {
-  rows: Listen[]; nodes: ArtistNode[]; active: string; onSelect: (name: string) => void;
-  children: ReactNode; tracks: ReactNode; sourceID: string; storageKey: string;
+export function ArtistMap({ edges, nodes, active, onSelect, children, range, revision, sourceID, storageKey, preferences, onMapChange }: {
+  edges: ArtistMapData["edges"]; nodes: ArtistNode[]; active: string; onSelect: (name: string) => void;
+  children: ReactNode; range: Filters; revision?: number; sourceID: string; storageKey: string;
   preferences: MapPreferences; onMapChange: (patch: Partial<MapPreferences>) => void;
 }) {
   const [genres, setGenres] = useState(() => readGenres(storageKey));
   const [progress, setProgress] = useState<{ lookedUp: number; total: number }>();
   const [error, setError] = useState("");
+  const [openTracks, setOpenTracks] = useState<string>();
+  const [retryTracks, setRetryTracks] = useState(0);
+  const tracks = useCatalog<ArtistTracks>("artist-tracks",
+    openTracks === active ? { ...range, artist: active } : null, revision, retryTracks);
   const request = useRef<AbortController | null>(null);
   const canvas = useRef<HTMLElement>(null);
   const [canvasWidth, setCanvasWidth] = useState(0);
@@ -60,11 +65,7 @@ export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sou
   const scale = canvasWidth ? Math.max(.78, Math.min(1, canvasWidth / graph.width)) : 1;
   const points = new Map(graph.hubs.flatMap(hub => hub.nodes.map(node => [node.name, node] as const)));
   const hubs = new Map(graph.hubs.map(hub => [hub.genre, hub]));
-  const sharedCredits = useMemo(() => {
-    const names = new Set(nodes.map(node => node.name));
-    return connections(rows, names)
-      .sort((a, b) => b.plays - a.plays).slice(0, 40);
-  }, [rows, nodes]);
+  const sharedCredits = edges.slice(0, 40);
   const related = graph.links.flatMap(link => link.a === activeGenre ? [link.b] : link.b === activeGenre ? [link.a] : []);
 
   function save(next: Map<string, string[]>) {
@@ -169,9 +170,21 @@ export function ArtistMap({ rows, nodes, active, onSelect, children, tracks, sou
             </form>
           </details>
         </div>
-        <details className="genre-track-list" key={active}>
+        <details className="genre-track-list" key={active} onToggle={event => {
+          const open = event.currentTarget.open;
+          setOpenTracks(current => open ? active : current === active ? undefined : current);
+        }}>
           <summary>Tracks in this timeframe</summary>
-          {tracks}
+          {tracks.error ? <p className="notice" role="alert">{tracks.error} <button className="text-link"
+            onClick={() => setRetryTracks(value => value + 1)}>Retry</button></p> : null}
+          {tracks.page && <div className="song-breakdown">
+            {tracks.page.items.map(track => <div key={JSON.stringify([track.title, track.artists])}>
+              <span><strong>{track.title}</strong><small>{track.artists.join(" · ")}</small></span>
+              <span>{playCount(track.plays)}</span>
+            </div>)}
+          </div>}
+          {tracks.busy && <p role="status">Loading tracks…</p>}
+          {tracks.page?.next_offset != null && <button className="settings-button" disabled={tracks.busy} onClick={tracks.more}>Load more tracks</button>}
         </details>
       </aside>
     </div>

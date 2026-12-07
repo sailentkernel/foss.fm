@@ -157,6 +157,11 @@ func (a api) history(w http.ResponseWriter, r *http.Request, query url.Values) {
 		return
 	}
 	params.Search = strings.ToLower(strings.TrimSpace(text))
+	params.ExcludedArtists, err = excludedArtists(query)
+	if err != nil {
+		invalidQuery(w, err.Error())
+		return
+	}
 	if err := listenScope(&params, query); err != nil {
 		invalidQuery(w, err.Error())
 		return

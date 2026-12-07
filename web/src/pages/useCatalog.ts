@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { get } from "../api/client";
+import { getPlayData } from "../api/client";
 
 type Page = { items: unknown[]; next_offset: number | null; data_revision: number };
 type PageRequest = { key: string; offset: number };
 
 export function useCatalog<T extends Page>(
-  kind: "albums" | "artists", filter: Record<string, string | number> | null, revision: number | undefined, reload: number,
+  kind: "albums" | "artists" | "artist-tracks", filter: Record<string, string | number> | null, revision: number | undefined, reload: number,
 ) {
   const key = filter ? JSON.stringify([filter, revision, reload]) : "";
   const [result, setResult] = useState<{ key: string; page?: T; request?: PageRequest; error?: string }>();
@@ -19,12 +19,12 @@ export function useCatalog<T extends Page>(
     async function load() {
       try {
         const path = "library/" + kind;
-        let page = await get<T>(path, { ...query, ...(next ? { offset: next.offset } : {}) }, controller.signal);
+        let page = await getPlayData<T>(path, { ...query, ...(next ? { offset: next.offset } : {}) }, controller.signal, revision, reload);
         const previous = current?.page;
         if (next && previous) {
           page = previous.data_revision === page.data_revision
             ? { ...page, items: [...previous.items, ...page.items] }
-            : await get<T>(path, query, controller.signal);
+            : await getPlayData<T>(path, query, controller.signal, revision, reload);
         }
         if (!controller.signal.aborted) setResult({ key, request: next, page });
       } catch (error) {

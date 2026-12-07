@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -81,21 +82,34 @@ func TestHistoryMigrationPreservesOldAndImportedListens(t *testing.T) {
 		}
 	}
 	seed(path+".imports.db", store.SourceIdentity{URL: "viewer:imports", Timezone: "UTC"}, "Imported Track", old-86400)
-	seed(archivePath, archive, "Archived Track", old+86400)
-	// Simulate an archive with obsolete credentials and the previous listen schema.
+	// Create the archive with the original schema and obsolete credentials.
 	archiveDB, err := sql.Open("sqlite", archivePath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	names, err := fs.Glob(migrations.Files, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names[:5] {
+		body, err := migrations.Files.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := archiveDB.ExecContext(ctx, string(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archivedAt := old + 86400
 	if _, err := archiveDB.ExecContext(ctx, `
-		ALTER TABLE listens DROP COLUMN duration_played_ms;
-		ALTER TABLE listens DROP COLUMN track_length_ms;
-		ALTER TABLE listens DROP COLUMN listenbrainz_metadata;
-		ALTER TABLE source_settings ADD COLUMN basic_username TEXT NOT NULL DEFAULT '';
-		ALTER TABLE source_settings ADD COLUMN basic_password TEXT NOT NULL DEFAULT '';
+		INSERT INTO sync_checkpoint (id, source_url, source_timezone, import_start_at, covered_from, covered_to)
+		VALUES (1, ?1, ?2, ?3, ?3, ?3 + 3600);
 		INSERT INTO source_settings (id, online_artwork, basic_username, basic_password)
 		VALUES (1, 0, 'old-synthetic-user', 'synthetic-archive-credential');
-		PRAGMA user_version = 5;`); err != nil {
+		INSERT INTO listens (id, played_at_epoch, title, artists_json)
+		VALUES (?4, ?3, 'Archived Track', '["Legacy Artist"]');
+		INSERT INTO listen_artists VALUES (?4, 'Legacy Artist');
+		PRAGMA user_version = 5;`, archive.URL, archive.Timezone, archivedAt, fmt.Sprintf("%064x.1", 2)); err != nil {
 		t.Fatal(err)
 	}
 	if err := archiveDB.Close(); err != nil {
@@ -126,6 +140,14 @@ func TestHistoryMigrationPreservesOldAndImportedListens(t *testing.T) {
 		page, err := source.DB.ListListens(ctx, store.ListenQuery{Limit: 10})
 		if err != nil || len(page.Items) != want {
 			t.Fatalf("migration changed listening history: %+v, %v", page, err)
+		}
+		artistPage, err := source.DB.ListListens(ctx, store.ListenQuery{Artist: "Legacy Artist", Limit: 10})
+		if err != nil || len(artistPage.Items) != 3 {
+			t.Fatalf("legacy artist history is incomplete: %+v, %v", artistPage, err)
+		}
+		totals, err := source.DB.ReadOverview(ctx, store.Bounds{Start: old - 2*86400, End: current.Unix() + 86400})
+		if err != nil || totals.Totals.Plays != int64(want) || totals.Totals.KnownDurationSeconds != 125 {
+			t.Fatalf("migration changed the derived totals: %+v, %v", totals, err)
 		}
 		var found bool
 		for _, row := range page.Items {

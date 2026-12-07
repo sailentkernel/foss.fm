@@ -44,7 +44,7 @@ func (s *Store) SubmitListens(ctx context.Context, rows []ListenBrainzListen, no
 			}
 			changed = true
 			for _, artist := range row.Artists {
-				if _, err := tx.ExecContext(ctx, "INSERT INTO listen_artists (listen_id, artist) VALUES (?, ?)", id, artist); err != nil {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO listen_artists (listen_id, artist, artist_played_at) VALUES (?, ?, ?)", id, artist, row.PlayedAtUnix); err != nil {
 					return err
 				}
 			}

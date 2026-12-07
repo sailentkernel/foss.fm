@@ -196,7 +196,7 @@ func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) e
 	if err := tx.QueryRowContext(ctx, "PRAGMA legacy_history.user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 1 || version > 8 {
+	if version < 1 || version > 9 {
 		return fmt.Errorf("unsupported archive schema version %d", version)
 	}
 	fields := "id, played_at_epoch, title, artists_json, album, duration_seconds"
@@ -211,7 +211,7 @@ func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) e
 	}
 	queries := []string{
 		"INSERT INTO main.listens (" + fields + ") SELECT " + fields + " FROM legacy_history.listens WHERE true ON CONFLICT (id) DO NOTHING",
-		"INSERT INTO main.listen_artists (listen_id, artist) SELECT listen_id, artist FROM legacy_history.listen_artists WHERE true ON CONFLICT DO NOTHING",
+		"INSERT INTO main.listen_artists (listen_id, artist, artist_played_at) SELECT credits.listen_id, credits.artist, listens.played_at_epoch FROM legacy_history.listen_artists AS credits JOIN main.listens ON id = listen_id WHERE true ON CONFLICT DO NOTHING",
 	}
 	if version >= 2 {
 		queries = append(queries, "INSERT INTO main.artwork SELECT * FROM legacy_history.artwork WHERE true ON CONFLICT (key) DO NOTHING")

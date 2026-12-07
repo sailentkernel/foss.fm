@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { get } from "../api/client";
+import { getPlayData } from "../api/client";
 import type { History } from "../api/client";
 
 export function useHistory(query: Record<string, string> | null, limit: number, revision?: number) {
@@ -15,7 +15,7 @@ export function useHistory(query: Record<string, string> | null, limit: number, 
     const abort = new AbortController();
     const filter = JSON.parse(key);
     const load = () => {
-      get<History>("listens", { ...filter, limit }, abort.signal).then((page) => {
+      getPlayData<History>("listens", { ...filter, limit }, abort.signal, revision, retry).then((page) => {
         if (!abort.signal.aborted) setResult({ key, page });
       }).catch((err: Error) => {
         if (!abort.signal.aborted) setResult((current) => ({ key, page: current.key === key ? current.page : undefined, error: err.message }));
@@ -32,7 +32,7 @@ export function useHistory(query: Record<string, string> | null, limit: number, 
   useEffect(() => {
     if (!key || !page || requested?.page !== page) return;
     const abort = new AbortController();
-    get<History>("listens", { ...JSON.parse(key), limit, cursor: requested.next }, abort.signal).then((next) => {
+    getPlayData<History>("listens", { ...JSON.parse(key), limit, cursor: requested.next }, abort.signal, revision, retry).then((next) => {
       if (abort.signal.aborted) return;
       if (next.next_cursor === requested.next) throw new Error("History pagination repeated a cursor. Retry the request.");
       setResult({ key, page: { ...next, items: [...new Map([...page.items, ...next.items].map((row) => [row.id, row])).values()] } });
@@ -42,7 +42,7 @@ export function useHistory(query: Record<string, string> | null, limit: number, 
       if (!abort.signal.aborted) setRequested(undefined);
     });
     return () => abort.abort();
-  }, [key, limit, page, requested]);
+  }, [key, limit, page, requested, revision, retry]);
 
   return {
     page,

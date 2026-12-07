@@ -108,6 +108,9 @@ func commitWindow(ctx context.Context, tx *sql.Tx, w Window, rows []ListenInput,
 	if err := insertListens(ctx, tx, w, rows); err != nil {
 		return err
 	}
+	if err := rebuildListenRollups(ctx, tx); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `
 		UPDATE sync_checkpoint SET covered_from = ?, covered_to = ?, last_success_at = ?, last_error = NULL, commit_revision = commit_revision + 1,
 			pending_kind = NULL, pending_from = NULL, pending_until = NULL, pending_start = NULL, pending_end = NULL
@@ -147,7 +150,7 @@ func insertListenRows(ctx context.Context, tx *sql.Tx, rows []ListenInput, servi
 		return 0, err
 	}
 	defer listen.Close()
-	credit, err := tx.PrepareContext(ctx, "INSERT INTO listen_artists (listen_id, artist) VALUES (?, ?)")
+	credit, err := tx.PrepareContext(ctx, "INSERT INTO listen_artists (listen_id, artist, artist_played_at) VALUES (?, ?, ?)")
 	if err != nil {
 		return 0, err
 	}
@@ -192,7 +195,7 @@ func insertListenRows(ctx context.Context, tx *sql.Tx, rows []ListenInput, servi
 			}
 		}
 		for _, artist := range row.Artists {
-			if _, err := credit.ExecContext(ctx, id, artist); err != nil {
+			if _, err := credit.ExecContext(ctx, id, artist, row.PlayedAtUnix); err != nil {
 				return 0, err
 			}
 		}

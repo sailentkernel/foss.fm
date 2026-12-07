@@ -6,9 +6,18 @@ export type ProfilePage = components["schemas"]["ProfilePage"];
 export type ConnectionKind = components["schemas"]["ConnectionKind"];
 
 let activeAccount: string | undefined;
+let playSource: string | undefined;
+let playCache = new Map<string, unknown>();
 
 export function setSessionAccount(account?: string) {
   activeAccount = account;
+  playCache = new Map();
+}
+
+export function setPlaySource(source: string) {
+  if (source === playSource) return;
+  playSource = source;
+  playCache = new Map();
 }
 
 function requestHeaders(account?: string) {
@@ -33,6 +42,9 @@ export type AlbumSummary = components["schemas"]["AlbumSummary"];
 export type CatalogAlbums = components["schemas"]["CatalogAlbums"];
 export type CatalogArtists = components["schemas"]["CatalogArtists"];
 export type LibraryPage = components["schemas"]["LibraryPage"];
+export type ListeningBreakdown = components["schemas"]["ListeningBreakdown"];
+export type ArtistMapData = components["schemas"]["ArtistMap"];
+export type ArtistTracks = components["schemas"]["ArtistTracks"];
 export type Velocity = components["schemas"]["Velocity"];
 export type Listen = components["schemas"]["Listen"];
 export type Overview = components["schemas"]["Overview"];
@@ -72,6 +84,28 @@ export async function get<T>(
   );
   checkSession(response, account);
   return json<T>(response);
+}
+
+// Keep only compact, authenticated play responses in this tab. The history
+// revision is part of the key, so a new scrobble never reuses an older snapshot.
+export async function getPlayData<T>(
+  path: string, query: Record<string, string | number>, signal: AbortSignal, revision?: number, retry = 0,
+): Promise<T> {
+  if (revision === undefined || !activeAccount) return get<T>(path, query, signal);
+  const cache = playCache;
+  const key = JSON.stringify([path, Object.keys(query).sort().map(name => [name, query[name]]), revision, retry]);
+  if (cache.has(key)) {
+    const value = cache.get(key) as T;
+    cache.delete(key);
+    cache.set(key, value);
+    return value;
+  }
+  const value = await get<T>(path, query, signal);
+  if (!signal.aborted && cache === playCache) {
+    cache.set(key, value);
+    if (cache.size > 64) cache.delete(cache.keys().next().value!);
+  }
+  return value;
 }
 
 export async function send<T>(
@@ -127,39 +161,3 @@ async function json<T>(response: Response): Promise<T> {
   return body as T;
 }
 export type MusicProfile = components["schemas"]["MusicProfile"];
-
-type CollectionPage = {
-  tracks: [title: string, artists: string[], album: string | null, albumArtists: string[], releaseMBID: string, artworkReference?: string][];
-  plays: [id: string | null, epoch: number, track: number, duration: number | null, length: number | null][];
-  next_cursor: string | null;
-};
-
-export async function allListens(
-  filters: Record<string, string>,
-  signal: AbortSignal,
-  progress?: (count: number) => void,
-): Promise<Listen[]> {
-  const items: Listen[] = [];
-  const cursors = new Set<string>();
-  let cursor: string | null = null;
-  do {
-    const page: CollectionPage = await get<CollectionPage>(
-      "listens/collection",
-      { ...filters, ...(cursor ? { cursor } : {}) },
-      signal,
-    );
-    for (const [id, epoch, track, duration, length] of page.plays) {
-      const [title, artists, album, albumArtists, releaseMBID, artworkReference] = page.tracks[track];
-      items.push({
-        id: id ?? artworkReference!, played_at: new Date(epoch * 1000).toISOString(), title, artists, album, duration_seconds: duration,
-        album_artists: albumArtists.length ? albumArtists : undefined, release_mbid: releaseMBID || undefined,
-        track_length_seconds: length ?? undefined,
-      });
-    }
-    progress?.(items.length);
-    cursor = page.next_cursor;
-    if (cursor && cursors.has(cursor)) throw new Error("History pagination repeated a cursor. Retry the request.");
-    if (cursor) cursors.add(cursor);
-  } while (cursor);
-  return items;
-}

@@ -68,6 +68,10 @@ func TestReplaceWindowPreservesMultiplicityAndRollsBack(t *testing.T) {
 	if got := read(); !reflect.DeepEqual(got, initial) {
 		t.Fatalf("rollback changed the page: got %#v, want %#v", got, initial)
 	}
+	overview, err := db.ReadOverview(ctx, Bounds{0, 100})
+	if err != nil || overview.Totals.Plays != 3 || overview.Totals.UniqueTracks != 2 {
+		t.Fatalf("rollback changed the lifetime rollup: %+v, %v", overview, err)
+	}
 	checkpoint, err := db.LoadSyncCheckpoint(ctx)
 	if err != nil || checkpoint.Pending == nil || *checkpoint.Pending != window ||
 		checkpoint.LastSuccessAt == nil || *checkpoint.LastSuccessAt != 101 {

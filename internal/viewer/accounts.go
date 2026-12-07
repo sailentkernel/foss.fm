@@ -140,11 +140,17 @@ func (a *Accounts) Acquire(ctx context.Context, id string) (*Viewer, func(), err
 
 	cfg := a.config
 	cfg.DatabasePath = a.Store.HistoryPath(id)
-	item.viewer, item.err = open(ctx, cfg, a.providers, id)
+	// The cache owns the database upgrade. A disconnected first request can
+	// release its lease without leaving the next request to restart the upgrade.
+	item.viewer, item.err = open(a.ctx, cfg, a.providers, id)
 	close(item.ready)
 	if item.err != nil {
 		a.release(id, item)
 		return nil, nil, item.err
+	}
+	if err := ctx.Err(); err != nil {
+		a.release(id, item)
+		return nil, nil, err
 	}
 	return item.viewer, func() { a.release(id, item) }, nil
 }

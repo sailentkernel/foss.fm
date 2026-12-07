@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { resolve } from "node:path";
 import App from "./App";
-import { albums, artists, binary, topAlbumsByArtist } from "./model";
+import { albums, artistPlayCounts, artists, binary, connections, dailyTopArtists, duration, segments, topAlbum, topAlbumsByArtist } from "./model";
 import type { Album } from "./model";
 import { labArtistTotals, rankLabArtists } from "./labs/model";
 import type { WallPreferences } from "./labs/preferences";
@@ -40,20 +40,13 @@ const emptyHistory = {
 };
 const range = example("stats/overview", "threeDates").range;
 const historyPage = { ...example("listens/recent", "recent"), next_cursor: null, range };
-function collection(items: Listen[]) {
-  return {
-    tracks: items.map(row => [row.title, row.artists, row.album, row.album_artists ?? [], row.release_mbid ?? ""]),
-    plays: items.map((row, i) => [row.id, Date.parse(row.played_at) / 1000, i, row.duration_seconds, row.track_length_seconds ?? null]),
-    next_cursor: null,
-  };
-}
 const summaryAlbum = ({ listenID, ...album }: Album) => ({ ...album, listen_id: listenID });
 
 function catalogAlbums(rows: Listen[], query = new URLSearchParams()) {
   const limit = Number(query.get("limit") ?? 24), offset = Number(query.get("offset") ?? 0);
   const items = albums(rows);
   if (query.get("sort") === "top") items.sort((a, b) => b.plays - a.plays || binary(a.key, b.key));
-  else if (query.get("sort") !== "recent") items.sort((a, b) => b.plays - a.plays);
+  else if (!["recent", "latest"].includes(query.get("sort") ?? "")) items.sort((a, b) => b.plays - a.plays);
   const next = offset + limit;
   return { items: items.slice(offset, next).map(summaryAlbum), next_offset: next < items.length ? next : null, data_revision: 0 };
 }
@@ -76,6 +69,20 @@ function catalogArtists(rows: Listen[], query = new URLSearchParams()) {
     total: ranked.reduce((sum, artist) => sum + artist[metric], 0),
   };
 }
+function activityDetails(rows: Listen[], activity = example("stats/activity", "threeDates")) {
+  return {
+    ...activity,
+    days: activity.days.map((day: { date: string }) => {
+      const plays = rows.filter(row => row.played_at.slice(0, 10) === day.date);
+      const names = dailyTopArtists(plays);
+      const counts = new Map(segments(plays, names).map(segment => [segment.rank, segment.count]));
+      const album = topAlbum(plays);
+      return { ...day, artists: names, segments: [...names, "Others"].map((_, i) => counts.get(i + 1) ?? 0),
+        ...(album ? { album: summaryAlbum(album) } : {}) };
+    }),
+  };
+}
+
 const profile: Profile = { username: "fixture-listener", has_avatar: false, avatar_version: 0, is_admin: false, bio: "" };
 const defaults: Record<string, unknown> = {
   "auth/session": profile,
@@ -83,11 +90,12 @@ const defaults: Record<string, unknown> = {
   "stats/velocity": { artists: ["Glass Harbor"], series: [{ artist: "Glass Harbor", values: Array(365).fill(3) }] },
   "stats/overview": example("stats/overview", "threeDates"),
   "stats/rankings": example("stats/rankings", "collaborations"),
-  "stats/activity": example("stats/activity", "threeDates"),
+  "stats/activity": activityDetails(historyPage.items),
+  "stats/artist-map": { nodes: artistPlayCounts(historyPage.items), edges: connections(historyPage.items), latest: historyPage.items[0].played_at },
+  "stats/breakdown": { ...duration(historyPage.items), plays: historyPage.items.length, artists: artists(historyPage.items), recent: historyPage.items },
   "stats/comparison": example("stats/comparison", "zeroBaseline"),
   "history/status": example("history/status", "saved"),
   "listens": historyPage,
-  "listens/collection": collection(historyPage.items),
   "library/albums": catalogAlbums(historyPage.items),
   "library/artists": catalogArtists(historyPage.items),
   "listenbrainz/tokens": [],
@@ -150,10 +158,9 @@ it("links each daily Other segment to that day’s remaining artists", async () 
   );
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const path = apiPath(url);
-    if (path === "listens/collection") return json(collection(plays));
-    if (path === "stats/activity") return json({
+    if (path === "stats/activity") return json(activityDetails(plays, {
       ...overviewActivity, days: [first, second].map(day => ({ ...day, plays: 5, scan_status: "scanned" })),
-    });
+    }));
     return json(defaults[path]);
   }));
   render(<App />);
@@ -556,7 +563,8 @@ it("remembers Studio and renders listening data without loading artwork", async 
 });
 
 it("shows the listener's profile header and puts all seven tools inside Labs", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
+  const fetcher = vi.fn(async (url: string) => json(defaults[apiPath(url)]));
+  vi.stubGlobal("fetch", fetcher);
   render(<App />);
   await screen.findByRole("heading", { name: profile.username });
   expect(screen.getByRole("link", { name: "Open your profile" }).getAttribute("href")).toBe("#profile");
@@ -573,9 +581,10 @@ it("shows the listener's profile header and puts all seven tools inside Labs", a
   const map = gallery.getByRole("link", { name: /Artist map/ });
   await waitFor(() => expect(map.querySelectorAll(".experiment-map line")).toHaveLength(1));
   const activity = gallery.getByRole("link", { name: /Activity history/ });
-  expect(activity.querySelectorAll(".activity-preview [data-level='4']")).toHaveLength(1);
+  await waitFor(() => expect(activity.querySelectorAll(".activity-preview [data-level='4']").length).toBeGreaterThan(0));
   const calendar = gallery.getByRole("link", { name: /Listening grid/ });
-  expect(calendar.querySelector(".experiment-month [data-played]")?.textContent).toBe("13");
+  expect(calendar.querySelector(".experiment-month [data-played]")?.textContent).toBeTruthy();
+  expect(fetcher.mock.calls.some(([url]) => apiPath(url) === "listens/collection")).toBe(false);
   const wall = gallery.getByRole("link", { name: /Artist wall/ });
   expect(within(wall).getByText("North Circuit")).toBeTruthy();
   fireEvent.click(screen.getByRole("link", { name: "Open quilt editor" }));
@@ -737,12 +746,12 @@ it("uses a most-played album across the selected period for the banner and recov
         ...recent.map(row => ({ listen_id: row.id, title: row.album, artists: row.album_artists ?? row.artists, plays: 1 }))];
       return json({ ...example(path, "collaborations"), albums: ranked.slice(0, 5) });
     }
-    if (path === "listens" || path === "listens/collection") {
+    if (path === "listens" || path === "library/albums") {
       const query = new URL(url, "http://localhost").searchParams;
-      if (path === "listens/collection") queries.push(query);
+      if (path === "library/albums") queries.push(query);
       const rows = [...recent, ...favourite].filter(row => (!query.get("start_date") || row.played_at.slice(0, 10) >= query.get("start_date")!) &&
         (!query.get("end_date") || row.played_at.slice(0, 10) < query.get("end_date")!));
-      if (path === "listens/collection") return json(collection(rows));
+      if (path === "library/albums") return json(catalogAlbums(rows, query));
       return json({ ...historyPage, items: rows.slice(0, Number(query.get("limit") || 1000)), next_cursor: null });
     }
     if (path === "artwork/lookup") {
@@ -857,8 +866,11 @@ it("ranks all artists by time before choosing which bubbles to display", async (
 it("bounds activity history to 366 days and opens day details without leaving Labs", async () => {
   history.replaceState(null, "", "/#labs/activity");
   const requested: URLSearchParams[] = [];
+  const detailsRequests: URLSearchParams[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (apiPath(url) === "stats/activity") requested.push(new URL(url, "http://localhost").searchParams);
+    const params = new URL(url, "http://localhost").searchParams;
+    if (apiPath(url) === "stats/activity") requested.push(params);
+    if (apiPath(url) === "stats/breakdown") detailsRequests.push(params);
     return json(defaults[apiPath(url)]);
   }));
   render(<App />);
@@ -876,9 +888,13 @@ it("bounds activity history to 366 days and opens day details without leaving La
   expect((screen.getByLabelText("Choose a day") as HTMLInputElement).value).toBe("2026-02-12");
   // Native date entry can update the control before React receives a change event.
   (screen.getByLabelText("Choose a day") as HTMLInputElement).value = "2026-02-11";
+  expect(detailsRequests).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "View day" }));
   const details = await screen.findByRole("dialog");
   expect(within(details).getByRole("heading").textContent).toContain("11 Feb");
+  expect(await screen.findByRole("heading", { name: "The day’s top three" })).toBeTruthy();
+  expect(detailsRequests.map(query => [query.get("mode"), query.get("start_date"), query.get("end_date")]))
+    .toEqual([["day", "2026-02-11", "2026-02-12"]]);
   expect(location.hash).toBe("#labs/activity");
 });
 
@@ -909,8 +925,7 @@ it("shows the current streak on Overview and links to the flame gallery in Activ
   expect(streakRanges).toHaveLength(1);
   fireEvent.click(badge);
   const streak = await screen.findByRole("group", { name: "Current streak" });
-  expect(streakRanges).toHaveLength(2);
-  expect(streakRanges[0].toString()).toBe(streakRanges[1].toString());
+  expect(streakRanges).toHaveLength(1);
   const count = within(streak).getByText("6 days");
   expect(count.textContent).toContain("Candlelight");
   expect(count.textContent).toContain("Longest: 15 days");

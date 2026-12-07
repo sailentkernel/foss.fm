@@ -58,13 +58,14 @@ type AlbumIdentity struct {
 }
 
 type ListenQuery struct {
-	Artist string
-	Album  *AlbumIdentity
-	Track  *TrackIdentity
-	Bounds *Bounds
-	Search string
-	Before *Position
-	Limit  int
+	Artist          string
+	Album           *AlbumIdentity
+	Track           *TrackIdentity
+	Bounds          *Bounds
+	Search          string
+	ExcludedArtists []string
+	Before          *Position
+	Limit           int
 }
 
 type Listen struct {
@@ -95,7 +96,7 @@ func (coverage Coverage) restrict(bounds *Bounds) (Bounds, bool) {
 	return selected, selected.Start < selected.End
 }
 
-func listenFilter(query ListenQuery, bounds Bounds, orderByTime bool) (string, []any) {
+func listenFilter(query ListenQuery, bounds Bounds) (string, []any) {
 	from := "listens"
 	condition := []string{"played_at_epoch >= ?", "played_at_epoch < ?"}
 	args := []any{bounds.Start, bounds.End}
@@ -107,13 +108,14 @@ func listenFilter(query ListenQuery, bounds Bounds, orderByTime bool) (string, [
 		args = append(args, needle, needle, needle)
 	}
 	if query.Artist != "" {
-		if orderByTime {
-			condition = append(condition, "EXISTS (SELECT 1 FROM listen_artists WHERE listen_id = listens.id AND artist = ?)")
-		} else {
-			from = "listen_artists AS credit CROSS JOIN listens ON listens.id = credit.listen_id"
-			condition = append(condition, "credit.artist = ?")
-		}
+		condition = append(condition, "credit.artist = ?")
 		args = append(args, query.Artist)
+		if useArtistTime(query) {
+			from = "listen_artists AS credit CROSS JOIN listens ON listens.id = credit.listen_id"
+			condition[0], condition[1] = "credit.artist_played_at >= ?", "credit.artist_played_at < ?"
+		} else {
+			from += " CROSS JOIN listen_artists AS credit ON credit.listen_id = listens.id"
+		}
 	}
 	if query.Album != nil {
 		if query.Album.ReleaseMBID != "" {
@@ -129,10 +131,62 @@ func listenFilter(query ListenQuery, bounds Bounds, orderByTime bool) (string, [
 		args = append(args, query.Track.Title, string(jsonTuple(query.Track.Artists)))
 	}
 	if query.Before != nil {
-		condition = append(condition, "(played_at_epoch, id) < (?, ?)")
+		columns := "played_at_epoch, id"
+		if useArtistTime(query) {
+			columns = "credit.artist_played_at, credit.listen_id"
+		}
+		condition = append(condition, "("+columns+") < (?, ?)")
 		args = append(args, query.Before.PlayedAtUnix, query.Before.ID)
 	}
-	return " FROM " + from + " WHERE " + strings.Join(condition, " AND "), args
+	filter := " FROM " + from + " WHERE " + strings.Join(condition, " AND ")
+	if len(query.ExcludedArtists) != 0 {
+		filter += excludedCreditsSQL("artists_json")
+		args = append(args, string(jsonTuple(query.ExcludedArtists)))
+	}
+	return filter, args
+}
+
+// A selective search can seek by recording before applying the exact album and
+// credit filter. Common queries keep the chronological index and stop at the page limit.
+func searchRecordingMatches(ctx context.Context, tx *sql.Tx, needle string) (string, error) {
+	var dirty bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM listen_rollup_dirty)").Scan(&dirty); err != nil || dirty {
+		return "", err
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT title, artists_json FROM listen_rollups
+		WHERE instr(viewer_lower(CAST(title AS BLOB)), ?1) > 0
+			OR instr(viewer_lower(CAST(album AS BLOB)), ?1) > 0
+			OR EXISTS (SELECT 1 FROM json_each(artists_json)
+				WHERE instr(viewer_lower(CAST(value AS BLOB)), ?1) > 0)
+		LIMIT 33`, []byte(needle))
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	candidates := make([][2]string, 0, 32)
+	for rows.Next() {
+		var entry [2]string
+		if err := rows.Scan(&entry[0], &entry[1]); err != nil {
+			return "", err
+		}
+		candidates = append(candidates, entry)
+	}
+	if err := rows.Err(); err != nil || len(candidates) > 32 {
+		return "", err
+	}
+	return string(jsonTuple(candidates)), nil
+}
+
+func useArtistTime(query ListenQuery) bool {
+	return query.Artist != "" && query.Album == nil && query.Track == nil
+}
+
+func listenOrder(query ListenQuery) string {
+	if useArtistTime(query) {
+		return " ORDER BY credit.artist_played_at DESC, credit.listen_id DESC"
+	}
+	return " ORDER BY played_at_epoch DESC, id DESC"
 }
 
 func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage, error) {
@@ -147,9 +201,21 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 		if !ok {
 			return nil
 		}
-		filter, args := listenFilter(query, bounds, true)
-		rows, err := tx.QueryContext(ctx, "SELECT "+listenColumns+filter+
-			" ORDER BY played_at_epoch DESC, id DESC LIMIT ?", append(args, query.Limit+1)...)
+		filter, args := listenFilter(query, bounds)
+		prefix := ""
+		if query.Search != "" && query.Artist == "" && query.Album == nil && query.Track == nil {
+			matches, err := searchRecordingMatches(ctx, tx, query.Search)
+			if err != nil {
+				return err
+			}
+			if matches != "" {
+				prefix = "WITH matching AS (SELECT value->>0 AS matching_title, value->>1 AS matching_credits FROM json_each(?)) "
+				filter = strings.Replace(filter, " FROM listens ", " FROM matching CROSS JOIN listens INDEXED BY listens_track_time ON title = matching_title AND artists_json = matching_credits ", 1)
+				args = append([]any{matches}, args...)
+			}
+		}
+		rows, err := tx.QueryContext(ctx, prefix+"SELECT "+listenColumns+filter+
+			listenOrder(query)+" LIMIT ?", append(args, query.Limit+1)...)
 		if err != nil {
 			return err
 		}

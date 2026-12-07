@@ -37,10 +37,6 @@ type CatalogArtists struct {
 	Revision   int64
 }
 
-// A fixed-width epoch followed by the listen ID preserves the same recency
-// order as the history feed, including ties. The epoch offset covers years 1–9999.
-const latestAlbumListen = "max(printf('%012d', played_at_epoch + 62135596800) || listens.id)"
-
 func (s *Store) BrowseAlbums(ctx context.Context, query CatalogQuery) (page CatalogAlbums, err error) {
 	page.Items = make([]AlbumSummary, 0, query.Limit)
 	err = s.read(ctx, func(tx *sql.Tx) error {
@@ -53,18 +49,24 @@ func (s *Store) BrowseAlbums(ctx context.Context, query CatalogQuery) (page Cata
 		if !ok {
 			return nil
 		}
+		source, err := aggregateListens(ctx, tx, bounds)
+		if err != nil {
+			return err
+		}
 		order := "plays DESC, latest DESC, album_key COLLATE BINARY"
 		switch query.Sort {
 		case "recent":
 			order = "substr(latest, 1, 12) DESC, plays DESC, album_key COLLATE BINARY"
+		case "latest":
+			order = "latest DESC"
 		case "top":
 			order = "plays DESC, album_key COLLATE BINARY"
 		}
 		rows, err := tx.QueryContext(ctx, `
 			WITH ranked AS (
-				SELECT `+albumIdentitySQL+` AS album_key, count(*) AS plays, `+latestAlbumListen+` AS latest
-				FROM listens
-				WHERE album IS NOT NULL AND played_at_epoch >= ? AND played_at_epoch < ?
+				SELECT `+albumIdentitySQL+` AS album_key, sum(plays) AS plays, max(latest) AS latest
+				FROM `+source+`
+				WHERE album IS NOT NULL AND first_at >= ? AND first_at < ?
 				GROUP BY album_key
 				ORDER BY `+order+` LIMIT ? OFFSET ?
 			)
@@ -105,6 +107,10 @@ func (s *Store) BrowseArtists(ctx context.Context, query CatalogQuery) (page Cat
 			return nil
 		}
 
+		source, err := aggregateListens(ctx, tx, bounds)
+		if err != nil {
+			return err
+		}
 		metric, order := "plays", "plays"
 		switch query.Sort {
 		case "seconds":
@@ -118,11 +124,9 @@ func (s *Store) BrowseArtists(ctx context.Context, query CatalogQuery) (page Cat
 		}
 		rows, err := tx.QueryContext(ctx, `
 			WITH tracks AS (
-				SELECT artists_json, count(*) AS plays, max(played_at_epoch) AS recent,
-					total(coalesce(`+measuredSecondsSQL+`, `+estimatedSecondsSQL+`)) AS seconds,
-					count(`+measuredSecondsSQL+`) AS known,
-					count(`+estimatedSecondsSQL+`) FILTER (WHERE `+measuredSecondsSQL+` IS NULL) AS estimated
-				FROM listens WHERE played_at_epoch >= ? AND played_at_epoch < ?
+				SELECT artists_json, sum(plays) AS plays, max(recent) AS recent,
+					total(seconds) AS seconds, sum(known) AS known, sum(estimated) AS estimated
+				FROM `+source+` WHERE first_at >= ? AND first_at < ?
 				GROUP BY title, artists_json
 			), artists AS MATERIALIZED (
 				SELECT credit.value AS name, sum(plays) AS plays, count(*) AS tracks, max(recent) AS recent,
@@ -163,14 +167,14 @@ func (s *Store) BrowseArtists(ctx context.Context, query CatalogQuery) (page Cat
 			page.NextOffset = &next
 		}
 		if query.Covers && len(page.Items) != 0 {
-			return catalogArtistCovers(ctx, tx, bounds, page.Items)
+			return catalogArtistCovers(ctx, tx, bounds, source, page.Items)
 		}
 		return nil
 	})
 	return
 }
 
-func catalogArtistCovers(ctx context.Context, tx *sql.Tx, bounds Bounds, artists []CatalogArtist) error {
+func catalogArtistCovers(ctx context.Context, tx *sql.Tx, bounds Bounds, source string, artists []CatalogArtist) error {
 	names := make([]string, len(artists))
 	for i, artist := range artists {
 		names[i] = artist.Name
@@ -178,9 +182,9 @@ func catalogArtistCovers(ctx context.Context, tx *sql.Tx, bounds Bounds, artists
 	rows, err := tx.QueryContext(ctx, `
 		WITH grouped AS (
 			SELECT credit.value AS artist, `+albumIdentitySQL+` AS album_key,
-				count(*) AS plays, `+latestAlbumListen+` AS latest
-			FROM listens CROSS JOIN json_each(artists_json) AS credit
-			WHERE album IS NOT NULL AND played_at_epoch >= ? AND played_at_epoch < ?
+				sum(plays) AS plays, max(latest) AS latest
+			FROM `+source+` CROSS JOIN json_each(artists_json) AS credit
+			WHERE album IS NOT NULL AND first_at >= ? AND first_at < ?
 				AND credit.value IN (SELECT value FROM json_each(?))
 			GROUP BY artist, album_key
 		), ranked AS (

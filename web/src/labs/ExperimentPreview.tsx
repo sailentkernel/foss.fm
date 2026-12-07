@@ -1,36 +1,21 @@
 import type { CSSProperties } from "react";
-import type { Listen } from "../api/client";
-import { artistColor, artistPlayCounts, calendarLabel, connections, localDay, shift } from "../model";
+import type { ArtistMapData, Velocity } from "../api/client";
+import { artistColor, calendarLabel, shift } from "../model";
 import { contrast, datesBetween } from "./model";
 
 const weekday = (day: string) => (new Date(day + "T12:00:00Z").getUTCDay() + 6) % 7;
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("");
 const inkOn = (fill: string) => contrast(fill, "#000000") >= contrast(fill, "#ffffff") ? "#000000" : "#ffffff";
 
-export function previewData(rows: Listen[], zone: string) {
-  if (!rows.length) return null;
-
-  // The history API returns newest plays first. Only the calendar and plot need per-day data.
-  const last = localDay(rows[0].played_at, zone);
-  const first = shift(last, -77 - weekday(last));
-  const cutoff = Date.parse(first) - 86400000;
-  const byDay = new Map<string, Listen[]>();
-  for (const row of rows) {
-    if (Date.parse(row.played_at) < cutoff) break;
-    const date = localDay(row.played_at, zone);
-    if (date < first) continue;
-    if (!byDay.has(date)) byDay.set(date, []);
-    byDay.get(date)!.push(row);
-  }
-
-  const ranked = artistPlayCounts(rows).slice(0, 8);
-  const names = new Set(ranked.map(({ name }) => name));
-  const edges = connections(rows, names);
-  const velocityStart = [...byDay.keys()].sort()[0] ?? last;
-  return { first, last, byDay, ranked, edges, velocityStart };
-}
-
-type PreviewData = NonNullable<ReturnType<typeof previewData>>;
+export type PreviewData = {
+  first: string;
+  last: string;
+  counts: ReadonlyMap<string, number>;
+  ranked: ArtistMapData["nodes"];
+  edges: ArtistMapData["edges"];
+  velocityStart: string;
+  series: Velocity["series"];
+};
 
 export function ExperimentPreview({ experiment, data }: {
   experiment: string; data: PreviewData;
@@ -45,30 +30,30 @@ export function ExperimentPreview({ experiment, data }: {
   }
 }
 
-function ActivityPreview({ first, last, byDay }: PreviewData) {
+function ActivityPreview({ first, last, counts }: PreviewData) {
   const dates = datesBetween(first, shift(first, 84));
-  const peak = Math.max(1, ...Array.from(byDay.values(), plays => plays.length));
+  const peak = Math.max(1, ...counts.values());
   return <div className="experiment-heatmap">
     <div className="experiment-heatmap-weekdays"><span>M</span><span>W</span><span>F</span></div>
     <div className="activity-preview">
-      {dates.map((date, index) => <i key={date} data-level={Math.ceil((byDay.get(date)?.length ?? 0) / peak * 4)}
+      {dates.map((date, index) => <i key={date} data-level={Math.ceil((counts.get(date) ?? 0) / peak * 4)}
         data-future={date > last || undefined} style={{ "--week": Math.floor(index / 7) } as CSSProperties} />)}
     </div>
   </div>;
 }
 
-function MonthPreview({ last, byDay }: PreviewData) {
+function MonthPreview({ last, counts }: PreviewData) {
   const month = last.slice(0, 7) + "-01";
   const next = shift(month, 31).slice(0, 7) + "-01";
   const dates = datesBetween(month, next);
-  const peak = Math.max(1, ...dates.map(date => byDay.get(date)?.length ?? 0));
+  const peak = Math.max(1, ...dates.map(date => counts.get(date) ?? 0));
   const title = calendarLabel(month, { month: "long", year: "numeric" });
   return <div className="experiment-month">
     <p>{title}</p>
     <div className="experiment-month-grid">
       {Array.from({ length: weekday(month) }, (_, index) => <span key={index} />)}
       {dates.map(date => {
-        const plays = byDay.get(date)?.length ?? 0;
+        const plays = counts.get(date) ?? 0;
         return <span key={date} data-played={plays > 0 || undefined}
           style={{ "--day-fill": `${plays ? 14 + plays / peak * 24 : 0}%` } as CSSProperties}>{Number(date.slice(-2))}</span>;
       })}
@@ -76,17 +61,11 @@ function MonthPreview({ last, byDay }: PreviewData) {
   </div>;
 }
 
-function VelocityPreview({ byDay, last, velocityStart }: PreviewData) {
+function VelocityPreview({ last, velocityStart, series: data }: PreviewData) {
   const dates = datesBetween(velocityStart, shift(last, 1));
-  const recent = artistPlayCounts([...byDay.values()].flat()).slice(0, 3);
-  const series = recent.map(({ name }) => {
-    let total = 0;
-    const values = dates.map(day => {
-      total += byDay.get(day)?.filter(row => row.artists.includes(name)).length ?? 0;
-      return total;
-    });
-    return { name, total, values: [0, ...values] };
-  });
+  const series = data.map(({ artist, values }) => ({
+    name: artist, total: values.at(-1) ?? 0, values: [0, ...values.slice(-dates.length)],
+  }));
   const peak = Math.max(1, ...series.map(line => line.total));
   const x = (index: number) => 20 + index / dates.length * 340;
   const y = (plays: number) => 138 - plays / peak * 110;

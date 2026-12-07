@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 )
 
 const albumCreditsSQL = `CASE WHEN json_array_length(album_artists_json) > 0 THEN album_artists_json ELSE artists_json END`
@@ -35,8 +36,8 @@ func (s *Store) SearchLibrary(ctx context.Context, query LibraryQuery) (result L
 	case "artists":
 		statement = `
 			WITH credits AS (
-				SELECT artists_json, count(*) AS plays FROM listens
-				WHERE played_at_epoch >= ?1 AND played_at_epoch < ?2
+				SELECT artists_json, sum(plays) AS plays FROM source
+				WHERE first_at >= ?1 AND first_at < ?2
 				GROUP BY artists_json
 			)
 			SELECT credit.value AS name, sum(plays) AS plays, '[]', '', '', '', credit.value AS result_identity
@@ -45,18 +46,16 @@ func (s *Store) SearchLibrary(ctx context.Context, query LibraryQuery) (result L
 			GROUP BY name HAVING instr(viewer_lower(CAST(name AS BLOB)), ?3) > 0`
 	case "albums":
 		statement = `
-			WITH legacy_names AS MATERIALIZED (
-				SELECT DISTINCT album AS name FROM listens WHERE release_mbid = '' AND album IS NOT NULL
-			), legacy AS (
-				SELECT json_array(album, json(` + albumCreditsSQL + `)) AS identity, count(*) AS plays, max(id) AS representative
-				FROM legacy_names CROSS JOIN listens ON album = name
-				WHERE release_mbid = '' AND album IS NOT NULL AND played_at_epoch >= ?1 AND played_at_epoch < ?2
-					AND instr(viewer_lower(CAST(name AS BLOB)), ?3) > 0
+			WITH legacy AS (
+				SELECT json_array(album, json(` + albumCreditsSQL + `)) AS identity, sum(plays) AS plays, max(max_id) AS representative
+				FROM source
+				WHERE release_mbid = '' AND album IS NOT NULL AND first_at >= ?1 AND first_at < ?2
+					AND instr(viewer_lower(CAST(album AS BLOB)), ?3) > 0
 				GROUP BY identity
 			), editions AS (
-				SELECT release_mbid, album, count(*) AS plays, max(id) AS listen_id
-				FROM listens
-				WHERE release_mbid <> '' AND album IS NOT NULL AND played_at_epoch >= ?1 AND played_at_epoch < ?2
+				SELECT release_mbid, album, sum(plays) AS plays, max(max_id) AS listen_id
+				FROM source
+				WHERE release_mbid <> '' AND album IS NOT NULL AND first_at >= ?1 AND first_at < ?2
 				GROUP BY release_mbid, album
 			), grouped AS (
 				SELECT identity, plays, representative FROM legacy
@@ -69,15 +68,12 @@ func (s *Store) SearchLibrary(ctx context.Context, query LibraryQuery) (result L
 			FROM grouped JOIN listens ON id = representative`
 	case "tracks":
 		statement = `
-			WITH titles AS MATERIALIZED (SELECT DISTINCT title FROM listens),
-			matching AS (
-				SELECT title FROM titles WHERE instr(viewer_lower(CAST(title AS BLOB)), ?3) > 0
-			), grouped AS (
-				SELECT plays.title, artists_json, count(*) AS plays,
-					coalesce(max(id) FILTER (WHERE album IS NOT NULL), max(id)) AS representative
-				FROM matching CROSS JOIN listens AS plays ON plays.title = matching.title
-				WHERE played_at_epoch >= ?1 AND played_at_epoch < ?2
-				GROUP BY plays.title, artists_json
+			WITH grouped AS (
+				SELECT title, artists_json, sum(plays) AS plays,
+					coalesce(max(max_id) FILTER (WHERE album IS NOT NULL), max(max_id)) AS representative
+				FROM source
+				WHERE first_at >= ?1 AND first_at < ?2 AND instr(viewer_lower(CAST(title AS BLOB)), ?3) > 0
+				GROUP BY title, artists_json
 			)
 			SELECT grouped.title AS name, plays, grouped.artists_json, id, '', coalesce(album, ''),
 				grouped.artists_json AS result_identity
@@ -98,6 +94,11 @@ func (s *Store) SearchLibrary(ctx context.Context, query LibraryQuery) (result L
 		if !ok {
 			return nil
 		}
+		source, err := aggregateListens(ctx, tx, bounds)
+		if err != nil {
+			return err
+		}
+		statement = strings.ReplaceAll(statement, "FROM source", "FROM "+source)
 		rows, err := tx.QueryContext(ctx, statement+" ORDER BY "+order+" LIMIT ?4 OFFSET ?5",
 			bounds.Start, bounds.End, []byte(query.Search), query.Limit+1, query.Offset)
 		if err != nil {

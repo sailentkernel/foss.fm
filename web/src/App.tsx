@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { get, APIError, setSessionAccount } from "./api/client";
+import { get, APIError, setPlaySource, setSessionAccount } from "./api/client";
 import type { Profile, Settings, HistoryStatus } from "./api/client";
 import { SignIn } from "./components/Auth";
 import { ErrorPage, isPageError, LoadFailure } from "./components/ErrorPage";
@@ -121,6 +121,10 @@ export type AccountProps = {
 
 function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & { appearance: AppearanceSettings }) {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const updateSettings = useCallback((next: Settings) => {
+    setPlaySource(next.source_id);
+    setSettings(next);
+  }, []);
   const [error, setError] = useState<Error | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
   const [historyStatus, setHistoryStatus] = useState<HistoryStatus | null>(null);
@@ -131,10 +135,10 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
     const controller = new AbortController();
     setError(null);
     get<Settings>("settings", {}, controller.signal)
-      .then((current) => { if (!controller.signal.aborted) setSettings(current); })
+      .then((current) => { if (!controller.signal.aborted) updateSettings(current); })
       .catch((err) => { if (!controller.signal.aborted) setError(err as Error); });
     return () => controller.abort();
-  }, [loadVersion]);
+  }, [loadVersion, updateSettings]);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -167,7 +171,7 @@ function SignedIn({ profile, onProfile, onSignOut, appearance }: AccountProps & 
   if (!settings && error) return <LoadFailure error={error} onRetry={() => setLoadVersion((version) => version + 1)} />;
   if (!settings) return <SessionLoading />;
   return (
-    <Dashboard appearance={appearance} settings={settings} onSaved={setSettings}
+    <Dashboard key={settings.source_id} appearance={appearance} settings={settings} onSaved={updateSettings}
       historyStatus={historyStatus} historyError={historyError} refreshHistory={refresh}
       profile={profile} onProfile={onProfile} onSignOut={onSignOut} />
   );

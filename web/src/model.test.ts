@@ -11,7 +11,7 @@ import {
   shift,
   recordedTime,
 } from "./model";
-import { allListens, get } from "./api/client";
+import { get, getPlayData, setSessionAccount } from "./api/client";
 import type { Listen } from "./api/client";
 const raw = JSON.parse(
   readFileSync(
@@ -23,13 +23,6 @@ const rows = raw.map((r, i) => ({
   ...r,
   id: String(i).padStart(64, "0") + ".1",
 }));
-function collection(items: Listen[], next_cursor: string | null) {
-  return {
-    tracks: items.map(row => [row.title, row.artists, row.album, row.album_artists ?? [], row.release_mbid ?? ""]),
-    plays: items.map((row, i) => [row.id, Date.parse(row.played_at) / 1000, i, row.duration_seconds, row.track_length_seconds ?? null]),
-    next_cursor,
-  };
-}
 afterEach(() => vi.unstubAllGlobals());
 describe("documented shared listening fixture", () => {
   it("keeps full collaboration credits but partitions bars without double counting", () => {
@@ -71,50 +64,24 @@ describe("documented shared listening fixture", () => {
   });
 });
 describe("real API client", () => {
-  it("reads every cursor page using identical explicit dates and relative URLs", async () => {
-    const f = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify(collection(rows.slice(0, 2), "next")),
-          { headers: { "content-type": "application/json" } },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify(collection(rows.slice(2), null)),
-          { headers: { "content-type": "application/json" } },
-        ),
-      );
-    vi.stubGlobal("fetch", f);
-    const filters = {
-      start_date: "2026-02-11",
-      end_date: "2026-02-14",
-      timezone: "Europe/Helsinki",
-    };
-    expect(
-      await allListens(filters, new AbortController().signal),
-    ).toHaveLength(5);
-    expect(String(f.mock.calls[1][0])).toContain("cursor=next");
-    expect(String(f.mock.calls[1][0])).toContain("start_date=2026-02-11");
-    expect(String(f.mock.calls[0][0])).toMatch(/^\/api\/v1\/listens\/collection\?/);
-  });
-  it("rejects repeated cursors instead of hanging or pretending history is complete", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify(collection([], "repeat")), {
-            headers: { "content-type": "application/json" },
-          }),
-      ),
-    );
-    await expect(
-      allListens(
-        { start_date: "2026-02-11", end_date: "2026-02-14", timezone: "UTC" },
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow("repeated a cursor");
+  it("reuses a play response only for the current session and revision", async () => {
+    const fetcher = vi.fn(async (_url: string) => new Response(JSON.stringify({ plays: 5 }), {
+      headers: { "content-type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    const signal = new AbortController().signal;
+    const read = (revision: number) => getPlayData("stats/overview", { timezone: "UTC" }, signal, revision);
+    setSessionAccount("listener");
+    expect(await read(1)).toEqual({ plays: 5 });
+    expect(await read(1)).toEqual({ plays: 5 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await read(2);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    setSessionAccount("other-listener");
+    await read(2);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(String(fetcher.mock.calls[0])).toContain("/api/v1/stats/overview?timezone=UTC");
+    setSessionAccount();
   });
   it("shows API failure without substituting demo data and rejects HTML fallback", async () => {
     vi.stubGlobal(
