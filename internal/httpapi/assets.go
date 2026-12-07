@@ -62,7 +62,7 @@ func Assets(dir string) http.Handler {
 		}
 		index, err := fs.ReadFile(files, "index.html")
 		if err != nil {
-			http.Error(w, "Viewer frontend is unavailable.", http.StatusServiceUnavailable)
+			http.Error(w, "foss.fm frontend is unavailable.", http.StatusServiceUnavailable)
 			return
 		}
 		index = bytes.Replace(index, []byte(`name="viewer-page-status" content="200"`),

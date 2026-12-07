@@ -23,7 +23,7 @@ function enterPassword(password: string) {
 
 it("shows remaining password characters and changes the meter as requirements are met", () => {
   registration();
-  expect(document.title).toBe("Create account — Viewer");
+  expect(document.title).toBe("Create account — foss.fm");
   const meter = screen.getByRole("meter", { name: "Password requirements" });
   expect(meter).toHaveAttribute("aria-valuenow", "0");
   expect(meter).toHaveAttribute("aria-valuetext", "Use at least 8 characters");
@@ -99,8 +99,8 @@ it("reveals a password on request and resets it when changing auth modes", async
   fireEvent.click(screen.getByRole("button", { name: "Show password" }));
   expect(screen.getByLabelText("Password", { exact: true })).toHaveAttribute("type", "text");
   location.hash = "#login";
-  await screen.findByRole("heading", { name: "Sign in to Viewer" });
-  expect(document.title).toBe("Sign in — Viewer");
+  await screen.findByRole("heading", { name: "Sign in to foss.fm" });
+  expect(document.title).toBe("Sign in — foss.fm");
   expect(screen.getByLabelText("Password", { exact: true })).toHaveValue("");
   expect(screen.getByLabelText("Password", { exact: true })).toHaveAttribute("type", "password");
   expect(screen.queryByRole("meter")).toBeNull();
@@ -116,7 +116,7 @@ it("ignores an in-flight registration response after switching to sign-in", asyn
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
   expect(screen.getByRole("button", { name: "Creating account…" })).toBeDisabled();
   location.hash = "#login";
-  await screen.findByRole("heading", { name: "Sign in to Viewer" });
+  await screen.findByRole("heading", { name: "Sign in to foss.fm" });
   expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
   await act(async () => {
     finish(new Response(JSON.stringify({ username: "fixture-listener" }), { headers: { "content-type": "application/json" } }));

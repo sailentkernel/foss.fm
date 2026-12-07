@@ -111,7 +111,7 @@ func trySlot(w http.ResponseWriter, slots chan struct{}) bool {
 		return true
 	default:
 		w.Header().Set("Retry-After", "2")
-		writeError(w, http.StatusServiceUnavailable, "busy", "Viewer is busy. Try again in a moment.")
+		writeError(w, http.StatusServiceUnavailable, "busy", "foss.fm is busy. Try again in a moment.")
 		return false
 	}
 }

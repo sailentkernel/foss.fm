@@ -69,7 +69,7 @@ func (a api) serveListenBrainz(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-a.protection.receiverRequests }()
 	default:
 		w.Header().Set("Retry-After", "2")
-		listenBrainzError(w, http.StatusServiceUnavailable, "Viewer is busy.")
+		listenBrainzError(w, http.StatusServiceUnavailable, "foss.fm is busy.")
 		return
 	}
 	token := listenBrainzToken(r)
@@ -137,7 +137,7 @@ func (a api) submitListens(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	case <-timer.C:
 		w.Header().Set("Retry-After", "2")
-		listenBrainzError(w, http.StatusServiceUnavailable, "Viewer is busy.")
+		listenBrainzError(w, http.StatusServiceUnavailable, "foss.fm is busy.")
 		return
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, listenbrainz.MaxPayloadBytes))
@@ -294,7 +294,7 @@ func (a api) rotateListenBrainzToken(w http.ResponseWriter, r *http.Request, _ u
 	}
 	token, err := a.accounts.Store.RotateListenBrainzToken(r.Context(), a.profile.ID, a.now())
 	if errors.Is(err, accounts.ErrListenBrainzToken) {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "Sign in to Viewer to manage your token.")
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "Sign in to foss.fm to manage your token.")
 		return
 	}
 	if err != nil {
@@ -340,7 +340,7 @@ func (a api) createListenBrainzKey(w http.ResponseWriter, r *http.Request, _ url
 	}
 	key, err := a.accounts.Store.CreateListenBrainzKey(r.Context(), a.profile.ID, a.now())
 	if errors.Is(err, accounts.ErrListenBrainzToken) {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "Sign in to Viewer to manage your token.")
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "Sign in to foss.fm to manage your token.")
 		return
 	}
 	if err != nil {
@@ -360,9 +360,9 @@ func (a api) revealListenBrainzKey(w http.ResponseWriter, r *http.Request, query
 	case errors.Is(err, accounts.ErrListenBrainzToken):
 		writeError(w, http.StatusNotFound, "not_found", "The API key was not found.")
 	case errors.Is(err, accounts.ErrLegacyListenBrainzToken):
-		writeError(w, http.StatusConflict, "legacy_key", "This API key was generated before Viewer could reveal it.")
+		writeError(w, http.StatusConflict, "legacy_key", "This API key was generated before key reveal was available.")
 	case err != nil:
-		writeError(w, http.StatusServiceUnavailable, "key_unavailable", "Viewer could not read this API key.")
+		writeError(w, http.StatusServiceUnavailable, "key_unavailable", "foss.fm could not read this API key.")
 	default:
 		writeJSON(w, http.StatusOK, struct {
 			Token string `json:"token"`

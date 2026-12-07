@@ -206,7 +206,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
     return () => window.removeEventListener("hashchange", change);
   }, []);
   useEffect(() => {
-    document.title = `${page === "missing" ? "Page not found" : isLabs && experiment ? labDefinitions[experiment].name : pages[page]} — Viewer`;
+    document.title = `${page === "missing" ? "Page not found" : isLabs && experiment ? labDefinitions[experiment].name : pages[page]} — foss.fm`;
   }, [page, experiment, isLabs]);
   useEffect(() => { keep(preferenceKey + "time-unit", unit); }, [preferenceKey, unit]);
   useEffect(() => {

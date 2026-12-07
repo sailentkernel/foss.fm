@@ -74,7 +74,7 @@ export default function App() {
     updateProfile(next);
   }} />;
   else if (isAdminPage) {
-    if (!profile.is_admin) return <ErrorPage status={403} message="This area is restricted to the Viewer administrator." />;
+    if (!profile.is_admin) return <ErrorPage status={403} message="This area is restricted to the foss.fm administrator." />;
     page = <Suspense fallback={<SessionLoading />}>
       <Admin appearance={appearance} profile={profile} onSignOut={() => updateProfile(null)} />
     </Suspense>;
@@ -108,7 +108,7 @@ function SessionLoading() {
   return <main className="auth-page">
     <section className="auth-card">
       <Brand />
-      <p role="status">Loading Viewer…</p>
+      <p role="status">Loading foss.fm…</p>
     </section>
   </main>;
 }

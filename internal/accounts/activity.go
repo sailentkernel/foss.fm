@@ -37,7 +37,7 @@ func (s *Store) Record(ctx context.Context, event Event, now time.Time) {
 		}
 	}
 	if err != nil {
-		slog.Error("could not save Viewer activity log")
+		slog.Error("could not save foss.fm activity log")
 	}
 }
 

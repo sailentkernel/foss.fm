@@ -13,7 +13,7 @@ import (
 	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
-const historyStorageMessage = "Viewer does not have enough storage for this history write."
+const historyStorageMessage = "foss.fm does not have enough storage for this history write."
 
 func (a api) importHistory(w http.ResponseWriter, r *http.Request, query url.Values) {
 	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))

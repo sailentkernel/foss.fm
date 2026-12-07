@@ -20,7 +20,7 @@ func (a api) artistGenres(w http.ResponseWriter, r *http.Request, _ url.Values) 
 		return
 	}
 	if a.source == nil || a.source.ID != input.SourceID {
-		writeError(w, http.StatusConflict, "source_changed", "Reload Viewer to look up genres for this source.")
+		writeError(w, http.StatusConflict, "source_changed", "Reload foss.fm to look up genres for this source.")
 		return
 	}
 	if strings.TrimSpace(input.Artist) == "" || len(input.Artist) > 1000 {

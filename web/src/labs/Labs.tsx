@@ -84,7 +84,7 @@ function LabGallery({ rows, records, zone, loaded, range, art, wallPreview, wall
                         {records.map(record => <span key={record.key}>{art(record)}</span>)}
                         {Array.from({ length: 6 - records.length }, (_, index) => <span key={index} />)}
                     </div>
-                    <span className="featured-poster-footer">Viewer</span>
+                    <span className="featured-poster-footer">foss.fm</span>
                 </div>
             </a>
         </section>
@@ -183,7 +183,7 @@ function Quilt({ records, range, art, prefs, loaded, quiltOrder, onQuiltOrder }:
                             {showLabels && <span><strong>{record.title}</strong><small>{record.credits.join(" · ")}</small></span>}
                         </a>)}
                     </div>
-                    <footer className="quilt-poster-footer"><span>Viewer</span><span>{selected.length} albums</span></footer>
+                    <footer className="quilt-poster-footer"><span>foss.fm</span><span>{selected.length} albums</span></footer>
                 </div>
               </div>}
         </section>

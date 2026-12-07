@@ -94,7 +94,7 @@ func (a api) lookupArtwork(w http.ResponseWriter, r *http.Request, _ url.Values)
 
 func (a api) checkArtworkSource(w http.ResponseWriter, sourceID string) bool {
 	if a.source == nil || a.source.ID != sourceID {
-		writeError(w, http.StatusConflict, "source_changed", "The listening source has changed. Reload Viewer to edit its artwork.")
+		writeError(w, http.StatusConflict, "source_changed", "The listening source has changed. Reload foss.fm to edit its artwork.")
 		return false
 	}
 	return true

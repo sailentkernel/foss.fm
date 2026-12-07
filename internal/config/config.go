@@ -42,7 +42,7 @@ func load(get func(string) string) (Config, error) {
 		origin, err := url.Parse(value)
 		if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
 			origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || strings.Contains(value, "#") {
-			return Config{}, errors.New("VIEWER_PUBLIC_ORIGIN must be an HTTPS origin without a path, for example https://viewer.example.com")
+			return Config{}, errors.New("VIEWER_PUBLIC_ORIGIN must be an HTTPS origin without a path, for example https://fossfm.example.com")
 		}
 		config.PublicOrigin = origin.String()
 	}

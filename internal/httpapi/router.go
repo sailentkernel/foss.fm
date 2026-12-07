@@ -120,12 +120,12 @@ func (a api) handler(assets http.Handler) http.Handler {
 			securityHeaders(w, a.protection.origin != nil && origin != "")
 			if path != "/api/v1/health" && origin == "" {
 				w.Header().Set("Cache-Control", "no-store")
-				writeError(w, http.StatusForbidden, "forbidden", "Open Viewer from its configured origin.")
+				writeError(w, http.StatusForbidden, "forbidden", "Open foss.fm from its configured origin.")
 				return
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r, origin) {
 				w.Header().Set("Cache-Control", "no-store")
-				writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
+				writeError(w, http.StatusForbidden, "forbidden", "Use foss.fm from its own origin.")
 				return
 			}
 		}
@@ -217,7 +217,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 				setRequestActor(w, profile.Username)
 				target.profile = profile
 				if admin && !profile.IsAdmin {
-					writeError(w, http.StatusForbidden, "admin_required", "This area is restricted to the Viewer administrator.")
+					writeError(w, http.StatusForbidden, "admin_required", "This area is restricted to the foss.fm administrator.")
 					return
 				}
 			}
@@ -279,13 +279,13 @@ func invalidQuery(w http.ResponseWriter, message string) {
 
 func readJSON(w http.ResponseWriter, r *http.Request, size int64, value any) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-		writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
+		writeError(w, http.StatusForbidden, "forbidden", "Use foss.fm from its own origin.")
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		parsed, err := url.Parse(origin)
 		if err != nil || parsed.Host != r.Host {
-			writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
+			writeError(w, http.StatusForbidden, "forbidden", "Use foss.fm from its own origin.")
 			return false
 		}
 	}

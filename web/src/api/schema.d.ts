@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Check the receiver token and return its Viewer username if valid */
+        /** Check the receiver token and return its foss.fm username if valid */
         get: operations["validateListenBrainzToken"];
         put?: never;
         post?: never;
@@ -155,7 +155,7 @@ export interface paths {
         put?: never;
         /**
          * Start a new browser session
-         * @description Accepts local credentials or, when enabled, LDAP credentials. A first LDAP sign-in creates a Viewer account while registration is open.
+         * @description Accepts local credentials or, when enabled, LDAP credentials. A first LDAP sign-in creates a foss.fm account while registration is open.
          */
         post: operations["login"];
         delete?: never;
@@ -1072,7 +1072,7 @@ export interface components {
         /** @description Trimmed credited names in UTF-8 byte order with exact duplicates removed. */
         ArtistCredits: string[];
         Listen: {
-            /** @description Viewer row key, which can change after a source correction. */
+            /** @description foss.fm row key, which can change after a source correction. */
             id: string;
             played_at: components["schemas"]["Instant"];
             title: string;
@@ -1356,7 +1356,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description A Viewer administrator session is required. */
+        /** @description A foss.fm administrator session is required. */
         AdminRequired: {
             headers: {
                 [name: string]: unknown;
@@ -1802,7 +1802,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Viewer could not read the key. */
+            /** @description foss.fm could not read the key. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1858,7 +1858,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The LDAP user needs a new Viewer account and registration is closed. */
+            /** @description The LDAP user needs a new foss.fm account and registration is closed. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1868,7 +1868,7 @@ export interface operations {
                 };
             };
             429: components["responses"]["RateLimit"];
-            /** @description Viewer or its LDAP server is temporarily unavailable. */
+            /** @description foss.fm or its LDAP server is temporarily unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;

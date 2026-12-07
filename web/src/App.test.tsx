@@ -338,7 +338,7 @@ it("defaults to Lifetime, keeps the week chart bounded, and switches to a recent
   expect(screen.getByLabelText("From (inclusive)")).toBeTruthy();
 });
 
-it("keeps Viewer behind sign-in and opens Preferences after registration", async () => {
+it("keeps foss.fm behind sign-in and opens Preferences after registration", async () => {
   let authenticated = false;
   const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
     switch (apiPath(input)) {
@@ -368,7 +368,7 @@ it("keeps Viewer behind sign-in and opens Preferences after registration", async
   });
   vi.stubGlobal("fetch", fetcher);
   render(<App />);
-  await screen.findByRole("heading", { name: "Sign in to Viewer" });
+  await screen.findByRole("heading", { name: "Sign in to foss.fm" });
   expect(fetcher.mock.calls.map(([input]) => apiPath(input))).toEqual(["auth/session"]);
   location.hash = "#register";
   await screen.findByRole("heading", { name: "Create your account" });
@@ -379,7 +379,7 @@ it("keeps Viewer behind sign-in and opens Preferences after registration", async
   fireEvent.click(screen.getByRole("link", { name: "Open Preferences" }));
   fireEvent.click(await screen.findByRole("button", { name: "Account" }));
   fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-  await screen.findByRole("heading", { name: "Sign in to Viewer" });
+  await screen.findByRole("heading", { name: "Sign in to foss.fm" });
   expect(screen.queryByRole("heading", { name: "Preferences" })).toBeNull();
 });
 
@@ -389,7 +389,7 @@ it("shows a not-found page at an unknown URL without loading account data", () =
   vi.stubGlobal("fetch", fetcher);
   render(<App />);
   expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Back to Viewer" }).getAttribute("href")).toBe("/");
+  expect(screen.getByRole("link", { name: "Back to foss.fm" }).getAttribute("href")).toBe("/");
   expect(fetcher).not.toHaveBeenCalled();
 });
 

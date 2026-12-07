@@ -50,7 +50,7 @@ export function NavidromeSettings({ receiverURL }: { receiverURL: string }) {
   return <section className="settings-panel" aria-labelledby="navidrome-heading">
     <h2 id="navidrome-heading">Navidrome</h2>
     <p>Set <code>ND_LISTENBRAINZ_BASEURL</code> on your Navidrome server to the URL below and restart Navidrome.
-      In your Navidrome user settings, enable <strong>Scrobble to ListenBrainz</strong> and paste your Viewer API key.</p>
+      In your Navidrome user settings, enable <strong>Scrobble to ListenBrainz</strong> and paste your foss.fm API key.</p>
     <div className="source-form">
       <label>ListenBrainz base URL
         <input id="navidrome-url" type="url" value={receiverURL} readOnly onFocus={event => event.currentTarget.select()} />
