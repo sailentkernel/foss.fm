@@ -119,6 +119,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 		routes["/api/v1/admin/logs"] = map[string]endpoint{"GET": {"before", api.adminLogs, false}}
 		routes["/api/v1/admin/artwork"] = map[string]endpoint{
 			"GET": {"", api.adminArtwork, false}, "POST": {"", api.backfillArtwork, false},
+			"DELETE": {"", api.pauseArtwork, false},
 		}
 		routes["/api/v1/admin/settings"] = map[string]endpoint{"GET": {"", api.adminSettings, false}, "PUT": {"", api.saveAdminSettings, false}}
 	}
@@ -240,7 +241,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 			v, release, err := a.accounts.Acquire(r.Context(), target.profile.ID)
 			if err != nil {
 				if strings.HasPrefix(path, "/api/v1/artwork/") {
-					artworkUnavailable(w, err)
+					artworkUnavailable(w, "open_history", err)
 					return
 				}
 				if path == "/api/v1/history/import" && errors.Is(err, store.ErrStorageLimit) {

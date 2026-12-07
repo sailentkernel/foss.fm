@@ -35,6 +35,9 @@ type Accounts struct {
 	mu        sync.Mutex
 	cache     map[string]*entry
 	wakeArt   chan struct{}
+	artMu     sync.Mutex
+	artCtx    context.Context
+	cancelArt context.CancelFunc
 }
 
 func OpenAccounts(ctx context.Context, cfg config.Config, runWorkers bool) (*Accounts, error) {
@@ -53,6 +56,7 @@ func OpenAccounts(ctx context.Context, cfg config.Config, runWorkers bool) (*Acc
 	a := &Accounts{Store: db, config: cfg,
 		providers: artwork.NewProviders(), ctx: lifetime, cancel: cancel, cache: make(map[string]*entry),
 		wakeArt: make(chan struct{}, 2)}
+	a.artCtx, a.cancelArt = context.WithCancel(lifetime)
 	if runWorkers {
 		for range cap(a.wakeArt) {
 			a.start(a.scheduleArtwork)
@@ -203,13 +207,39 @@ func (a *Accounts) WakeArtwork() {
 	}
 }
 
+func (a *Accounts) StartArtwork(ctx context.Context, now int64) (accounts.ArtworkBackfill, error) {
+	a.artMu.Lock()
+	defer a.artMu.Unlock()
+	status, err := a.Store.StartArtworkBackfill(ctx, now)
+	if err == nil {
+		if a.artCtx.Err() != nil {
+			a.artCtx, a.cancelArt = context.WithCancel(a.ctx)
+		}
+		a.WakeArtwork()
+	}
+	return status, err
+}
+
+func (a *Accounts) PauseArtwork(ctx context.Context, now int64) (accounts.ArtworkBackfill, error) {
+	a.artMu.Lock()
+	defer a.artMu.Unlock()
+	status, err := a.Store.PauseArtwork(ctx, now)
+	if err == nil {
+		a.cancelArt()
+	}
+	return status, err
+}
+
 func (a *Accounts) scheduleArtwork() {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for a.ctx.Err() == nil {
+		a.artMu.Lock()
+		run := a.artCtx
 		job, err := a.Store.ClaimArtwork(a.ctx, time.Now())
+		a.artMu.Unlock()
 		if err == nil && job.AccountID != "" {
-			a.artworkTurn(job)
+			a.artworkTurn(run, job)
 			continue
 		}
 		select {
@@ -220,14 +250,15 @@ func (a *Accounts) scheduleArtwork() {
 	}
 }
 
-func (a *Accounts) artworkTurn(job accounts.Job) {
-	ctx, cancel := context.WithTimeout(a.ctx, 35*time.Second)
+func (a *Accounts) artworkTurn(run context.Context, job accounts.Job) {
+	ctx, cancel := context.WithTimeout(run, 45*time.Second)
 	defer cancel()
 	var next *int64
 	var db *store.Store
 	var release func()
 	var scanned bool
 	var issue string
+	var waitUntil int64
 	schedule := func(delay time.Duration) {
 		at := time.Now().Add(delay).Unix()
 		next = &at
@@ -256,7 +287,10 @@ func (a *Accounts) artworkTurn(job accounts.Job) {
 		if err := report(finishCtx); err != nil {
 			a.logBackgroundError(finishCtx, job, "report_artwork_progress", err)
 		}
-		if err := a.Store.FinishArtwork(finishCtx, job, next); err != nil {
+		if run.Err() != nil && a.ctx.Err() == nil {
+			schedule(0)
+		}
+		if err := a.Store.FinishArtwork(finishCtx, job, next, waitUntil); err != nil {
 			a.logBackgroundError(finishCtx, job, "finalize_artwork", err)
 		}
 	}()
@@ -295,10 +329,14 @@ func (a *Accounts) artworkTurn(job accounts.Job) {
 	}
 	for range 3 {
 		settings, err := a.Store.Settings(ctx)
-		if err != nil || !settings.OnlineArtwork || settings.BackgroundPaused {
+		if err != nil || !settings.OnlineArtwork || settings.BackgroundPaused || settings.ArtworkPaused {
 			return
 		}
 		worked, err := queue.Step(ctx)
+		var wait *artwork.ProviderWait
+		if errors.As(err, &wait) {
+			continue
+		}
 		if err != nil {
 			fail("artwork", err)
 			return
@@ -307,11 +345,14 @@ func (a *Accounts) artworkTurn(job accounts.Job) {
 			break
 		}
 	}
-	if due, err := db.ArtworkDue(ctx); err == nil {
-		next = due
-		if due != nil && *due <= time.Now().Unix() {
-			schedule(2 * time.Second)
-		}
+	due, hold, reason, err := queue.Schedule(ctx)
+	if err != nil {
+		fail("schedule_artwork", err)
+		return
+	}
+	next, waitUntil = due, hold
+	if reason != "" {
+		issue = "provider " + reason
 	}
 }
 

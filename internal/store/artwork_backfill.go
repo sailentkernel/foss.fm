@@ -26,24 +26,25 @@ func (s *Store) QueueLibraryArtwork(ctx context.Context, scanID, now int64) erro
 		}
 		rows, err := tx.QueryContext(ctx, `
 			WITH selected AS NOT MATERIALIZED (
-				SELECT album, `+albumCreditsSQL+` AS credits, release_mbid, artists_json
+				SELECT album, `+albumCreditsSQL+` AS credits, release_mbid, artists_json, plays
 				FROM `+source+` WHERE first_at >= ? AND first_at < ?
 			)
-			SELECT 'album', album, credits, release_mbid FROM selected
+			SELECT 'album', album, credits, release_mbid, sum(plays) FROM selected
 			WHERE album IS NOT NULL GROUP BY album, credits, release_mbid
 			UNION ALL
-			SELECT 'artist', credit.value, '[]', '' FROM (SELECT DISTINCT artists_json FROM selected)
+			SELECT 'artist', credit.value, '[]', '', sum(plays) FROM (SELECT artists_json, sum(plays) AS plays FROM selected GROUP BY artists_json)
 			CROSS JOIN json_each(artists_json) AS credit WHERE credit.type = 'text'
 			GROUP BY credit.value`, bounds.Start, bounds.End)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		seen := make(map[string]struct{})
+		seen := make(map[string]int)
 		subjects := make([]ArtworkSubject, 0)
 		for rows.Next() {
 			var kind, name, encoded, release string
-			if err := rows.Scan(&kind, &name, &encoded, &release); err != nil {
+			var plays int64
+			if err := rows.Scan(&kind, &name, &encoded, &release, &plays); err != nil {
 				return err
 			}
 			var credits []string
@@ -54,8 +55,11 @@ func (s *Store) QueueLibraryArtwork(ctx context.Context, scanID, now int64) erro
 				continue
 			}
 			subject := artworkSubject(kind, name, credits, release, true)
-			if _, exists := seen[subject.Key]; !exists {
-				seen[subject.Key] = struct{}{}
+			if index, exists := seen[subject.Key]; exists {
+				subjects[index].Priority += plays
+			} else {
+				seen[subject.Key] = len(subjects)
+				subject.Priority = plays
 				subjects = append(subjects, subject)
 			}
 		}
@@ -64,15 +68,16 @@ func (s *Store) QueueLibraryArtwork(ctx context.Context, scanID, now int64) erro
 		}
 		for batch := range slices.Chunk(subjects, 256) {
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt, scan_id)
-				SELECT value->>'Key', value->>'Kind', value->>'Name', value->'Credits', value->>'MBID', 1, 'pending', ?, ?
+				INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt, scan_id, priority)
+				SELECT value->>'Key', value->>'Kind', value->>'Name', value->'Credits', value->>'MBID', 1, 'pending', ?, ?, value->>'Priority'
 				FROM json_each(?) WHERE true
 				ON CONFLICT (key) DO UPDATE SET eligible = 1, scan_id = excluded.scan_id,
-					credits_json = CASE WHEN artwork.state = 'missing' THEN excluded.credits_json ELSE artwork.credits_json END,
-					state = CASE WHEN artwork.state = 'missing' THEN 'pending' ELSE artwork.state END,
-					next_attempt = CASE WHEN artwork.state = 'missing' THEN excluded.next_attempt ELSE artwork.next_attempt END
+					priority = max(artwork.priority, excluded.priority),
+					credits_json = CASE WHEN artwork.state = 'missing' AND artwork.scan_id <> excluded.scan_id THEN excluded.credits_json ELSE artwork.credits_json END,
+					state = CASE WHEN artwork.state = 'missing' AND artwork.scan_id <> excluded.scan_id THEN 'pending' ELSE artwork.state END,
+					next_attempt = CASE WHEN artwork.state = 'missing' AND artwork.scan_id <> excluded.scan_id THEN excluded.next_attempt ELSE artwork.next_attempt END
 				WHERE artwork.mode = 'auto' AND artwork.image IS NULL
-					AND artwork.state IN ('missing', 'pending', 'retrying') AND artwork.scan_id <> excluded.scan_id`,
+					AND (artwork.scan_id <> excluded.scan_id OR (artwork.state IN ('pending', 'retrying') AND artwork.priority < excluded.priority))`,
 				now, scanID, string(jsonTuple(batch))); err != nil {
 				return err
 			}

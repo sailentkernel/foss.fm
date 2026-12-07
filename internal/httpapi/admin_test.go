@@ -48,6 +48,7 @@ func TestAdminModerationAndSettings(t *testing.T) {
 	}
 	accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, nil, nil, 401)
 	accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, member, nil, 403)
+	accountRequest(t, h, "DELETE", "/admin/artwork", nil, member, nil, 403)
 	accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, admin, nil, 409)
 	settings := map[string]bool{"registration_open": false, "background_paused": true, "online_artwork": true}
 	accountRequest(t, h, "PUT", "/admin/settings", settings, member, nil, 403)
@@ -79,6 +80,14 @@ func TestAdminModerationAndSettings(t *testing.T) {
 	}
 	if job, err := app.Store.ClaimArtwork(t.Context(), now); err != nil || job.AccountID != "" {
 		t.Fatalf("bulk scan bypassed the background pause: %+v, %v", job, err)
+	}
+	stopped := decode[accounts.ArtworkBackfill](t, accountRequest(t, h, "DELETE", "/admin/artwork", nil, admin, nil, 200))
+	if !stopped.Paused || stopped.LibrariesToScan != 2 {
+		t.Fatalf("stopping the fetch did not preserve the pending libraries: %+v", stopped)
+	}
+	resumed := decode[accounts.ArtworkBackfill](t, accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, admin, nil, 202))
+	if resumed.Paused || resumed.ScanID != stopped.ScanID || resumed.LibrariesToScan != 2 {
+		t.Fatalf("resuming the fetch changed the scan: %+v", resumed)
 	}
 	fresh := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentialsFor("listener"), nil, nil, 200))
 	if saved := decode[settingsResponse](t, accountRequest(t, h, "PUT", "/settings",

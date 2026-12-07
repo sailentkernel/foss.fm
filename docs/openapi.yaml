@@ -731,7 +731,7 @@ paths:
           $ref: '#/components/responses/AdminRequired'
     post:
       operationId: startArtworkBackfill
-      summary: Queue missing album covers and artist photos for all active accounts
+      summary: Queue missing artwork or resume an interrupted artwork fetch
       description: The existing background workers discover eligible items from saved history. Local images, hidden artwork, cached images and provider retry delays are preserved.
       requestBody:
         required: true
@@ -753,6 +753,21 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
+    delete:
+      operationId: pauseArtworkBackfill
+      summary: Stop fetching artwork and keep the queue for resuming later
+      responses:
+        '200':
+          description: The artwork queue is paused.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ArtworkBackfill'}
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '403':
+          $ref: '#/components/responses/AdminRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
   /api/v1/admin/settings:
     get:
       operationId: getServerSettings
@@ -2093,13 +2108,15 @@ components:
     ArtworkBackfill:
       type: object
       additionalProperties: false
-      required: [scan_id, libraries_to_scan, due_libraries, failed_libraries, issue, total, ready, missing, pending, retrying, skipped]
+      required: [scan_id, paused, libraries_to_scan, due_libraries, failed_libraries, issue, provider_issue, total, ready, missing, pending, retrying, skipped]
       properties:
         scan_id: {type: integer, minimum: 0, description: Zero before the first scan.}
+        paused: {type: boolean, description: Artwork fetching is stopped until resumed by an administrator.}
         libraries_to_scan: {type: integer, minimum: 0}
         due_libraries: {type: integer, minimum: 0}
         failed_libraries: {type: integer, minimum: 0}
         issue: {type: string, enum: ['', storage_limit, store_busy, store_unavailable]}
+        provider_issue: {type: string, description: Artwork provider and reason for a temporary queue delay.}
         total: {type: integer, minimum: 0, description: Unique artwork items enrolled in the scan.}
         ready: {type: integer, minimum: 0}
         missing: {type: integer, minimum: 0}

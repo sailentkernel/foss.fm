@@ -5,15 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sailentkernel/navidrome-viewer/internal/store"
@@ -33,9 +36,13 @@ var (
 	errThumbnail   = errors.New("artwork thumbnail is missing or too large")
 )
 
-type providerError struct{ retryAfter time.Duration }
+type ProviderWait struct {
+	Host, Reason  string
+	Until         time.Time
+	alreadyPaused bool
+}
 
-func (*providerError) Error() string { return "artwork provider temporarily unavailable" }
+func (e *ProviderWait) Error() string { return e.Host + " " + e.Reason }
 
 type artistMatch struct {
 	id    string
@@ -47,13 +54,15 @@ type artistMatch struct {
 type requestGate struct {
 	slot     chan struct{}
 	next     time.Time
-	cooldown time.Time
+	cooldown atomic.Pointer[ProviderWait]
 }
 
-func (g *requestGate) throttle(header string) error {
+func (g *requestGate) throttle(host, reason, header string) error {
 	delay := max(time.Minute, retryAfter(header))
-	g.cooldown = time.Now().Add(delay)
-	return &providerError{retryAfter: delay}
+	wait := ProviderWait{Host: host, Reason: reason, Until: time.Now().Add(delay)}
+	g.cooldown.Store(&wait)
+	slog.Warn("artwork provider paused", "host", host, "reason", reason, "retry_at", wait.Until)
+	return &wait
 }
 
 type Providers struct {
@@ -100,6 +109,23 @@ func (p *Providers) gateForHost(host string) *requestGate {
 	}
 }
 
+func (p *Providers) artworkWaits() (album, artist *ProviderWait) {
+	now := time.Now()
+	music := p.music.cooldown.Load()
+	if music != nil && music.Until.After(now) {
+		return music, music
+	}
+	album = p.archive.cooldown.Load()
+	if album != nil && !album.Until.After(now) {
+		album = nil
+	}
+	artist = p.wikimedia.cooldown.Load()
+	if artist != nil && !artist.Until.After(now) {
+		artist = nil
+	}
+	return album, artist
+}
+
 func artworkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) > 5 || req.URL.User != nil || req.URL.Port() != "" {
 		return http.ErrUseLastResponse
@@ -110,9 +136,8 @@ func artworkRedirect(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme == "http" {
 			req.URL.Scheme = "https"
 		}
-	} else if original != destination || original == "musicbrainz.org" {
-		// A MusicBrainz lookup that redirects away from the given ID cannot
-		// verify that exact ID. Keep the rate limit at one call per lookup.
+	} else if original != destination {
+		// Callers still verify the returned IDs after any same-host redirect.
 		return http.ErrUseLastResponse
 	}
 	if req.URL.Scheme != "https" || !allowedMediaPath(req.URL) {
@@ -165,8 +190,10 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if delay := time.Until(gate.cooldown); delay > 0 {
-		return nil, &providerError{retryAfter: delay}
+	if cooldown := gate.cooldown.Load(); cooldown != nil && time.Now().Before(cooldown.Until) {
+		wait := *cooldown
+		wait.alreadyPaused = true
+		return nil, &wait
 	}
 	if !pause(ctx, time.Until(gate.next)) {
 		return nil, ctx.Err()
@@ -182,12 +209,22 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	}
 	resp, err := p.http.Do(req)
 	if err != nil {
-		return nil, errUnavailable
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		reason := "connection failed"
+		if errors.Is(err, context.DeadlineExceeded) {
+			reason = "request timed out"
+		}
+		return nil, gate.throttle(host, reason, "")
 	}
 	defer resp.Body.Close()
 	retry := resp.Header.Get("Retry-After")
-	if resp.StatusCode >= 400 && retry != "" {
-		return nil, gate.throttle(retry)
+	reason := fmt.Sprintf("HTTP %d", resp.StatusCode)
+	if resp.StatusCode >= 400 && retry != "" || resp.StatusCode == http.StatusTooManyRequests ||
+		resp.StatusCode >= http.StatusBadGateway && resp.StatusCode <= http.StatusGatewayTimeout ||
+		resp.StatusCode == http.StatusForbidden && (host == "musicbrainz.org" || actionAPI) {
+		return nil, gate.throttle(host, reason, retry)
 	}
 	switch resp.StatusCode {
 	case http.StatusNotFound, http.StatusGone:
@@ -195,8 +232,6 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 			return nil, errThumbnail
 		}
 		return nil, nil
-	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-		return nil, gate.throttle(retry)
 	case http.StatusOK:
 	default:
 		return nil, errUnavailable
@@ -215,7 +250,7 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 		if json.Unmarshal(data, &envelope) == nil {
 			switch envelope.Error.Code {
 			case "maxlag", "ratelimited":
-				return nil, gate.throttle(retry)
+				return nil, gate.throttle(host, envelope.Error.Code, retry)
 			case "":
 			default:
 				return nil, errUnavailable

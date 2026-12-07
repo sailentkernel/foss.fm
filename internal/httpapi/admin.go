@@ -183,7 +183,7 @@ func (a api) backfillArtwork(w http.ResponseWriter, r *http.Request, _ url.Value
 	if !readJSON(w, r, 1024, &input) {
 		return
 	}
-	status, err := a.accounts.Store.StartArtworkBackfill(r.Context(), a.now().Unix())
+	status, err := a.accounts.StartArtwork(r.Context(), a.now().Unix())
 	if errors.Is(err, accounts.ErrArtworkDisabled) {
 		writeError(w, http.StatusConflict, "artwork_disabled", "Enable online artwork in Server settings first.")
 		return
@@ -192,6 +192,14 @@ func (a api) backfillArtwork(w http.ResponseWriter, r *http.Request, _ url.Value
 		unavailable(w)
 		return
 	}
-	a.accounts.WakeArtwork()
 	writeJSON(w, http.StatusAccepted, status)
+}
+
+func (a api) pauseArtwork(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	status, err := a.accounts.PauseArtwork(r.Context(), a.now().Unix())
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }

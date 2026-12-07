@@ -14,6 +14,8 @@ import (
 
 var mbid = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$`)
 
+const visibleArtworkPriority int64 = 1 << 60
+
 func ValidMBID(value string) bool { return mbid.MatchString(value) }
 
 func ArtworkName(value string) string {
@@ -25,6 +27,7 @@ type ArtworkSubject struct {
 	Credits         []string
 	MBID            string
 	Eligible        bool
+	Priority        int64
 }
 
 func artworkSubject(kind, name string, credits []string, id string, eligible bool) ArtworkSubject {
@@ -43,7 +46,7 @@ func artworkSubject(kind, name string, credits []string, id string, eligible boo
 
 type Artwork struct {
 	Key, Mode, State, Credit, License, LicenseURL, SourceURL, PinnedMBID string
-	Revision                                                             int64
+	Revision, Priority                                                   int64
 	HasImage, Eligible                                                   bool
 	NextAttempt                                                          *int64
 }
@@ -95,7 +98,12 @@ func (s *Store) LookupArtwork(ctx context.Context, albumIDs, artistNames []strin
 	for key, subject := range unique {
 		item, exists := items[key]
 		dormant := queue && item.Mode == "auto" && item.PinnedMBID == "" && item.State == "missing" && item.NextAttempt == nil
-		if !exists || subject.Eligible && (!item.Eligible || dormant) {
+		visible := queue && item.Mode == "auto" && !item.HasImage && item.Priority < visibleArtworkPriority &&
+			(item.State == "pending" || item.State == "retrying")
+		if !exists || subject.Eligible && (!item.Eligible || dormant || visible) {
+			if queue {
+				subject.Priority = visibleArtworkPriority
+			}
 			subjects = append(subjects, subject)
 		}
 	}
@@ -103,16 +111,18 @@ func (s *Store) LookupArtwork(ctx context.Context, albumIDs, artistNames []strin
 		var updated map[string]Artwork
 		batch.QueueError = s.write(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `
-				INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt)
+				INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt, priority)
 				SELECT value->>'Key', value->>'Kind', value->>'Name', value->'Credits', value->>'MBID', value->>'Eligible',
 					CASE WHEN value->>'Eligible' AND ?1 IS NOT NULL THEN 'pending' ELSE 'missing' END,
-					CASE WHEN value->>'Eligible' THEN ?1 END
+					CASE WHEN value->>'Eligible' THEN ?1 END, value->>'Priority'
 				FROM json_each(?2) WHERE true
 				ON CONFLICT(key) DO UPDATE SET eligible = 1, credits_json = excluded.credits_json,
-					state = CASE WHEN mode = 'auto' AND pinned_mbid = '' THEN excluded.state ELSE state END,
-					next_attempt = CASE WHEN mode = 'auto' AND pinned_mbid = '' THEN excluded.next_attempt ELSE next_attempt END
+					priority = max(artwork.priority, excluded.priority),
+					state = CASE WHEN mode = 'auto' AND pinned_mbid = '' AND artwork.state = 'missing' THEN excluded.state ELSE state END,
+					next_attempt = CASE WHEN mode = 'auto' AND pinned_mbid = '' AND artwork.state = 'missing' THEN excluded.next_attempt ELSE next_attempt END
 				WHERE excluded.eligible = 1 AND (artwork.eligible = 0 OR (?1 IS NOT NULL AND artwork.mode = 'auto'
-					AND artwork.pinned_mbid = '' AND artwork.state = 'missing' AND artwork.next_attempt IS NULL))`, due, string(jsonTuple(subjects)))
+					AND ((artwork.pinned_mbid = '' AND artwork.state = 'missing' AND artwork.next_attempt IS NULL)
+					OR (artwork.state IN ('pending', 'retrying') AND artwork.priority < excluded.priority))))`, due, string(jsonTuple(subjects)))
 			if err != nil {
 				return err
 			}
@@ -199,7 +209,7 @@ func artworkSubjects(ctx context.Context, tx *sql.Tx, albumIDs, artistNames []st
 
 func readArtwork(ctx context.Context, tx *sql.Tx, keys []string) (map[string]Artwork, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT key, mode, state, credit, license, license_url, source_url, pinned_mbid, revision, image IS NOT NULL, eligible, next_attempt
+		SELECT key, mode, state, credit, license, license_url, source_url, pinned_mbid, revision, priority, image IS NOT NULL, eligible, next_attempt
 		FROM artwork WHERE key IN (SELECT value FROM json_each(?))`, string(jsonTuple(keys)))
 	if err != nil {
 		return nil, err
@@ -209,7 +219,7 @@ func readArtwork(ctx context.Context, tx *sql.Tx, keys []string) (map[string]Art
 	for rows.Next() {
 		var item Artwork
 		if err := rows.Scan(&item.Key, &item.Mode, &item.State, &item.Credit, &item.License, &item.LicenseURL, &item.SourceURL,
-			&item.PinnedMBID, &item.Revision, &item.HasImage, &item.Eligible, &item.NextAttempt); err != nil {
+			&item.PinnedMBID, &item.Revision, &item.Priority, &item.HasImage, &item.Eligible, &item.NextAttempt); err != nil {
 			return nil, err
 		}
 		items[item.Key] = item
@@ -217,11 +227,11 @@ func readArtwork(ctx context.Context, tx *sql.Tx, keys []string) (map[string]Art
 	return items, rows.Err()
 }
 
-func (s *Store) ArtworkDue(ctx context.Context) (*int64, error) {
+func (s *Store) ArtworkDue(ctx context.Context, kind string) (*int64, error) {
 	var due *int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT (SELECT next_attempt FROM artwork WHERE mode = 'auto' AND next_attempt IS NOT NULL
-			ORDER BY next_attempt, key LIMIT 1)`).Scan(&due)
+			AND (? = '' OR kind = ?) ORDER BY next_attempt, key LIMIT 1)`, kind, kind).Scan(&due)
 	return due, err
 }
 
@@ -231,12 +241,13 @@ type ArtworkJob struct {
 	Revision int64
 }
 
-func (s *Store) NextArtwork(ctx context.Context, now int64) (*ArtworkJob, error) {
+func (s *Store) NextArtwork(ctx context.Context, now int64, kind string) (*ArtworkJob, error) {
 	var job ArtworkJob
 	var credits string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT key, kind, name, credits_json, coalesce(nullif(pinned_mbid, ''), source_mbid), failures, revision
-		FROM artwork WHERE mode = 'auto' AND next_attempt <= ? ORDER BY next_attempt, key LIMIT 1`, now).
+		FROM artwork WHERE mode = 'auto' AND next_attempt <= ? AND (? = '' OR kind = ?)
+		ORDER BY priority DESC, next_attempt, key LIMIT 1`, now, kind, kind).
 		Scan(&job.Key, &job.Kind, &job.Name, &credits, &job.MBID, &job.Failures, &job.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
