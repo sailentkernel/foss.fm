@@ -412,6 +412,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/artwork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read background artwork scan and lookup status */
+        get: operations["getAdminArtwork"];
+        put?: never;
+        /**
+         * Queue missing album covers and artist photos for all active accounts
+         * @description The existing background workers discover eligible items from saved history. Local images, hidden artwork, cached images and provider retry delays are preserved.
+         */
+        post: operations["startArtworkBackfill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/settings": {
         parameters: {
             query?: never;
@@ -1052,6 +1073,12 @@ export interface components {
         AdminLogsPage: {
             items: components["schemas"]["AdminLog"][];
             next_cursor: string | null;
+        };
+        ArtworkBackfill: {
+            /** @description Active libraries waiting to be scanned or currently being scanned. */
+            libraries_to_scan: number;
+            /** @description Active libraries with artwork lookups due now or in the next two seconds after their scan. */
+            due_libraries: number;
         };
         ServerSettings: {
             registration_open: boolean;
@@ -2487,6 +2514,63 @@ export interface operations {
             401: components["responses"]["SignInRequired"];
             403: components["responses"]["AdminRequired"];
             503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    getAdminArtwork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Number of active libraries with artwork work to do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkBackfill"];
+                };
+            };
+            401: components["responses"]["SignInRequired"];
+            403: components["responses"]["AdminRequired"];
+        };
+    };
+    startArtworkBackfill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The artwork scan is queued or already in progress. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkBackfill"];
+                };
+            };
+            401: components["responses"]["SignInRequired"];
+            403: components["responses"]["AdminRequired"];
+            /** @description Online artwork is disabled. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getServerSettings: {

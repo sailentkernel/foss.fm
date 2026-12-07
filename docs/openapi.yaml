@@ -715,6 +715,44 @@ paths:
           $ref: '#/components/responses/AdminRequired'
         '503':
           $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/admin/artwork:
+    get:
+      operationId: getAdminArtwork
+      summary: Read background artwork scan and lookup status
+      responses:
+        '200':
+          description: Number of active libraries with artwork work to do.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ArtworkBackfill'}
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '403':
+          $ref: '#/components/responses/AdminRequired'
+    post:
+      operationId: startArtworkBackfill
+      summary: Queue missing album covers and artist photos for all active accounts
+      description: The existing background workers discover eligible items from saved history. Local images, hidden artwork, cached images and provider retry delays are preserved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '202':
+          description: The artwork scan is queued or already in progress.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ArtworkBackfill'}
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '403':
+          $ref: '#/components/responses/AdminRequired'
+        '409':
+          description: Online artwork is disabled.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /api/v1/admin/settings:
     get:
       operationId: getServerSettings
@@ -2032,6 +2070,19 @@ components:
           type: array
           items: {$ref: '#/components/schemas/AdminLog'}
         next_cursor: {type: string, nullable: true}
+    ArtworkBackfill:
+      type: object
+      additionalProperties: false
+      required: [libraries_to_scan, due_libraries]
+      properties:
+        libraries_to_scan:
+          type: integer
+          minimum: 0
+          description: Active libraries waiting to be scanned or currently being scanned.
+        due_libraries:
+          type: integer
+          minimum: 0
+          description: Active libraries with artwork lookups due now or in the next two seconds after their scan.
     ServerSettings:
       type: object
       additionalProperties: false

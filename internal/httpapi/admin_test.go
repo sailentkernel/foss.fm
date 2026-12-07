@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
 )
 
 func TestActivityLogSamplesAnonymousRequestErrors(t *testing.T) {
@@ -40,19 +42,22 @@ func TestAdminModerationAndSettings(t *testing.T) {
 	member := cookieFrom(t, accountRequest(t, h, "POST", "/auth/register", credentialsFor("listener"), nil, nil, 201))
 	admin := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentialsFor("operator"), nil, nil, 200))
 
-	for _, path := range []string{"/admin/accounts", "/admin/settings", "/admin/logs"} {
+	for _, path := range []string{"/admin/accounts", "/admin/settings", "/admin/logs", "/admin/artwork"} {
 		accountRequest(t, h, "GET", path, nil, nil, nil, 401)
 		accountRequest(t, h, "GET", path, nil, member, nil, 403)
 	}
+	accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, nil, nil, 401)
+	accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, member, nil, 403)
+	accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, admin, nil, 409)
 	settings := map[string]bool{"registration_open": false, "background_paused": true, "online_artwork": true}
 	accountRequest(t, h, "PUT", "/admin/settings", settings, member, nil, 403)
 	accountRequest(t, h, "PUT", "/admin/settings", settings, admin, func(r *http.Request) {
 		r.Header.Set("Origin", "https://elsewhere.example")
 	}, 403)
 
-	accounts := accountRequest(t, h, "GET", "/admin/accounts?prefix=list", nil, admin, nil, 200).Body.String()
-	if !strings.Contains(accounts, `"username":"listener"`) || strings.Contains(accounts, "operator") {
-		t.Fatalf("account prefix results: %s", accounts)
+	listeners := accountRequest(t, h, "GET", "/admin/accounts?prefix=list", nil, admin, nil, 200).Body.String()
+	if !strings.Contains(listeners, `"username":"listener"`) || strings.Contains(listeners, "operator") {
+		t.Fatalf("account prefix results: %s", listeners)
 	}
 	ban := map[string]any{"username": "listener", "banned": true}
 	accountRequest(t, h, "PUT", "/admin/accounts", ban, member, nil, 403)
@@ -66,6 +71,15 @@ func TestAdminModerationAndSettings(t *testing.T) {
 	accountRequest(t, h, "POST", "/auth/login", credentialsFor("listener"), nil, nil, 200)
 
 	accountRequest(t, h, "PUT", "/admin/settings", settings, admin, nil, 200)
+	for range 2 {
+		progress := decode[accounts.ArtworkBackfill](t, accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, admin, nil, 202))
+		if progress.LibrariesToScan != 2 {
+			t.Fatalf("expected one scan per active library: %+v", progress)
+		}
+	}
+	if job, err := app.Store.ClaimArtwork(t.Context(), now); err != nil || job.AccountID != "" {
+		t.Fatalf("bulk scan bypassed the background pause: %+v, %v", job, err)
+	}
 	fresh := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentialsFor("listener"), nil, nil, 200))
 	if saved := decode[settingsResponse](t, accountRequest(t, h, "PUT", "/settings",
 		map[string]any{"timezone": "Europe/Helsinki", "online_artwork": false}, fresh, nil, 200)); !saved.OnlineArtwork {

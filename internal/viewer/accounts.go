@@ -10,6 +10,7 @@ import (
 	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
 	"github.com/sailentkernel/navidrome-viewer/internal/artwork"
 	"github.com/sailentkernel/navidrome-viewer/internal/config"
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 const maxOpenViewers = 32
@@ -246,6 +247,19 @@ func (a *Accounts) artworkTurn(job accounts.Job) {
 	queue, db := source.Artwork, source.DB
 	unpin()
 	schedule(30 * time.Second)
+	if job.Scan {
+		if err := db.QueueLibraryArtwork(ctx, time.Now().Unix()); err != nil {
+			a.logBackgroundError(ctx, job, "scan_artwork")
+			if errors.Is(err, store.ErrStorageLimit) {
+				schedule(30 * time.Minute)
+			}
+			return
+		}
+		if err := a.Store.FinishArtworkScan(ctx, job); err != nil {
+			a.logBackgroundError(ctx, job, "finalize_artwork_scan")
+			return
+		}
+	}
 	for range 3 {
 		settings, err := a.Store.Settings(ctx)
 		if err != nil || !settings.OnlineArtwork || settings.BackgroundPaused {
@@ -254,6 +268,9 @@ func (a *Accounts) artworkTurn(job accounts.Job) {
 		worked, err := queue.Step(ctx)
 		if err != nil {
 			a.logBackgroundError(ctx, job, "artwork")
+			if errors.Is(err, store.ErrStorageLimit) {
+				schedule(30 * time.Minute)
+			}
 			return
 		}
 		if !worked {

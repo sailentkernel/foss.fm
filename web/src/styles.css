@@ -576,7 +576,8 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
   gap: 16px 24px;
   margin-bottom: 18px;
 }
-.admin-section-heading h2 { font-size: 20px; font-weight: 600; }
+.admin-section-heading :is(h2, h3) { font-size: 20px; font-weight: 600; }
+.admin-page [aria-labelledby="admin-artwork"] { margin-top: 28px; }
 .admin-section-heading p, .admin-feedback, .admin-dialog > p {
   margin-top: 6px;
   color: var(--muted);

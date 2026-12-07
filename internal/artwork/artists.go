@@ -187,7 +187,7 @@ func (p *Providers) wikidataImage(ctx context.Context, entity, id string) (strin
 		}
 	}
 	ok, err := p.getJSON(ctx, wikidataAPI, url.Values{
-		"action": {"wbgetentities"}, "ids": {entity}, "props": {"claims"}, "format": {"json"},
+		"action": {"wbgetentities"}, "ids": {entity}, "props": {"claims"}, "format": {"json"}, "maxlag": {"5"},
 	}, &response)
 	if err != nil || !ok {
 		return "", err
@@ -215,7 +215,7 @@ func (p *Providers) commonsImage(ctx context.Context, filename string) (store.Ar
 	ok, err := p.getJSON(ctx, commonsAPI, url.Values{
 		"action": {"query"}, "titles": {"File:" + filename}, "prop": {"imageinfo"}, "iiprop": {"url|extmetadata"},
 		"iiurlwidth": {"500"}, "iiextmetadatafilter": {"Artist|Attribution|LicenseShortName|LicenseUrl"},
-		"format": {"json"}, "formatversion": {"2"},
+		"format": {"json"}, "formatversion": {"2"}, "maxlag": {"5"},
 	}, &response)
 	if err != nil || !ok || len(response.Query.Pages) != 1 || len(response.Query.Pages[0].ImageInfo) != 1 {
 		return store.ArtworkResult{}, err

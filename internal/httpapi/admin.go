@@ -168,3 +168,30 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 	}
 	writeJSON(w, http.StatusOK, settings)
 }
+
+func (a api) adminArtwork(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	status, err := a.accounts.Store.ArtworkBackfill(r.Context(), a.now().Unix())
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (a api) backfillArtwork(w http.ResponseWriter, r *http.Request, _ url.Values) {
+	var input struct{}
+	if !readJSON(w, r, 1024, &input) {
+		return
+	}
+	status, err := a.accounts.Store.StartArtworkBackfill(r.Context(), a.now().Unix())
+	if errors.Is(err, accounts.ErrArtworkDisabled) {
+		writeError(w, http.StatusConflict, "artwork_disabled", "Enable online artwork in Server settings first.")
+		return
+	}
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	a.accounts.WakeArtwork()
+	writeJSON(w, http.StatusAccepted, status)
+}
