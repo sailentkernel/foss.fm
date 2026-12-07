@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
 
 const adminPassphrase = "synthetic administrator passphrase"
@@ -148,14 +150,15 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 	if err != nil || job.AccountID != p.ID || !job.Scan {
 		t.Fatalf("bulk discovery did not use the artwork worker: %+v, %v", job, err)
 	}
-	if err := s.FinishArtworkScan(ctx, job); err != nil {
+	progress := store.ArtworkProgress{Total: 7, Ready: 4, Missing: 2, Retrying: 1}
+	if err := s.SaveArtworkProgress(ctx, job, &progress, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.FinishArtwork(ctx, job, nil); err != nil {
 		t.Fatal(err)
 	}
 	status, err = s.ArtworkBackfill(ctx, now.Unix())
-	if err != nil || status != (ArtworkBackfill{}) {
+	if err != nil || status.LibrariesToScan != 0 || status.DueLibraries != 0 || status.ScanID != job.ScanID || status.ArtworkProgress != progress {
 		t.Fatalf("scan did not finish: %+v, %v", status, err)
 	}
 }

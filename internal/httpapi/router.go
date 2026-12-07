@@ -239,6 +239,10 @@ func (a api) handler(assets http.Handler) http.Handler {
 		if target.profile.ID != "" && !admin && !profiles && !strings.HasPrefix(path, "/api/v1/auth/") && !strings.HasPrefix(path, "/api/v1/listenbrainz/") {
 			v, release, err := a.accounts.Acquire(r.Context(), target.profile.ID)
 			if err != nil {
+				if strings.HasPrefix(path, "/api/v1/artwork/") {
+					artworkUnavailable(w, err)
+					return
+				}
 				if path == "/api/v1/history/import" && errors.Is(err, store.ErrStorageLimit) {
 					writeError(w, http.StatusInsufficientStorage, "storage_limit", historyStorageMessage)
 					return

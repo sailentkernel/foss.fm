@@ -56,6 +56,9 @@ var artworkSchema string
 //go:embed 010_artwork_backfill.sql
 var artworkBackfillSchema string
 
+//go:embed 011_artwork_progress.sql
+var artworkProgressSchema string
+
 const SessionLifetime = 30 * 24 * time.Hour
 const passwordIterations = 600_000
 
@@ -183,10 +186,15 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, artworkBackfillSchema); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 10"); err != nil {
+		fallthrough
+	case 10:
+		if _, err := tx.ExecContext(ctx, artworkProgressSchema); err != nil {
 			return err
 		}
-	case 10:
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 11"); err != nil {
+			return err
+		}
+	case 11:
 	default:
 		return fmt.Errorf("unsupported account schema version %d", version)
 	}

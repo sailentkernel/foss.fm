@@ -224,39 +224,72 @@ func (a *Accounts) artworkTurn(job accounts.Job) {
 	ctx, cancel := context.WithTimeout(a.ctx, 35*time.Second)
 	defer cancel()
 	var next *int64
+	var db *store.Store
+	var release func()
+	var scanned bool
+	var issue string
 	schedule := func(delay time.Duration) {
 		at := time.Now().Add(delay).Unix()
 		next = &at
 	}
+	report := func(reportCtx context.Context) error {
+		if job.ScanID == 0 {
+			return nil
+		}
+		var counts *store.ArtworkProgress
+		if db != nil && (scanned || !job.Scan) {
+			progress, err := db.ArtworkProgress(reportCtx, job.ScanID)
+			if err != nil {
+				issue = store.StorageFailure(err)
+			} else {
+				counts = &progress
+			}
+		}
+		return a.Store.SaveArtworkProgress(reportCtx, job, counts, scanned, issue)
+	}
 	defer func() {
+		if release != nil {
+			defer release()
+		}
 		finishCtx, stop := context.WithTimeout(context.WithoutCancel(a.ctx), 5*time.Second)
 		defer stop()
+		if err := report(finishCtx); err != nil {
+			a.logBackgroundError(finishCtx, job, "report_artwork_progress", err)
+		}
 		if err := a.Store.FinishArtwork(finishCtx, job, next); err != nil {
-			a.Store.Record(finishCtx, accounts.Event{Event: "background_error", Detail: "finalize_artwork"}, time.Now())
+			a.logBackgroundError(finishCtx, job, "finalize_artwork", err)
 		}
 	}()
+	fail := func(operation string, err error) {
+		if ctx.Err() != nil {
+			return
+		}
+		issue = store.StorageFailure(err)
+		a.logBackgroundError(ctx, job, operation, err)
+		if issue == "storage_limit" {
+			schedule(30 * time.Minute)
+		}
+	}
 
+	schedule(time.Minute)
 	v, release, err := a.Acquire(ctx, job.AccountID)
 	if err != nil {
-		a.logBackgroundError(ctx, job, "open_history")
-		schedule(time.Minute)
+		fail("open_history", err)
 		return
 	}
-	defer release()
 	source, unpin := v.Active()
-	queue, db := source.Artwork, source.DB
+	queue := source.Artwork
+	db = source.DB
 	unpin()
 	schedule(30 * time.Second)
 	if job.Scan {
-		if err := db.QueueLibraryArtwork(ctx, time.Now().Unix()); err != nil {
-			a.logBackgroundError(ctx, job, "scan_artwork")
-			if errors.Is(err, store.ErrStorageLimit) {
-				schedule(30 * time.Minute)
-			}
+		if err := db.QueueLibraryArtwork(ctx, job.ScanID, time.Now().Unix()); err != nil {
+			fail("scan_artwork", err)
 			return
 		}
-		if err := a.Store.FinishArtworkScan(ctx, job); err != nil {
-			a.logBackgroundError(ctx, job, "finalize_artwork_scan")
+		scanned = true
+		if err := report(ctx); err != nil {
+			fail("report_artwork_progress", err)
 			return
 		}
 	}
@@ -267,10 +300,7 @@ func (a *Accounts) artworkTurn(job accounts.Job) {
 		}
 		worked, err := queue.Step(ctx)
 		if err != nil {
-			a.logBackgroundError(ctx, job, "artwork")
-			if errors.Is(err, store.ErrStorageLimit) {
-				schedule(30 * time.Minute)
-			}
+			fail("artwork", err)
 			return
 		}
 		if !worked {
@@ -285,14 +315,16 @@ func (a *Accounts) artworkTurn(job accounts.Job) {
 	}
 }
 
-func (a *Accounts) logBackgroundError(ctx context.Context, job accounts.Job, detail string) {
+func (a *Accounts) logBackgroundError(ctx context.Context, job accounts.Job, operation string, err error) {
 	if a.ctx.Err() != nil {
 		return
 	}
+	code := store.StorageFailure(err)
+	slog.Warn("artwork background work failed", "operation", operation, "code", code, "error", err)
 	logCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer stop()
 	username, _ := a.Store.Username(logCtx, job.AccountID)
-	a.Store.Record(logCtx, accounts.Event{Event: "background_error", Actor: username, Detail: detail}, time.Now())
+	a.Store.Record(logCtx, accounts.Event{Event: "background_error", Actor: username, Detail: operation + " " + code}, time.Now())
 }
 
 func (a *Accounts) cleanup() {

@@ -41,7 +41,7 @@ func TestQueueLibraryArtworkPreservesOverridesAndBackoff(t *testing.T) {
 	for _, album := range albums[:5] {
 		seen = append(seen, ids[album])
 	}
-	before, err := s.LookupArtwork(ctx, seen, nil, now-120)
+	before, err := s.LookupArtwork(ctx, seen, nil, now-120, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestQueueLibraryArtworkPreservesOverridesAndBackoff(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if err := s.QueueLibraryArtwork(ctx, now); err != nil {
+		if err := s.QueueLibraryArtwork(ctx, 1, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -103,8 +103,21 @@ func TestQueueLibraryArtworkPreservesOverridesAndBackoff(t *testing.T) {
 			t.Fatalf("%s changed unexpectedly: %+v, image=%q, err=%v", test.album, got, image, err)
 		}
 	}
+	if got, err := s.ArtworkProgress(ctx, 1); err != nil || got != (ArtworkProgress{Total: 5, Pending: 4, Retrying: 1}) {
+		t.Fatalf("unexpected scan progress: %+v, %v", got, err)
+	}
 	var artists int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM artwork WHERE kind = 'artist' AND state = 'pending'").Scan(&artists); err != nil || artists != 2 {
 		t.Fatalf("artist credits did not deduplicate: %d, %v", artists, err)
+	}
+	job, err := s.NextArtwork(ctx, now)
+	if err != nil || job == nil {
+		t.Fatalf("queued work: %v, %v", job, err)
+	}
+	if err := s.FinishArtwork(ctx, *job, ArtworkResult{Image: cachedImage, MIME: "image/png"}, "ready", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ArtworkProgress(ctx, 1); err != nil || got != (ArtworkProgress{Total: 5, Ready: 1, Pending: 3, Retrying: 1}) {
+		t.Fatalf("scan progress after a download: %+v, %v", got, err)
 	}
 }

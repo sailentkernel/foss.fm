@@ -534,7 +534,7 @@ func TestImportedAlbumWithoutAlbumCreditsCanQueueArtwork(t *testing.T) {
 		if row.Album == nil || len(row.AlbumArtists) != 0 {
 			continue
 		}
-		batch, err := db.LookupArtwork(t.Context(), []string{row.ID}, nil, time.Now().Unix())
+		batch, err := db.LookupArtwork(t.Context(), []string{row.ID}, nil, time.Now().Unix(), true)
 		if err != nil || batch.Albums[row.ID].State != "pending" {
 			t.Fatalf("album from older history did not queue: %+v, %v", batch, err)
 		}

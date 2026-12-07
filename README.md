@@ -191,7 +191,10 @@ Use **Administration → Server settings → Fetch all artwork** to queue missin
 album covers and artist photos across active accounts, including artwork for
 items nobody has opened yet. The scan also retries previously unmatched artwork.
 It preserves local uploads, hidden artwork, cached images, and provider retry delays.
+The progress bar shows artwork checked and how many lookups are waiting to retry.
 The queue persists across restarts and follows the background-processing setting.
+Downloaded images have a separate 512 MiB allowance per library, subject to
+available space on the data volume.
 
 Album covers use MusicBrainz and the Cover Art Archive. Artist photos use
 MusicBrainz, Wikidata and Wikimedia Commons, with the photo’s license and credit.

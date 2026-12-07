@@ -164,6 +164,10 @@ func (s *Store) read(ctx context.Context, query func(*sql.Tx) error) error {
 }
 
 func (s *Store) write(ctx context.Context, query func(*sql.Tx) error) error {
+	return s.writeWithArtwork(ctx, 0, query)
+}
+
+func (s *Store) writeWithArtwork(ctx context.Context, imageBytes int64, query func(*sql.Tx) error) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	conn, err := s.db.Conn(ctx)
@@ -171,7 +175,7 @@ func (s *Store) write(ctx context.Context, query func(*sql.Tx) error) error {
 		return err
 	}
 	defer conn.Close()
-	if err := s.prepareWrite(ctx, conn); err != nil {
+	if err := s.prepareWrite(ctx, conn, imageBytes); err != nil {
 		return storageError(err)
 	}
 	tx, err := conn.BeginTx(ctx, nil)

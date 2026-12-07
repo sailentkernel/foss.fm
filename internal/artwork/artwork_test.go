@@ -263,6 +263,27 @@ func TestAlbumSearchAndAmbiguity(t *testing.T) {
 	}
 }
 
+func TestAlbumSearchMatchesJoinedArtistCredits(t *testing.T) {
+	var calls []string
+	searchRelease := "musicbrainz.org/ws/2/release"
+	front := "coverartarchive.org/release/" + releaseID + "/front-500"
+	credits := []map[string]any{
+		{"name": "Glass Harbor", "joinphrase": " & ", "artist": map[string]string{"id": artistID, "name": "Glass Harbor"}},
+		{"name": "North Circuit", "artist": map[string]string{"id": otherID, "name": "North Circuit"}},
+	}
+	p := mockProviders(t, map[string]mockReply{
+		searchRelease: jsonReply(map[string]any{"count": 1, "releases": []map[string]any{{
+			"id": releaseID, "title": "Folded Maps", "status": "Official", "artist-credit": credits,
+			"release-group": map[string]any{"id": groupID, "primary-type": "Album"},
+		}}}),
+		front: pngReply(t),
+	}, &calls)
+	result, err := p.Resolve(t.Context(), store.ArtworkSubject{Kind: "album", Name: "Folded Maps", Credits: []string{"Glass Harbor & North Circuit"}})
+	if err != nil || result.MBID != releaseID || len(result.Image) == 0 || !reflect.DeepEqual(calls, []string{searchRelease, front}) {
+		t.Fatalf("joined album credits: %+v, %v, %v", result, err, calls)
+	}
+}
+
 func TestArtistPhotoUsesReciprocalIdentityAndCredit(t *testing.T) {
 	artist := "musicbrainz.org/ws/2/artist/" + artistID
 	wikidata := "www.wikidata.org/w/api.php"
@@ -312,6 +333,25 @@ func TestArtistPhotoUsesReciprocalIdentityAndCredit(t *testing.T) {
 	}
 }
 
+func TestArtistPhotoUsesLicensedCommonsImageRelationship(t *testing.T) {
+	var calls []string
+	artist := "musicbrainz.org/ws/2/artist/" + artistID
+	commons := "commons.wikimedia.org/w/api.php"
+	asset := "upload.wikimedia.org/example.jpg"
+	p := mockProviders(t, map[string]mockReply{
+		artist: jsonReply(map[string]any{"id": artistID, "name": "Glass Harbor", "relations": []map[string]any{
+			{"type": "image", "url": map[string]string{"resource": "https://upload.wikimedia.org/wikipedia/commons/a/a0/Artist_photo.jpg"}},
+		}}),
+		commons: {Status: 200, Body: []byte(`{"query":{"pages":[{"imageinfo":[{"thumburl":"https://upload.wikimedia.org/example.jpg","descriptionurl":"https://commons.wikimedia.org/wiki/File:Artist_photo.jpg","extmetadata":{"Artist":{"value":"Ada"},"LicenseShortName":{"value":"CC BY 4.0"}}}]}]}}`)},
+		asset:   pngReply(t),
+	}, &calls)
+	result, err := p.Resolve(t.Context(), store.ArtworkSubject{Kind: "artist", Name: "Glass Harbor", MBID: artistID})
+	if err != nil || result.MBID != artistID || result.Credit != "Ada" || len(result.Image) == 0 ||
+		result.LicenseURL != "https://creativecommons.org/licenses/by/4.0/" || !reflect.DeepEqual(calls, []string{artist, commons, asset}) {
+		t.Fatalf("related artist photo: %+v, %v, %v", result, err, calls)
+	}
+}
+
 type resolveFunc func(context.Context, store.ArtworkSubject) (store.ArtworkResult, error)
 
 func (f resolveFunc) Resolve(ctx context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
@@ -343,7 +383,7 @@ func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
 	}
 	ids := []string{first.Identity() + ".1", second.Identity() + ".1"}
 	now := time.Now().Unix()
-	batch, err := db.LookupArtwork(t.Context(), ids, nil, now)
+	batch, err := db.LookupArtwork(t.Context(), ids, nil, now, true)
 	if err != nil || batch.Albums[ids[0]].Key == "" || batch.Albums[ids[0]].Key != batch.Albums[ids[1]].Key {
 		t.Fatalf("two tracks queued twice for the same album: %+v %v", batch, err)
 	}
@@ -361,7 +401,7 @@ func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
 	if !reflect.DeepEqual(processed[0].Credits, []string{"Glass Harbor"}) {
 		t.Fatalf("sent track credits to provider: %+v", processed[0])
 	}
-	batch, err = db.LookupArtwork(t.Context(), ids, nil, now)
+	batch, err = db.LookupArtwork(t.Context(), ids, nil, now, true)
 	if err != nil || batch.Albums[ids[0]].State != "missing" {
 		t.Fatalf("missing result not committed: %+v, %v", batch, err)
 	}

@@ -1075,10 +1075,20 @@ export interface components {
             next_cursor: string | null;
         };
         ArtworkBackfill: {
-            /** @description Active libraries waiting to be scanned or currently being scanned. */
+            /** @description Zero before the first scan. */
+            scan_id: number;
             libraries_to_scan: number;
-            /** @description Active libraries with artwork lookups due now or in the next two seconds after their scan. */
             due_libraries: number;
+            failed_libraries: number;
+            /** @enum {string} */
+            issue: "" | "storage_limit" | "store_busy" | "store_unavailable";
+            /** @description Unique artwork items enrolled in the scan. */
+            total: number;
+            ready: number;
+            missing: number;
+            pending: number;
+            retrying: number;
+            skipped: number;
         };
         ServerSettings: {
             registration_open: boolean;
@@ -1124,6 +1134,11 @@ export interface components {
         SourceID: string;
         ArtworkKey: string;
         ArtworkBatch: {
+            /**
+             * @description The server returned saved artwork while it could not queue some new items.
+             * @enum {string}
+             */
+            queue_issue?: "storage_limit" | "store_busy" | "store_unavailable";
             albums: {
                 [key: string]: components["schemas"]["ArtworkItem"];
             };
@@ -1611,6 +1626,24 @@ export interface components {
                  *       }
                  *     }
                  */
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description Artwork storage is unavailable or temporarily busy. */
+        ArtworkStoreUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description The data volume or configured storage allowance is full. */
+        ArtworkStorageLimit: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
@@ -3578,7 +3611,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Results keyed by listen ID or credited artist name. Unknown history references are omitted. */
+            /** @description Results keyed by listen ID or credited artist name. Unknown history references are omitted. Saved artwork can be returned with a queue issue if new references could not be saved. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3589,7 +3622,8 @@ export interface operations {
             };
             400: components["responses"]["InvalidQuery"];
             409: components["responses"]["SourceConflict"];
-            503: components["responses"]["StoreUnavailable"];
+            503: components["responses"]["ArtworkStoreUnavailable"];
+            507: components["responses"]["ArtworkStorageLimit"];
         };
     };
     overrideArtwork: {
@@ -3621,7 +3655,8 @@ export interface operations {
                 content?: never;
             };
             409: components["responses"]["SourceConflict"];
-            503: components["responses"]["StoreUnavailable"];
+            503: components["responses"]["ArtworkStoreUnavailable"];
+            507: components["responses"]["ArtworkStorageLimit"];
         };
     };
     getArtworkImage: {
@@ -3656,6 +3691,8 @@ export interface operations {
                 content?: never;
             };
             409: components["responses"]["SourceConflict"];
+            503: components["responses"]["ArtworkStoreUnavailable"];
+            507: components["responses"]["ArtworkStorageLimit"];
         };
     };
 }

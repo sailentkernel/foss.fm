@@ -50,10 +50,11 @@ type Artwork struct {
 
 type ArtworkBatch struct {
 	Albums, Artists map[string]Artwork
+	QueueError      error
 }
 
 // LookupArtwork queues only identities referenced by the source's covered history.
-func (s *Store) LookupArtwork(ctx context.Context, albumIDs, artistNames []string, now int64) (ArtworkBatch, error) {
+func (s *Store) LookupArtwork(ctx context.Context, albumIDs, artistNames []string, now int64, queue bool) (ArtworkBatch, error) {
 	batch := ArtworkBatch{Albums: map[string]Artwork{}, Artists: map[string]Artwork{}}
 	var albums, artists map[string]ArtworkSubject
 	unique := make(map[string]ArtworkSubject, len(albumIDs)+len(artistNames))
@@ -84,39 +85,53 @@ func (s *Store) LookupArtwork(ctx context.Context, albumIDs, artistNames []strin
 	if err != nil {
 		return batch, err
 	}
+	// Save dormant references even when online artwork is off so listeners
+	// can still upload their own images. Enable their lookup on a later visit.
+	var due *int64
+	if queue {
+		due = &now
+	}
 	var subjects []ArtworkSubject
 	for key, subject := range unique {
 		item, exists := items[key]
-		if !exists || subject.Eligible && !item.Eligible {
+		dormant := queue && item.Mode == "auto" && item.PinnedMBID == "" && item.State == "missing" && item.NextAttempt == nil
+		if !exists || subject.Eligible && (!item.Eligible || dormant) {
 			subjects = append(subjects, subject)
 		}
 	}
 	if len(subjects) > 0 {
-		err = s.write(ctx, func(tx *sql.Tx) error {
+		var updated map[string]Artwork
+		batch.QueueError = s.write(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `
 				INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt)
 				SELECT value->>'Key', value->>'Kind', value->>'Name', value->'Credits', value->>'MBID', value->>'Eligible',
-					CASE WHEN value->>'Eligible' THEN 'pending' ELSE 'missing' END,
-					CASE WHEN value->>'Eligible' THEN ? END
-				FROM json_each(?) WHERE true
+					CASE WHEN value->>'Eligible' AND ?1 IS NOT NULL THEN 'pending' ELSE 'missing' END,
+					CASE WHEN value->>'Eligible' THEN ?1 END
+				FROM json_each(?2) WHERE true
 				ON CONFLICT(key) DO UPDATE SET eligible = 1, credits_json = excluded.credits_json,
-					state = CASE WHEN mode = 'auto' AND pinned_mbid = '' THEN 'pending' ELSE state END,
+					state = CASE WHEN mode = 'auto' AND pinned_mbid = '' THEN excluded.state ELSE state END,
 					next_attempt = CASE WHEN mode = 'auto' AND pinned_mbid = '' THEN excluded.next_attempt ELSE next_attempt END
-				WHERE artwork.eligible = 0 AND excluded.eligible = 1`, now, string(jsonTuple(subjects)))
-			if err == nil {
-				items, err = readArtwork(ctx, tx, keys)
+				WHERE excluded.eligible = 1 AND (artwork.eligible = 0 OR (?1 IS NOT NULL AND artwork.mode = 'auto'
+					AND artwork.pinned_mbid = '' AND artwork.state = 'missing' AND artwork.next_attempt IS NULL))`, due, string(jsonTuple(subjects)))
+			if err != nil {
+				return err
 			}
+			updated, err = readArtwork(ctx, tx, keys)
 			return err
 		})
-		if err != nil {
-			return batch, err
+		if batch.QueueError == nil {
+			items = updated
 		}
 	}
 	for id, subject := range albums {
-		batch.Albums[id] = items[subject.Key]
+		if item, ok := items[subject.Key]; ok {
+			batch.Albums[id] = item
+		}
 	}
 	for name, subject := range artists {
-		batch.Artists[name] = items[subject.Key]
+		if item, ok := items[subject.Key]; ok {
+			batch.Artists[name] = item
+		}
 	}
 	return batch, nil
 }
@@ -133,9 +148,10 @@ func artworkSubjects(ctx context.Context, tx *sql.Tx, albumIDs, artistNames []st
 		return albums, artists, nil
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, album, album_artists_json, release_mbid, artists_json FROM listens
-		WHERE album IS NOT NULL AND played_at_epoch >= ? AND played_at_epoch < ?
-			AND id IN (SELECT value FROM json_each(?))`, bounds.Start, bounds.End, string(jsonTuple(albumIDs)))
+		SELECT listens.id, album, album_artists_json, release_mbid, artists_json
+		FROM json_each(?) AS requested CROSS JOIN listens ON listens.id = requested.value
+		WHERE album IS NOT NULL AND played_at_epoch >= ? AND played_at_epoch < ?`,
+		string(jsonTuple(albumIDs)), bounds.Start, bounds.End)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -237,12 +253,15 @@ type ArtworkResult struct {
 }
 
 func (s *Store) FinishArtwork(ctx context.Context, job ArtworkJob, result ArtworkResult, state string, next *int64, failures int) error {
-	return s.exec(ctx, `
-		UPDATE artwork SET resolved_mbid = ?, mime = ?, credit = ?, license = ?, license_url = ?, source_url = ?,
-			image = ?, state = ?, next_attempt = ?, failures = ?, revision = revision + 1
-		WHERE key = ? AND revision = ? AND mode = 'auto'`,
-		result.MBID, result.MIME, result.Credit, result.License, result.LicenseURL, result.SourceURL,
-		result.Image, state, next, failures, job.Key, job.Revision)
+	return s.writeWithArtwork(ctx, int64(len(result.Image)), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE artwork SET resolved_mbid = ?, mime = ?, credit = ?, license = ?, license_url = ?, source_url = ?,
+				image = ?, state = ?, next_attempt = ?, failures = ?, revision = revision + 1
+			WHERE key = ? AND revision = ? AND mode = 'auto'`,
+			result.MBID, result.MIME, result.Credit, result.License, result.LicenseURL, result.SourceURL,
+			result.Image, state, next, failures, job.Key, job.Revision)
+		return err
+	})
 }
 
 func (s *Store) OverrideArtwork(ctx context.Context, key, mode, pin, mime string, image []byte, now int64) (bool, error) {

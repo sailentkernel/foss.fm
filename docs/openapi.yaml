@@ -1603,7 +1603,7 @@ paths:
                   items: {type: string, minLength: 1}
       responses:
         '200':
-          description: Results keyed by listen ID or credited artist name. Unknown history references are omitted.
+          description: Results keyed by listen ID or credited artist name. Unknown history references are omitted. Saved artwork can be returned with a queue issue if new references could not be saved.
           content:
             application/json:
               schema:
@@ -1613,7 +1613,9 @@ paths:
         '409':
           $ref: '#/components/responses/SourceConflict'
         '503':
-          $ref: '#/components/responses/StoreUnavailable'
+          $ref: '#/components/responses/ArtworkStoreUnavailable'
+        '507':
+          $ref: '#/components/responses/ArtworkStorageLimit'
   /api/v1/artwork/override:
     put:
       operationId: overrideArtwork
@@ -1634,7 +1636,9 @@ paths:
         '409':
           $ref: '#/components/responses/SourceConflict'
         '503':
-          $ref: '#/components/responses/StoreUnavailable'
+          $ref: '#/components/responses/ArtworkStoreUnavailable'
+        '507':
+          $ref: '#/components/responses/ArtworkStorageLimit'
   /api/v1/artwork/image:
     get:
       operationId: getArtworkImage
@@ -1666,6 +1670,10 @@ paths:
           description: The image or revision is unavailable.
         '409':
           $ref: '#/components/responses/SourceConflict'
+        '503':
+          $ref: '#/components/responses/ArtworkStoreUnavailable'
+        '507':
+          $ref: '#/components/responses/ArtworkStorageLimit'
 components:
   securitySchemes:
     ListenBrainzToken:
@@ -1872,6 +1880,18 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             error: {code: store_unavailable, message: The local history store is unavailable.}
+    ArtworkStoreUnavailable:
+      description: Artwork storage is unavailable or temporarily busy.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ArtworkStorageLimit:
+      description: The data volume or configured storage allowance is full.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     SourceConflict:
       description: The requested artwork belongs to a different history identifier.
       content:
@@ -2073,16 +2093,19 @@ components:
     ArtworkBackfill:
       type: object
       additionalProperties: false
-      required: [libraries_to_scan, due_libraries]
+      required: [scan_id, libraries_to_scan, due_libraries, failed_libraries, issue, total, ready, missing, pending, retrying, skipped]
       properties:
-        libraries_to_scan:
-          type: integer
-          minimum: 0
-          description: Active libraries waiting to be scanned or currently being scanned.
-        due_libraries:
-          type: integer
-          minimum: 0
-          description: Active libraries with artwork lookups due now or in the next two seconds after their scan.
+        scan_id: {type: integer, minimum: 0, description: Zero before the first scan.}
+        libraries_to_scan: {type: integer, minimum: 0}
+        due_libraries: {type: integer, minimum: 0}
+        failed_libraries: {type: integer, minimum: 0}
+        issue: {type: string, enum: ['', storage_limit, store_busy, store_unavailable]}
+        total: {type: integer, minimum: 0, description: Unique artwork items enrolled in the scan.}
+        ready: {type: integer, minimum: 0}
+        missing: {type: integer, minimum: 0}
+        pending: {type: integer, minimum: 0}
+        retrying: {type: integer, minimum: 0}
+        skipped: {type: integer, minimum: 0}
     ServerSettings:
       type: object
       additionalProperties: false
@@ -2149,6 +2172,10 @@ components:
       additionalProperties: false
       required: [albums, artists]
       properties:
+        queue_issue:
+          type: string
+          enum: [storage_limit, store_busy, store_unavailable]
+          description: The server returned saved artwork while it could not queue some new items.
         albums:
           type: object
           additionalProperties: {$ref: '#/components/schemas/ArtworkItem'}

@@ -992,7 +992,8 @@ it("queues missing artwork only after online artwork is saved as enabled", async
         return json(server);
       case "admin/artwork":
         if (init?.method === "POST") queued++;
-        return json({ libraries_to_scan: queued ? 2 : 0, due_libraries: 0 });
+        return json({ scan_id: queued, libraries_to_scan: queued ? 2 : 0, due_libraries: 0,
+          failed_libraries: 0, issue: "", total: 0, ready: 0, missing: 0, pending: 0, retrying: 0, skipped: 0 });
       default: return json({});
     }
   }));
@@ -1005,8 +1006,29 @@ it("queues missing artwork only after online artwork is saved as enabled", async
   await waitFor(() => expect(fetchArtwork.disabled).toBe(false));
   fireEvent.click(fetchArtwork);
   await screen.findByText("2 libraries waiting or being scanned.");
+  const progress = screen.getByRole("progressbar", { name: "Finding artwork to fetch" });
+  expect(progress.hasAttribute("value")).toBe(false);
   expect(fetchArtwork.disabled).toBe(true);
   expect(queued).toBe(1);
+});
+
+it("shows how much artwork was checked and how many lookups are retrying", async () => {
+  history.replaceState(null, "", "/admin#server");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    switch (apiPath(url)) {
+      case "auth/session": return json({ ...profile, is_admin: true });
+      case "admin/settings": return json({ registration_open: true, online_artwork: true, background_paused: false });
+      case "admin/artwork": return json({ scan_id: 1, libraries_to_scan: 0, due_libraries: 0,
+        failed_libraries: 0, issue: "", total: 9, ready: 4, missing: 3, pending: 0, retrying: 2, skipped: 0 });
+      default: return json({});
+    }
+  }));
+  render(<App />);
+  const progress = await screen.findByRole("progressbar", { name: "7 of 9 artwork items checked" }) as HTMLProgressElement;
+  expect(progress.value).toBe(7);
+  expect(progress.max).toBe(9);
+  expect(screen.getByText("4 ready · 3 unavailable · 0 queued · 2 retrying")).toBeTruthy();
+  expect(screen.getByText("Some lookups are waiting for provider retries.")).toBeTruthy();
 });
 
 it("does not load admin data for a signed-in member at the admin URL", async () => {
