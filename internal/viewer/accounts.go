@@ -54,7 +54,7 @@ func OpenAccounts(ctx context.Context, cfg config.Config, runWorkers bool) (*Acc
 	cfg.AdminPassword = ""
 	lifetime, cancel := context.WithCancel(ctx)
 	a := &Accounts{Store: db, config: cfg,
-		providers: artwork.NewProviders(), ctx: lifetime, cancel: cancel, cache: make(map[string]*entry),
+		providers: artwork.NewProvidersWithFallbacks(cfg.AudioDBKey, cfg.FanartKey), ctx: lifetime, cancel: cancel, cache: make(map[string]*entry),
 		wakeArt: make(chan struct{}, 2)}
 	a.artCtx, a.cancelArt = context.WithCancel(lifetime)
 	if runWorkers {

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
@@ -54,7 +56,12 @@ func (p *Providers) album(ctx context.Context, item store.ArtworkSubject) (store
 		}
 	}
 	result, err := p.cover(ctx, "release", release.ID)
-	if err != nil || result.Image != nil {
+	if err != nil {
+		// The match is already verified. Keep its ID for the next cover attempt.
+		result.MBID = release.ID
+		return result, err
+	}
+	if result.Image != nil {
 		return result, err
 	}
 	if release.Group.ID == "" {
@@ -102,31 +109,60 @@ func (p *Providers) cover(ctx context.Context, kind, id string) (store.ArtworkRe
 	return store.ArtworkResult{MBID: id, Image: image, MIME: mime, SourceURL: "https://musicbrainz.org/" + kind + "/" + id}, nil
 }
 
-func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject) (mbRelease, error) {
+func releaseQuery(item store.ArtworkSubject) string {
 	if len(item.Credits) == 0 || len(item.Credits) > 4 {
-		return mbRelease{}, nil
+		return ""
 	}
 	query := []string{"release:" + phrase(item.Name), "status:official"}
 	for _, credit := range item.Credits {
 		if sameName(credit, "Various Artists") {
-			return mbRelease{}, nil
+			return ""
 		}
 		name := phrase(credit)
 		query = append(query, "(artistname:"+name+" OR creditname:"+name+" OR artist:"+name+")")
 	}
-	var response struct {
-		Count    *int
-		Releases []mbRelease
-	}
-	ok, err := p.getJSON(ctx, musicBrainz+"release", searchQuery(strings.Join(query, " AND ")), &response)
-	if err != nil || !ok {
-		return mbRelease{}, err
-	}
-	if response.Count == nil || *response.Count != len(response.Releases) {
+	return strings.Join(query, " AND ")
+}
+
+func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject) (mbRelease, error) {
+	query := releaseQuery(item)
+	if query == "" {
 		return mbRelease{}, nil
 	}
+	match, cached := p.albums.get(query)
+	if !cached {
+		var response musicSearchResult
+		ok, err := p.getJSON(ctx, musicBrainz+"release", searchQuery(query), &response)
+		if err != nil || !ok {
+			return mbRelease{}, err
+		}
+		if response.Count == nil || *response.Count != len(response.Releases) {
+			return mbRelease{}, nil
+		}
+		match = chooseRelease(item, response.Releases)
+		p.albums.put(query, match, time.Hour, 2048)
+	}
+	if match.ID == "" || joinedCreditMatches(match.Credits, item.Credits) {
+		if match.ID != "" {
+			p.verifiedAlbums.put(query, match, time.Hour, 2048)
+		}
+		return match, nil
+	}
+	for _, credit := range item.Credits {
+		id, err := p.findArtist(ctx, credit)
+		if err != nil || id == "" || !slices.ContainsFunc(match.Credits, func(known mbCredit) bool {
+			return known.Artist.ID == id && (sameName(known.Name, credit) || known.Artist.matches(credit))
+		}) {
+			return mbRelease{}, err
+		}
+	}
+	p.verifiedAlbums.put(query, match, time.Hour, 2048)
+	return match, nil
+}
+
+func chooseRelease(item store.ArtworkSubject, releases []mbRelease) mbRelease {
 	var match mbRelease
-	for _, candidate := range response.Releases {
+	for _, candidate := range releases {
 		if !sameName(candidate.Title, item.Name) || !creditNamesMatch(candidate.Credits, item.Credits) {
 			continue
 		}
@@ -138,7 +174,7 @@ func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject)
 			// and the same credited artists. Different albums are ambiguous.
 			if !store.ValidMBID(match.Group.ID) || match.Group.ID != candidate.Group.ID ||
 				!sameCredits(match.Credits, candidate.Credits) {
-				return mbRelease{}, nil
+				return mbRelease{}
 			}
 			if len(match.alternate) < 3 && candidate.ID != match.ID && !slices.Contains(match.alternate, candidate.ID) {
 				match.alternate = append(match.alternate, candidate.ID)
@@ -147,22 +183,11 @@ func (p *Providers) matchRelease(ctx context.Context, item store.ArtworkSubject)
 		}
 		match = candidate
 	}
-	if match.ID == "" || joinedCreditMatches(match.Credits, item.Credits) {
-		return match, nil
-	}
-	for _, credit := range item.Credits {
-		id, err := p.findArtist(ctx, credit)
-		if err != nil || id == "" || !slices.ContainsFunc(match.Credits, func(known mbCredit) bool {
-			return known.Artist.ID == id && (sameName(known.Name, credit) || known.Artist.matches(credit))
-		}) {
-			return mbRelease{}, err
-		}
-	}
-	return match, nil
+	return match
 }
 
 func searchQuery(query string) url.Values {
-	return url.Values{"query": {query}, "fmt": {"json"}, "limit": {"100"}}
+	return url.Values{"query": {query}, "fmt": {"json"}, "limit": {strconv.Itoa(musicSearchLimit)}}
 }
 
 func phrase(value string) string {

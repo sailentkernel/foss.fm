@@ -18,6 +18,8 @@ type Config struct {
 	AdminUsername  string
 	AdminPassword  string
 	LDAP           *LDAP
+	AudioDBKey     string
+	FanartKey      string
 }
 
 func Load() (Config, error) {
@@ -30,6 +32,8 @@ func load(get func(string) string) (Config, error) {
 		ListenAddr:    get("LISTEN_ADDR"),
 		AdminUsername: get("VIEWER_ADMIN_USERNAME"),
 		AdminPassword: get("VIEWER_ADMIN_PASSWORD"),
+		AudioDBKey:    strings.TrimSpace(get("VIEWER_ARTWORK_AUDIODB_KEY")),
+		FanartKey:     strings.TrimSpace(get("VIEWER_ARTWORK_FANART_KEY")),
 	}
 	var err error
 	if config.ListenAddr == "" {

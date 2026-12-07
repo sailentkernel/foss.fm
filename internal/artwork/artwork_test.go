@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,28 @@ func TestProviderThrottleSuppressesMoreRequests(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("a throttled provider got %d requests", calls)
+	}
+}
+
+func TestMusicBrainzSlowsDownAfterRateLimiting(t *testing.T) {
+	var gate requestGate
+	gate.observeMusicStatus(http.StatusServiceUnavailable)
+	gate.observeMusicStatus(http.StatusTooManyRequests)
+	gate.observeMusicStatus(http.StatusServiceUnavailable)
+	if gate.penalty != 2 {
+		t.Fatalf("the rate-limit slowdown should be capped, got %d", gate.penalty)
+	}
+	for range 7 {
+		gate.observeMusicStatus(http.StatusOK)
+	}
+	if gate.penalty != 2 {
+		t.Fatal("resumed normal request spacing too quickly")
+	}
+	for range 9 {
+		gate.observeMusicStatus(http.StatusNotFound)
+	}
+	if gate.penalty != 0 {
+		t.Fatalf("healthy responses should restore normal spacing, got %d", gate.penalty)
 	}
 }
 
@@ -398,6 +421,72 @@ func TestArtworkQueueContinuesAlbumsDuringWikimediaCooldown(t *testing.T) {
 	}
 }
 
+func TestArtworkQueueContinuesKnownReleasesDuringMusicBrainzCooldown(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "viewer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.InitializeLocalHistory(ctx, store.LocalSettings{Timezone: "UTC"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Second)
+	fixtures := []struct{ album, id string }{
+		{"Known album", releaseID},
+		{"No front cover", otherID},
+		{"Unidentified album", ""},
+	}
+	var plays []store.ListenInput
+	for i, fixture := range fixtures {
+		plays = append(plays, store.ListenInput{
+			PlayedAtUnix: now.Unix() - int64(i) - 1, Title: fixture.album + " track", Album: &fixture.album,
+			Artists: []string{"Glass Harbor"}, ReleaseMBID: fixture.id,
+		})
+	}
+	if _, err := db.ImportLocalHistory(ctx, "lastfm", [][]store.ListenInput{plays}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueueLibraryArtwork(ctx, 1, now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	front := "coverartarchive.org/release/" + releaseID + "/front-500"
+	noFront := "coverartarchive.org/release/" + otherID + "/front-500"
+	const previousReleaseID = "0a000000-0000-4000-8000-000000000005"
+	previousMatch := "coverartarchive.org/release/" + previousReleaseID + "/front-500"
+	p := mockProviders(t, map[string]mockReply{front: pngReply(t), noFront: {Status: 404}, previousMatch: pngReply(t)}, &calls)
+	wait := &ProviderWait{Host: "musicbrainz.org", Reason: "HTTP 503", Until: now.Add(time.Minute)}
+	p.music.cooldown.Store(wait)
+	queue := NewQueue(db, p)
+	for range 2 {
+		if worked, err := queue.Step(ctx); !worked || err != nil {
+			t.Fatalf("the archive lookup should proceed without MusicBrainz: %t, %v", worked, err)
+		}
+	}
+	if worked, err := queue.Step(ctx); worked || err != nil || len(calls) != 2 || !slices.Contains(calls, front) || !slices.Contains(calls, noFront) {
+		t.Fatalf("cover lookup repeated or used MusicBrainz during its cooldown: %t, %v, %v", worked, err, calls)
+	}
+	if progress, err := db.ArtworkProgress(ctx, 1); err != nil || progress != (store.ArtworkProgress{Total: 4, Ready: 1, Pending: 3}) {
+		t.Fatalf("missing front cover should wait for edition checks: %+v, %v", progress, err)
+	}
+	if due, hold, reason, err := queue.Schedule(ctx); err != nil || due == nil || *due != wait.Until.Unix()+1 ||
+		hold != 0 || reason != "musicbrainz.org HTTP 503" {
+		t.Fatalf("remaining items should wait until the provider is available: %v, %d, %s, %v", due, hold, reason, err)
+	}
+	matched, err := db.NextArtwork(ctx, now.Unix(), store.ArtworkUnidentifiedAlbums)
+	if err != nil || matched == nil {
+		t.Fatalf("the album without an ID should remain queued: %v, %v", matched, err)
+	}
+	at := now.Unix()
+	if err := db.FinishArtwork(ctx, *matched, store.ArtworkResult{MBID: previousReleaseID}, "retrying", &at, 1); err != nil {
+		t.Fatal(err)
+	}
+	if worked, err := queue.Step(ctx); !worked || err != nil || len(calls) != 3 || calls[2] != previousMatch {
+		t.Fatalf("a verified prior match should also go directly to the archive: %t, %v, %v", worked, err, calls)
+	}
+}
+
 func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "viewer.db")
 	db, err := store.Open(t.Context(), path)
@@ -434,7 +523,7 @@ func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
 	if worked, err := paused.Step(t.Context()); worked || err != wait {
 		t.Fatalf("a paused provider should defer the queue: %t, %v", worked, err)
 	}
-	if job, err := db.NextArtwork(t.Context(), now, ""); err != nil || job == nil || job.Failures != 0 {
+	if job, err := db.NextArtwork(t.Context(), now, store.ArtworkAll); err != nil || job == nil || job.Failures != 0 {
 		t.Fatalf("the paused provider must leave the unattempted job queued: %+v, %v", job, err)
 	}
 	var processed []store.ArtworkSubject
@@ -463,10 +552,10 @@ func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer saved.Close()
-	if job, err := saved.NextArtwork(t.Context(), now+3600, ""); err != nil || job != nil {
+	if job, err := saved.NextArtwork(t.Context(), now+3600, store.ArtworkAll); err != nil || job != nil {
 		t.Fatalf("negative cache did not survive restart: %+v, %v", job, err)
 	}
-	if job, err := saved.NextArtwork(t.Context(), now+int64(missingRetry.Seconds())+5, ""); err != nil || job == nil {
+	if job, err := saved.NextArtwork(t.Context(), now+int64(missingRetry.Seconds())+5, store.ArtworkAll); err != nil || job == nil {
 		t.Fatalf("missing result was not made eligible for retry: %+v, %v", job, err)
 	}
 	if state, delay, _ := artworkOutcome(store.ArtworkResult{}, &ProviderWait{Until: time.Now().Add(90 * time.Second)}, 0); state != "retrying" || delay < 89*time.Second {

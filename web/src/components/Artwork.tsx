@@ -123,13 +123,15 @@ export function ArtworkImage({
 
 export function PhotoCredit({ item }: { item?: ArtworkItem }) {
   const studio = useContext(StudioMode);
-  if (studio || !item?.image_url || !item.license) return null;
+  if (studio || !item?.image_url || !item.source_url) return null;
+  const source = item.source_url.startsWith("https://www.theaudiodb.com/") ? "TheAudioDB"
+    : item.source_url.startsWith("https://fanart.tv/") ? "Fanart.tv"
+    : item.source_url.startsWith("https://commons.wikimedia.org/") ? "Wikimedia Commons" : "Artwork source";
   return (
     <small className="photo-credit">
       {item.credit && <span>{item.credit} · </span>}
-      <a href={item.license_url} target="_blank" rel="noreferrer">{item.license}</a>
-      {" · "}
-      <a href={item.source_url} target="_blank" rel="noreferrer">Wikimedia Commons</a>
+      {item.license && <><a href={item.license_url} target="_blank" rel="noreferrer">{item.license}</a>{" · "}</>}
+      <a href={item.source_url} target="_blank" rel="noreferrer">{source}</a>
     </small>
   );
 }
@@ -175,7 +177,7 @@ export function ArtworkEditor({
   return (
     <div className="artwork-editor">
       <ArtworkImage title={title} kind={kind} item={item} large />
-      {kind === "artist" && <PhotoCredit item={item} />}
+      <PhotoCredit item={item} />
       <p>{item.mode === "local" ? "Local image" : artworkStates[item.state]}</p>
       <label>Local image
         <input type="file" accept="image/jpeg,image/png" disabled={busy}

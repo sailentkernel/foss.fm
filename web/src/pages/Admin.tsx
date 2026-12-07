@@ -453,7 +453,7 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
   const progress = !enabled ? "Save Online artwork as enabled to start a scan."
     : status?.paused ? "Artwork fetching stopped. Resume to continue the existing queue."
     : paused && active ? "Paused. Artwork work will resume when background processing is enabled."
-    : status?.provider_issue ? `Waiting for an artwork provider (${status.provider_issue}). Available providers can keep processing.`
+    : status?.provider_issue ? `Waiting for an artwork provider (${status.provider_issue}). Lookups that need it will retry automatically.`
     : scanning ? `${scanning} ${scanning === 1 ? "library" : "libraries"} waiting or being scanned.`
     : pending ? "Fetching artwork…"
     : retrying ? "Some lookups are waiting for provider retries."
