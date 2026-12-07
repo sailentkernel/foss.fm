@@ -192,7 +192,9 @@ album covers and artist photos across active accounts, including artwork for
 items nobody has opened yet. The scan also retries previously unmatched artwork.
 It preserves local uploads, hidden artwork, cached images, and provider retry delays.
 The progress bar shows artwork checked and how many lookups are waiting to retry.
-The queue persists across restarts and follows the background-processing setting.
+Artwork on screen and from the most-played parts of the library is fetched first.
+Use **Stop fetch** to pause artwork downloads and **Resume fetch** to pick up the
+same queue. The queue and its paused state persist across restarts.
 Downloaded images have a separate 512 MiB allowance per library, subject to
 available space on the data volume.
 

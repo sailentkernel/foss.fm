@@ -68,16 +68,17 @@ func (a api) lookupArtwork(w http.ResponseWriter, r *http.Request, _ url.Values)
 	now := a.now().Unix()
 	settings, err := a.accounts.Store.Settings(r.Context())
 	if err != nil {
-		artworkUnavailable(w, err)
+		artworkUnavailable(w, "read_settings", err)
 		return
 	}
-	batch, err := a.source.DB.LookupArtwork(r.Context(), input.AlbumIDs, input.Artists, now, settings.OnlineArtwork)
+	online := settings.OnlineArtwork && !settings.ArtworkPaused
+	batch, err := a.source.DB.LookupArtwork(r.Context(), input.AlbumIDs, input.Artists, now, online)
 	if err != nil {
-		artworkUnavailable(w, err)
+		artworkUnavailable(w, "read_artwork", err)
 		return
 	}
 	if batch.QueueError != nil && len(batch.Albums)+len(batch.Artists) == 0 {
-		artworkUnavailable(w, batch.QueueError)
+		artworkUnavailable(w, "queue_artwork", batch.QueueError)
 		return
 	}
 	var due *int64
@@ -88,20 +89,23 @@ func (a api) lookupArtwork(w http.ResponseWriter, r *http.Request, _ url.Values)
 			}
 		}
 	}
-	if due != nil && settings.OnlineArtwork {
+	if due != nil && online {
 		a.nudgeArtwork(r, *due)
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Albums     map[string]artworkItem `json:"albums"`
 		Artists    map[string]artworkItem `json:"artists"`
 		QueueIssue string                 `json:"queue_issue,omitempty"`
-	}{a.wireArtwork(batch.Albums, settings.OnlineArtwork, now), a.wireArtwork(batch.Artists, settings.OnlineArtwork, now),
+	}{a.wireArtwork(batch.Albums, online, now), a.wireArtwork(batch.Artists, online, now),
 		store.StorageFailure(batch.QueueError)})
 }
 
-func artworkUnavailable(w http.ResponseWriter, err error) {
+func artworkUnavailable(w http.ResponseWriter, operation string, err error) {
 	code := store.StorageFailure(err)
-	slog.Warn("artwork request failed", "code", code, "error", err)
+	slog.Warn("artwork request failed", "operation", operation, "code", code, "error", err)
+	if response, ok := w.(*requestResponse); ok {
+		response.operation = operation
+	}
 	switch code {
 	case "storage_limit":
 		writeError(w, http.StatusInsufficientStorage, code, "The server is out of room for new artwork. Saved artwork is still available.")
@@ -169,7 +173,7 @@ func (a api) overrideArtwork(w http.ResponseWriter, r *http.Request, _ url.Value
 	}
 	updated, err := a.source.DB.OverrideArtwork(r.Context(), input.Key, mode, pin, mime, input.Image, a.now().Unix())
 	if err != nil {
-		artworkUnavailable(w, err)
+		artworkUnavailable(w, "save_override", err)
 		return
 	}
 	if !updated {
@@ -193,7 +197,7 @@ func (a api) artworkImage(w http.ResponseWriter, r *http.Request, query url.Valu
 	}
 	image, mime, err := a.source.DB.ArtworkImage(r.Context(), key, revision)
 	if err != nil {
-		artworkUnavailable(w, err)
+		artworkUnavailable(w, "read_image", err)
 		return
 	}
 	if image == nil {

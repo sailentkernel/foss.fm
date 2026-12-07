@@ -154,11 +154,27 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 	if err := s.SaveArtworkProgress(ctx, job, &progress, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishArtwork(ctx, job, nil); err != nil {
+	waitUntil := now.Add(2 * time.Minute).Unix()
+	if err := s.FinishArtwork(ctx, job, &waitUntil, waitUntil); err != nil {
 		t.Fatal(err)
 	}
 	status, err = s.ArtworkBackfill(ctx, now.Unix())
 	if err != nil || status.LibrariesToScan != 0 || status.DueLibraries != 0 || status.ScanID != job.ScanID || status.ArtworkProgress != progress {
 		t.Fatalf("scan did not finish: %+v, %v", status, err)
 	}
+	if _, err := s.NudgeArtwork(ctx, p.ID, now.Unix(), now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	stopped, err := s.PauseArtwork(ctx, now.Unix())
+	if err != nil || !stopped.Paused || stopped.ArtworkProgress != progress {
+		t.Fatalf("pause lost scan progress: %+v, %v", stopped, err)
+	}
+	now = time.Unix(waitUntil+1, 0)
+	check("")
+	resumed, err := s.StartArtworkBackfill(ctx, now.Unix())
+	if err != nil || resumed.Paused || resumed.ScanID != job.ScanID || resumed.ArtworkProgress != progress {
+		t.Fatalf("resume did not preserve the original scan: %+v, %v", resumed, err)
+	}
+	check(p.ID)
 }

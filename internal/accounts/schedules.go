@@ -35,9 +35,9 @@ func (s *Store) ClaimArtwork(ctx context.Context, now time.Time) (Job, error) {
 	job := Job{Lease: now.Add(time.Minute).Unix()}
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE schedules SET art_lease = ?2
-		WHERE (SELECT background_paused = 0 AND online_artwork = 1 FROM server_settings WHERE id = 1)
+		WHERE (SELECT background_paused = 0 AND online_artwork = 1 AND artwork_paused = 0 FROM server_settings WHERE id = 1)
 		AND account_id = (SELECT account_id FROM schedules JOIN accounts ON accounts.id = schedules.account_id
-			WHERE banned = 0 AND art_due <= ?1 AND art_lease <= ?1 ORDER BY art_due, account_id LIMIT 1)
+			WHERE banned = 0 AND art_due <= ?1 AND art_lease <= ?1 AND art_wait_until <= ?1 ORDER BY art_due, account_id LIMIT 1)
 		RETURNING account_id, generation, art_scan, art_scan_id`, now.Unix(), job.Lease).
 		Scan(&job.AccountID, &job.Generation, &job.Scan, &job.ScanID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -46,10 +46,11 @@ func (s *Store) ClaimArtwork(ctx context.Context, now time.Time) (Job, error) {
 	return job, err
 }
 
-func (s *Store) FinishArtwork(ctx context.Context, job Job, next *int64) error {
+func (s *Store) FinishArtwork(ctx context.Context, job Job, next *int64, waitUntil int64) error {
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE schedules SET art_due = CASE WHEN generation = ?1 THEN ?2 ELSE art_due END, art_lease = 0
-		WHERE account_id = ?3 AND art_lease = ?4`, job.Generation, next, job.AccountID, job.Lease)
+		UPDATE schedules SET art_due = CASE WHEN generation = ?1 THEN ?2 ELSE art_due END,
+			art_lease = 0, art_wait_until = ?5
+		WHERE account_id = ?3 AND art_lease = ?4`, job.Generation, next, job.AccountID, job.Lease, waitUntil)
 	return err
 }
 
@@ -58,10 +59,12 @@ var ErrArtworkDisabled = errors.New("online artwork is disabled")
 type ArtworkBackfill struct {
 	store.ArtworkProgress
 	ScanID          int64  `json:"scan_id"`
+	Paused          bool   `json:"paused"`
 	LibrariesToScan int64  `json:"libraries_to_scan"`
 	DueLibraries    int64  `json:"due_libraries"`
 	FailedLibraries int64  `json:"failed_libraries"`
 	Issue           string `json:"issue"`
+	ProviderIssue   string `json:"provider_issue"`
 }
 
 func (s *Store) ArtworkBackfill(ctx context.Context, now int64) (ArtworkBackfill, error) {
@@ -72,23 +75,24 @@ func readArtworkBackfill(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, now int64) (result ArtworkBackfill, err error) {
 	err = db.QueryRowContext(ctx, `
-		WITH run AS (SELECT artwork_scan_id AS id FROM server_settings WHERE id = 1),
+		WITH run AS (SELECT artwork_scan_id AS id, artwork_paused FROM server_settings WHERE id = 1),
 		libraries AS (
 			SELECT schedules.* FROM schedules JOIN accounts ON accounts.id = account_id
 			WHERE banned = 0 AND art_scan_id > 0 AND art_scan_id = (SELECT id FROM run)
 		)
-		SELECT (SELECT id FROM run),
+		SELECT (SELECT id FROM run), (SELECT artwork_paused FROM run),
 			count(*) FILTER (WHERE art_scan = 1),
-			count(*) FILTER (WHERE art_scan = 0 AND art_due <= ?),
-			count(*) FILTER (WHERE art_error <> ''),
+			count(*) FILTER (WHERE art_scan = 0 AND art_due <= ?1 AND art_wait_until <= ?1),
+			count(*) FILTER (WHERE art_error <> '' AND art_error NOT LIKE 'provider %'),
 			CASE WHEN count(*) FILTER (WHERE art_error = 'storage_limit') > 0 THEN 'storage_limit'
 				WHEN count(*) FILTER (WHERE art_error = 'store_busy') > 0 THEN 'store_busy'
-				WHEN count(*) FILTER (WHERE art_error <> '') > 0 THEN 'store_unavailable' ELSE '' END,
+				WHEN count(*) FILTER (WHERE art_error <> '' AND art_error NOT LIKE 'provider %') > 0 THEN 'store_unavailable' ELSE '' END,
+			coalesce(max(substr(art_error, 10)) FILTER (WHERE art_error LIKE 'provider %'), ''),
 			coalesce(sum(art_progress->>'$.total'), 0), coalesce(sum(art_progress->>'$.ready'), 0),
 			coalesce(sum(art_progress->>'$.missing'), 0), coalesce(sum(art_progress->>'$.pending'), 0),
 			coalesce(sum(art_progress->>'$.retrying'), 0), coalesce(sum(art_progress->>'$.skipped'), 0)
 		FROM libraries`, now+2).
-		Scan(&result.ScanID, &result.LibrariesToScan, &result.DueLibraries, &result.FailedLibraries, &result.Issue,
+		Scan(&result.ScanID, &result.Paused, &result.LibrariesToScan, &result.DueLibraries, &result.FailedLibraries, &result.Issue, &result.ProviderIssue,
 			&result.Total, &result.Ready, &result.Missing, &result.Pending, &result.Retrying, &result.Skipped)
 	return
 }
@@ -108,7 +112,19 @@ func (s *Store) StartArtworkBackfill(ctx context.Context, now int64) (ArtworkBac
 		return ArtworkBackfill{}, ErrArtworkDisabled
 	}
 	status, err := readArtworkBackfill(ctx, tx, now)
-	if err != nil || (status.LibrariesToScan != 0 || status.Pending != 0) && status.FailedLibraries == 0 {
+	if err != nil {
+		return status, err
+	}
+	if status.Paused {
+		if _, err := tx.ExecContext(ctx, "UPDATE server_settings SET artwork_paused = 0 WHERE id = 1"); err != nil {
+			return ArtworkBackfill{}, err
+		}
+		status.Paused = false
+		if status.ScanID > 0 {
+			return status, tx.Commit()
+		}
+	}
+	if (status.LibrariesToScan != 0 || status.Pending != 0 || status.Retrying != 0) && status.FailedLibraries == 0 {
 		return status, err
 	}
 	var scanID int64
@@ -130,6 +146,22 @@ func (s *Store) StartArtworkBackfill(ctx context.Context, now int64) (ArtworkBac
 		return ArtworkBackfill{}, err
 	}
 	return result, tx.Commit()
+}
+
+func (s *Store) PauseArtwork(ctx context.Context, now int64) (ArtworkBackfill, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ArtworkBackfill{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "UPDATE server_settings SET artwork_paused = 1 WHERE id = 1"); err != nil {
+		return ArtworkBackfill{}, err
+	}
+	status, err := readArtworkBackfill(ctx, tx, now)
+	if err != nil {
+		return ArtworkBackfill{}, err
+	}
+	return status, tx.Commit()
 }
 
 // SaveArtworkProgress snapshots history counts in the shared scheduler database,

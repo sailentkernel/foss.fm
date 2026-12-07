@@ -423,11 +423,12 @@ export interface paths {
         get: operations["getAdminArtwork"];
         put?: never;
         /**
-         * Queue missing album covers and artist photos for all active accounts
+         * Queue missing artwork or resume an interrupted artwork fetch
          * @description The existing background workers discover eligible items from saved history. Local images, hidden artwork, cached images and provider retry delays are preserved.
          */
         post: operations["startArtworkBackfill"];
-        delete?: never;
+        /** Stop fetching artwork and keep the queue for resuming later */
+        delete: operations["pauseArtworkBackfill"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1077,11 +1078,15 @@ export interface components {
         ArtworkBackfill: {
             /** @description Zero before the first scan. */
             scan_id: number;
+            /** @description Artwork fetching is stopped until resumed by an administrator. */
+            paused: boolean;
             libraries_to_scan: number;
             due_libraries: number;
             failed_libraries: number;
             /** @enum {string} */
             issue: "" | "storage_limit" | "store_busy" | "store_unavailable";
+            /** @description Artwork provider and reason for a temporary queue delay. */
+            provider_issue: string;
             /** @description Unique artwork items enrolled in the scan. */
             total: number;
             ready: number;
@@ -2604,6 +2609,29 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+        };
+    };
+    pauseArtworkBackfill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artwork queue is paused. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkBackfill"];
+                };
+            };
+            401: components["responses"]["SignInRequired"];
+            403: components["responses"]["AdminRequired"];
+            503: components["responses"]["StoreUnavailable"];
         };
     };
     getServerSettings: {

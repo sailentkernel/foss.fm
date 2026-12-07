@@ -176,12 +176,13 @@ type ServerSettings struct {
 	RegistrationOpen bool `json:"registration_open"`
 	BackgroundPaused bool `json:"background_paused"`
 	OnlineArtwork    bool `json:"online_artwork"`
+	ArtworkPaused    bool `json:"-"`
 }
 
 func (s *Store) Settings(ctx context.Context) (ServerSettings, error) {
 	var settings ServerSettings
-	err := s.db.QueryRowContext(ctx, "SELECT registration_open, background_paused, online_artwork FROM server_settings WHERE id = 1").
-		Scan(&settings.RegistrationOpen, &settings.BackgroundPaused, &settings.OnlineArtwork)
+	err := s.db.QueryRowContext(ctx, "SELECT registration_open, background_paused, online_artwork, artwork_paused FROM server_settings WHERE id = 1").
+		Scan(&settings.RegistrationOpen, &settings.BackgroundPaused, &settings.OnlineArtwork, &settings.ArtworkPaused)
 	return settings, err
 }
 

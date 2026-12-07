@@ -115,7 +115,7 @@ func TestVersionNineHistoryUpgrades(t *testing.T) {
 			upgrade := open(path)
 			check(upgrade)
 			var version int
-			if err := upgrade.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 11 {
+			if err := upgrade.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 12 {
 				t.Fatalf("unexpected upgraded schema: %d, %v", version, err)
 			}
 			corrected := ListenInput{PlayedAtUnix: 30, Title: "Corrected track", Artists: []string{"Corrected artist"}}

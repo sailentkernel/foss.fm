@@ -992,8 +992,8 @@ it("queues missing artwork only after online artwork is saved as enabled", async
         return json(server);
       case "admin/artwork":
         if (init?.method === "POST") queued++;
-        return json({ scan_id: queued, libraries_to_scan: queued ? 2 : 0, due_libraries: 0,
-          failed_libraries: 0, issue: "", total: 0, ready: 0, missing: 0, pending: 0, retrying: 0, skipped: 0 });
+        return json({ scan_id: queued, paused: false, libraries_to_scan: queued ? 2 : 0, due_libraries: 0,
+          failed_libraries: 0, issue: "", provider_issue: "", total: 0, ready: 0, missing: 0, pending: 0, retrying: 0, skipped: 0 });
       default: return json({});
     }
   }));
@@ -1014,12 +1014,20 @@ it("queues missing artwork only after online artwork is saved as enabled", async
 
 it("shows how much artwork was checked and how many lookups are retrying", async () => {
   history.replaceState(null, "", "/admin#server");
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  let stopped = false;
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     switch (apiPath(url)) {
       case "auth/session": return json({ ...profile, is_admin: true });
       case "admin/settings": return json({ registration_open: true, online_artwork: true, background_paused: false });
-      case "admin/artwork": return json({ scan_id: 1, libraries_to_scan: 0, due_libraries: 0,
-        failed_libraries: 0, issue: "", total: 9, ready: 4, missing: 3, pending: 0, retrying: 2, skipped: 0 });
+      case "admin/artwork":
+        if (init?.method === "POST" || init?.method === "DELETE") {
+          writes.push(init.method);
+          stopped = init.method === "DELETE";
+        }
+        return json({ scan_id: 1, paused: stopped, libraries_to_scan: 0, due_libraries: 0,
+          failed_libraries: 0, issue: "", provider_issue: "musicbrainz.org HTTP 503",
+          total: 9, ready: 4, missing: 3, pending: 0, retrying: 2, skipped: 0 });
       default: return json({});
     }
   }));
@@ -1028,7 +1036,13 @@ it("shows how much artwork was checked and how many lookups are retrying", async
   expect(progress.value).toBe(7);
   expect(progress.max).toBe(9);
   expect(screen.getByText("4 ready · 3 unavailable · 0 queued · 2 retrying")).toBeTruthy();
-  expect(screen.getByText("Some lookups are waiting for provider retries.")).toBeTruthy();
+  expect(screen.getByText(/Waiting for an artwork provider \(musicbrainz.org HTTP 503\)/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Stop fetch" }));
+  await screen.findByText("Artwork fetching stopped. Resume to continue the existing queue.");
+  expect(progress.value).toBe(7);
+  fireEvent.click(screen.getByRole("button", { name: "Resume fetch" }));
+  await screen.findByRole("button", { name: "Stop fetch" });
+  expect(writes).toEqual(["DELETE", "POST"]);
 });
 
 it("does not load admin data for a signed-in member at the admin URL", async () => {

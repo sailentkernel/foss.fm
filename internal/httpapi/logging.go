@@ -12,9 +12,10 @@ import (
 
 type requestResponse struct {
 	http.ResponseWriter
-	status int
-	code   string
-	actor  string
+	status    int
+	code      string
+	operation string
+	actor     string
 }
 
 func (w *requestResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -115,6 +116,9 @@ func (a api) logRequests(next http.Handler, routes map[string]map[string]endpoin
 				detail := route
 				if response.code != "" {
 					detail += " " + response.code
+				}
+				if response.operation != "" {
+					detail += " " + response.operation
 				}
 				record(r, accounts.Event{Event: event, Actor: response.actor, Detail: detail, Status: response.status})
 			}

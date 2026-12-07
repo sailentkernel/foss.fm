@@ -402,12 +402,11 @@ function Settings() {
 
 function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused: boolean }) {
   const [status, setStatus] = useState<ArtworkBackfill>();
-  const [requested, setRequested] = useState(0);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || working) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function update() {
@@ -415,11 +414,11 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
         const progress = await get<ArtworkBackfill>("admin/artwork", {}, controller.signal);
         if (controller.signal.aborted) return;
         setStatus(progress);
-        if (!paused && (progress.libraries_to_scan || progress.pending || progress.retrying)) {
-          timer = setTimeout(update, progress.failed_libraries || !progress.pending && !progress.libraries_to_scan ? 15000 : 4000);
-        }
+        const slow = paused || progress.paused || progress.provider_issue || progress.failed_libraries ||
+          !progress.pending && !progress.libraries_to_scan;
+        timer = setTimeout(update, slow ? 15000 : 4000);
       } catch {
-        if (!controller.signal.aborted && !paused) timer = setTimeout(update, 15000);
+        if (!controller.signal.aborted) timer = setTimeout(update, 15000);
       }
     }
     void update();
@@ -427,14 +426,13 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
       controller.abort();
       clearTimeout(timer);
     };
-  }, [enabled, paused, requested]);
+  }, [enabled, paused, working]);
 
-  async function queueArtwork() {
+  async function changeArtwork(method: "POST" | "DELETE") {
     setWorking(true);
     setError("");
     try {
-      setStatus(await send<ArtworkBackfill>("admin/artwork", "POST", {}));
-      setRequested(value => value + 1);
+      setStatus(await send<ArtworkBackfill>("admin/artwork", method, method === "POST" ? {} : undefined));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -453,7 +451,9 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
     : status?.issue === "store_busy" ? "The artwork database is busy. The worker will retry."
     : status?.failed_libraries ? "The worker could not access artwork storage. Check the server logs for details." : "";
   const progress = !enabled ? "Save Online artwork as enabled to start a scan."
+    : status?.paused ? "Artwork fetching stopped. Resume to continue the existing queue."
     : paused && active ? "Paused. Artwork work will resume when background processing is enabled."
+    : status?.provider_issue ? `Waiting for an artwork provider (${status.provider_issue}). Available providers can keep processing.`
     : scanning ? `${scanning} ${scanning === 1 ? "library" : "libraries"} waiting or being scanned.`
     : pending ? "Fetching artwork…"
     : retrying ? "Some lookups are waiting for provider retries."
@@ -465,10 +465,14 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
         <h3 id="admin-artwork">Library artwork</h3>
         <p>Queue missing album covers and artist photos for all active accounts. Local uploads and existing artwork are kept.</p>
       </div>
-      <button className="settings-button" disabled={!enabled || working || (scanning > 0 || pending > 0) && !issue}
-        onClick={() => void queueArtwork()}>
-        {working ? "Queueing…" : "Fetch all artwork"}
-      </button>
+      <div className="settings-actions">
+        <button className="settings-button" disabled={!enabled || working || !status?.paused && active && !issue}
+          onClick={() => void changeArtwork("POST")}>
+          {status?.paused ? "Resume fetch" : "Fetch all artwork"}
+        </button>
+        {enabled && active && !status?.paused &&
+          <button className="settings-button" disabled={working} onClick={() => void changeArtwork("DELETE")}>Stop fetch</button>}
+      </div>
     </div>
     {status?.scan_id ? <div className="artwork-scan-progress">
       {(scanning > 0 || total > 0) && <>

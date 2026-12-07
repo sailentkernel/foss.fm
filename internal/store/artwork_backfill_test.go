@@ -41,7 +41,7 @@ func TestQueueLibraryArtworkPreservesOverridesAndBackoff(t *testing.T) {
 	for _, album := range albums[:5] {
 		seen = append(seen, ids[album])
 	}
-	before, err := s.LookupArtwork(ctx, seen, nil, now-120, true)
+	before, err := s.LookupArtwork(ctx, seen, nil, now-120, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +110,19 @@ func TestQueueLibraryArtworkPreservesOverridesAndBackoff(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM artwork WHERE kind = 'artist' AND state = 'pending'").Scan(&artists); err != nil || artists != 2 {
 		t.Fatalf("artist credits did not deduplicate: %d, %v", artists, err)
 	}
-	job, err := s.NextArtwork(ctx, now)
-	if err != nil || job == nil {
+	job, err := s.NextArtwork(ctx, now, "")
+	if err != nil || job == nil || job.Kind != "artist" {
+		t.Fatalf("most-played items should go first: %v, %v", job, err)
+	}
+	viewed, err := s.LookupArtwork(ctx, []string{ids["Unseen"], ids["Retrying"]}, nil, now, true)
+	if err != nil || viewed.QueueError != nil {
+		t.Fatalf("could not prioritize viewed albums: %v, %v", err, viewed.QueueError)
+	}
+	if retry := viewed.Albums[ids["Retrying"]]; retry.State != "retrying" || !reflect.DeepEqual(retry.NextAttempt, &retryAt) {
+		t.Fatalf("viewing the album skipped its provider backoff: %+v", retry)
+	}
+	job, err = s.NextArtwork(ctx, now, "")
+	if err != nil || job == nil || job.Name != "Unseen" {
 		t.Fatalf("queued work: %v, %v", job, err)
 	}
 	if err := s.FinishArtwork(ctx, *job, ArtworkResult{Image: cachedImage, MIME: "image/png"}, "ready", nil, 0); err != nil {
