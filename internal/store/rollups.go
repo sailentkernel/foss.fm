@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 )
 
 // Use the rollup only when every event is inside the requested coverage. Legacy
@@ -32,5 +33,26 @@ func rebuildListenRollups(ctx context.Context, tx *sql.Tx) error {
 		DELETE FROM listen_rollups;
 		INSERT INTO listen_rollups SELECT * FROM listen_rollup_totals;
 		DELETE FROM listen_rollup_dirty;`)
+	return err
+}
+
+// A correction only changes the rollups for its old and new recording. The
+// track index constrains the rebuild even when the account has a large history.
+type rollupRecording struct {
+	title, artists string
+}
+
+func refreshRecordingRollups(ctx context.Context, tx *sql.Tx, recordings ...rollupRecording) error {
+	const condition = " WHERE title = ? AND artists_json = ?"
+	for _, recording := range slices.Compact(recordings) {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM listen_rollups"+condition, recording.title, recording.artists); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO listen_rollups SELECT * FROM listen_rollup_totals"+condition,
+			recording.title, recording.artists); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM listen_rollup_dirty")
 	return err
 }

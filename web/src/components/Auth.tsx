@@ -47,7 +47,7 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
   const passwordError = touched.password && (!password || (creating && !requirements.valid));
 
   useEffect(() => {
-    document.title = `${creating ? "Create account" : admin ? "Administrator sign in" : "Sign in"} — Viewer`;
+    document.title = `${creating ? "Create account" : admin ? "Administrator sign in" : "Sign in"} — foss.fm`;
   }, [creating, admin]);
 
   useEffect(() => {
@@ -113,8 +113,8 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
     <main className="auth-layout">
       <section className="auth-form-panel" aria-labelledby="auth-title">
         <div className="auth-intro">
-          <h1 id="auth-title">{creating ? "Create your account" : admin ? "Administrator sign in" : "Sign in to Viewer"}</h1>
-          <p>{creating ? "Set up a profile for your listening history." : admin ? "Manage your Viewer instance and its accounts." : "Open your listening history and stats."}</p>
+          <h1 id="auth-title">{creating ? "Create your account" : admin ? "Administrator sign in" : "Sign in to foss.fm"}</h1>
+          <p>{creating ? "Set up a profile for your listening history." : admin ? "Manage your foss.fm instance and its accounts." : "Open your listening history and stats."}</p>
         </div>
         <form className="auth-form" noValidate aria-busy={working} onSubmit={(event) => void submit(event)}>
           <div className="auth-field">
@@ -153,18 +153,18 @@ export function SignIn({ onSignedIn, admin = false }: { onSignedIn: (profile: Pr
             {working ? (creating ? "Creating account…" : "Signing in…") : (creating ? "Create account" : "Sign in")}
           </button>
         </form>
-        <p className="auth-mode-switch">{admin ? <a href="/">Back to Viewer</a> : <>
-          {creating ? "Already have an account?" : "New to Viewer?"}{" "}
+        <p className="auth-mode-switch">{admin ? <a href="/">Back to foss.fm</a> : <>
+          {creating ? "Already have an account?" : "New to foss.fm?"}{" "}
           <a href={creating ? "#login" : "#register"}>{creating ? "Sign in" : "Create an account"}</a>
         </>}</p>
         <div className="auth-form-note">
           <Icon name="lock" />
-          <p>{admin ? "Use the administrator account configured on your server." : "Your account lives on this Viewer instance. Connect Navidrome in Preferences after signing in."}</p>
+          <p>{admin ? "Use the administrator account configured on your server." : "Your account lives on this foss.fm instance. Connect Navidrome in Preferences after signing in."}</p>
         </div>
       </section>
       {!studio && <ListeningPanel />}
     </main>
-    <footer className="auth-footer"><span>Viewer</span><span>Self-hosted. Made for your music.</span></footer>
+    <footer className="auth-footer"><span>foss.fm</span><span>Self-hosted. Made for your music.</span></footer>
   </div>;
 }
 
@@ -214,7 +214,7 @@ function ListeningPanel() {
           <path d="M218 287a127 127 0 0 0 143 3l-52-74-22-6-20 6Z" fill="#fff" opacity=".055" />
           <circle cx="288" cy="184" r="45" fill="var(--record-label, var(--accent))" />
           <circle cx="288" cy="184" r="38" stroke="var(--record-label-ink, var(--accent-ink))" strokeOpacity=".4" strokeWidth=".7" />
-          <text x="288" y="173" fill="var(--record-label-ink, var(--accent-ink))" textAnchor="middle" fontSize="11" fontWeight="700">Viewer</text>
+          <text x="288" y="173" fill="var(--record-label-ink, var(--accent-ink))" textAnchor="middle" fontSize="11" fontWeight="700">foss.fm</text>
           <circle cx="288" cy="184" r="4" fill="#e9e7e0" />
         </g>
         <circle cx="431" cy="52" r="15" fill="#d0d1ce" />

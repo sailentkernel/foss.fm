@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Viewer API
+  title: foss.fm API
   version: 1.0.0
   description: |
     Same-origin API for history, local settings, ingestion status, and cached artwork.
@@ -55,7 +55,7 @@ paths:
   /1/validate-token:
     get:
       operationId: validateListenBrainzToken
-      summary: Check the receiver token and return its Viewer username if valid
+      summary: Check the receiver token and return its foss.fm username if valid
       security: [{ListenBrainzToken: []}]
       responses:
         '200':
@@ -289,7 +289,7 @@ paths:
         '409':
           description: The legacy key has no recoverable secret.
         '503':
-          description: Viewer could not read the key.
+          description: foss.fm could not read the key.
   /api/v1/auth/register:
     post:
       operationId: register
@@ -316,7 +316,7 @@ paths:
       operationId: login
       security: []
       summary: Start a new browser session
-      description: Accepts local credentials or, when enabled, LDAP credentials. A first LDAP sign-in creates a Viewer account while registration is open.
+      description: Accepts local credentials or, when enabled, LDAP credentials. A first LDAP sign-in creates a foss.fm account while registration is open.
       requestBody:
         $ref: '#/components/requestBodies/Credentials'
       responses:
@@ -325,14 +325,14 @@ paths:
         '401':
           description: Invalid credentials.
         '403':
-          description: The LDAP user needs a new Viewer account and registration is closed.
+          description: The LDAP user needs a new foss.fm account and registration is closed.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '429':
           $ref: '#/components/responses/RateLimit'
         '503':
-          description: Viewer or its LDAP server is temporarily unavailable.
+          description: foss.fm or its LDAP server is temporarily unavailable.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -1394,6 +1394,101 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /api/v1/history/export:
+    get:
+      operationId: exportHistory
+      summary: Download the signed-in account's listening history
+      description: |
+        Returns all matches, newest first. Omit the date and search parameters
+        to export the full history. CSV stores credit arrays as JSON and prefixes
+        formula-like track and album titles with an apostrophe for spreadsheets.
+      parameters:
+        - in: query
+          name: format
+          required: true
+          schema: {type: string, enum: [csv, json]}
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/Timezone'
+        - $ref: '#/components/parameters/SearchText'
+        - {in: query, name: artist, schema: {type: string}, description: Exact credited artist name.}
+        - in: query
+          name: album
+          schema: {type: string}
+          description: JSON array with a release MBID, or the exact album title and canonical album credits.
+        - in: query
+          name: track
+          schema: {type: string}
+          description: JSON tuple with the exact track title and canonical artist credits.
+      responses:
+        '200':
+          description: Download containing every matching play.
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Listen'}
+            text/csv:
+              schema: {type: string}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+  /api/v1/history/listen:
+    parameters:
+      - in: query
+        name: id
+        required: true
+        schema: {type: string, pattern: '^[a-f0-9]{64}\.[1-9][0-9]*$'}
+    put:
+      operationId: updateListen
+      summary: Correct one play in the signed-in account's history
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ListenCorrection'}
+      responses:
+        '200':
+          description: Updated play with the same ID.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Listen'}
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '404': &listenMissing
+          description: No matching play in the signed-in account's history.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+        '507': &listenWriteStorageLimit
+          description: Insufficient storage to apply the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+    delete:
+      operationId: deleteListen
+      summary: Delete one play from the signed-in account's history
+      responses:
+        '204':
+          description: The specified play was deleted, or had already been deleted by this account.
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/SignInRequired'
+        '404': *listenMissing
+        '503':
+          $ref: '#/components/responses/StoreUnavailable'
+        '507': *listenWriteStorageLimit
   /api/v1/settings:
     get:
       operationId: getSettings
@@ -1697,7 +1792,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
     AdminRequired:
-      description: A Viewer administrator session is required.
+      description: A foss.fm administrator session is required.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -2093,7 +2188,7 @@ components:
         id:
           type: string
           pattern: '^[a-f0-9]{64}\.[1-9][0-9]*$'
-          description: Viewer row key, which can change after a source correction.
+          description: foss.fm row key, which can change after a source correction.
         played_at:
           $ref: '#/components/schemas/Instant'
         title: {type: string, minLength: 1}
@@ -2108,6 +2203,25 @@ components:
           description: MusicBrainz release ID when present in source metadata.
         duration_seconds: {type: integer, format: int64, minimum: 0, nullable: true}
         track_length_seconds: {type: integer, format: int64, minimum: 1, description: Full track length supplied with the listen when available.}
+    ListenCorrection:
+      type: object
+      additionalProperties: false
+      required: [played_at, title, artists]
+      description: Omit an optional field or send null to clear it. An album identity change clears the previous MusicBrainz release ID.
+      properties:
+        played_at:
+          type: string
+          format: date-time
+          description: RFC 3339 timestamp with whole-second precision.
+        title: {type: string, minLength: 1}
+        artists: {$ref: '#/components/schemas/ArtistCredits'}
+        album: {type: string, nullable: true}
+        album_artists:
+          type: array
+          nullable: true
+          items: {type: string, minLength: 1}
+        duration_seconds: {type: integer, format: int64, minimum: 0, nullable: true}
+        track_length_seconds: {type: integer, format: int64, minimum: 1, nullable: true}
     ListenPage:
       type: object
       additionalProperties: false

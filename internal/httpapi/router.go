@@ -65,10 +65,11 @@ func New(app *viewer.Accounts, cfg config.Config, assets http.Handler) http.Hand
 
 func (a api) handler(assets http.Handler) http.Handler {
 	const dates = "start_date end_date timezone"
+	const historyFilters = dates + " q artist album track"
 	routes := map[string]map[string]endpoint{
 		"/api/v1/health":                {"GET": {"", api.health, false}},
 		"/api/v1/listens/recent":        {"GET": {"limit cursor", api.recent, true}},
-		"/api/v1/listens":               {"GET": {dates + " q artist album track limit cursor exclude", api.history, true}},
+		"/api/v1/listens":               {"GET": {historyFilters + " limit cursor exclude", api.history, true}},
 		"/api/v1/listens/collection":    {"GET": {dates + " cursor mode", api.collection, true}},
 		"/api/v1/library/profile":       {"GET": {dates + " artist album track album_offset", api.musicProfile, true}},
 		"/api/v1/library/albums":        {"GET": {dates + " sort limit offset", statsRoute(false, api.browseAlbums), true}},
@@ -95,6 +96,10 @@ func (a api) handler(assets http.Handler) http.Handler {
 		}
 		routes["/api/v1/listenbrainz/tokens/secret"] = map[string]endpoint{"GET": {"id", api.revealListenBrainzKey, false}}
 		routes["/api/v1/history/import"] = map[string]endpoint{"POST": {"format", api.importHistory, false}}
+		routes["/api/v1/history/export"] = map[string]endpoint{"GET": {historyFilters + " format", api.exportHistory, true}}
+		routes["/api/v1/history/listen"] = map[string]endpoint{
+			"PUT": {"id", api.updateListen, true}, "DELETE": {"id", api.deleteListen, true},
+		}
 		routes["/api/v1/library/artist-genres"] = map[string]endpoint{"POST": {"", api.artistGenres, true}}
 		routes["/api/v1/auth/login"] = map[string]endpoint{"POST": {"", api.login, false}}
 		routes["/api/v1/auth/register"] = map[string]endpoint{"POST": {"", api.register, false}}
@@ -126,12 +131,12 @@ func (a api) handler(assets http.Handler) http.Handler {
 			securityHeaders(w, a.protection.origin != nil && origin != "")
 			if path != "/api/v1/health" && origin == "" {
 				w.Header().Set("Cache-Control", "no-store")
-				writeError(w, http.StatusForbidden, "forbidden", "Open Viewer from its configured origin.")
+				writeError(w, http.StatusForbidden, "forbidden", "Open foss.fm from its configured origin.")
 				return
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r, origin) {
 				w.Header().Set("Cache-Control", "no-store")
-				writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
+				writeError(w, http.StatusForbidden, "forbidden", "Use foss.fm from its own origin.")
 				return
 			}
 		}
@@ -223,7 +228,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 				setRequestActor(w, profile.Username)
 				target.profile = profile
 				if admin && !profile.IsAdmin {
-					writeError(w, http.StatusForbidden, "admin_required", "This area is restricted to the Viewer administrator.")
+					writeError(w, http.StatusForbidden, "admin_required", "This area is restricted to the foss.fm administrator.")
 					return
 				}
 			}
@@ -285,13 +290,13 @@ func invalidQuery(w http.ResponseWriter, message string) {
 
 func readJSON(w http.ResponseWriter, r *http.Request, size int64, value any) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-		writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
+		writeError(w, http.StatusForbidden, "forbidden", "Use foss.fm from its own origin.")
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		parsed, err := url.Parse(origin)
 		if err != nil || parsed.Host != r.Host {
-			writeError(w, http.StatusForbidden, "forbidden", "Use Viewer from its own origin.")
+			writeError(w, http.StatusForbidden, "forbidden", "Use foss.fm from its own origin.")
 			return false
 		}
 	}

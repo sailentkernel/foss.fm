@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { AccountProps } from "../App";
-import { getPlayData, send } from "../api/client";
+import { getPlayData, invalidatePlayData, send } from "../api/client";
 import type { Activity, AlbumSummary, ArtistMapData, CatalogAlbums, CatalogArtists, Comparison, Listen, ListeningBreakdown, Overview, Rankings, Settings, HistoryStatus, SettingsInput, Velocity as VelocityData } from "../api/client";
 import { AccountSettings, ListenerProfile } from "../components/Account";
 import { ArtworkEditor, ArtworkImage, PhotoCredit, useArtwork } from "../components/Artwork";
@@ -20,6 +20,7 @@ import { People, PublicProfileResults } from "../components/People";
 import { Icon, PageHeading, Shell } from "../components/Shell";
 import { NavidromeSettings } from "../components/NavidromeSettings";
 import { HistoryImportForm } from "../components/HistoryImport";
+import { HistoryExport, ListenEditor } from "../components/HistoryManagement";
 import { albumKey, calendarLabel, coverageLabels, label, listeningTime, localDay, playCount, shift, validZone } from "../model";
 import { useCatalog } from "./useCatalog";
 import { useMusicProfile } from "./useMusicProfile";
@@ -99,6 +100,8 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
   const [detail, setDetail] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState<string>();
   const [editingArtwork, setEditingArtwork] = useState<Edit | null>(null);
+  const [editingListen, setEditingListen] = useState<Listen | null>(null);
+  const [listenNotice, setListenNotice] = useState("");
   const [zoneDraft, setZoneDraft] = useState(zone);
   const [dateError, setDateError] = useState("");
   const [reload, setReload] = useState(0);
@@ -171,13 +174,15 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
       setDay(null);
       setDetail(null);
       setEditingArtwork(null);
+      setEditingListen(null);
+      setListenNotice("");
       setQuiltOrder("plays");
     }
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
   useEffect(() => {
-    document.title = `${page === "missing" ? "Page not found" : isLabs && experiment ? labDefinitions[experiment].name : pages[page]} — Viewer`;
+    document.title = `${page === "missing" ? "Page not found" : isLabs && experiment ? labDefinitions[experiment].name : pages[page]} — foss.fm`;
   }, [page, experiment, isLabs]);
   useEffect(() => { keep(preferenceKey + "time-unit", unit); }, [preferenceKey, unit]);
   useEffect(() => {
@@ -460,7 +465,8 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
   const catalog = page === "albums" ? albumCatalog : artistCatalog;
   const feedStatus = feed.error ? listNotice(feed.error, feed.retry) :
     feed.busy && !feed.page ? <p className="notice" role="status">Loading listens…</p> : null;
-  const table = (items: Listen[]) => <ListenTable rows={items} zone={zone} artwork={artwork.batch} edit={(row) =>
+  const table = (items: Listen[], editListen?: (row: Listen) => void) => <ListenTable rows={items} zone={zone}
+    artwork={artwork.batch} editListen={editListen} edit={(row) =>
     setEditingArtwork({ kind: "album", title: row.album!, reference: row.id })} />;
   function otherLink(date: string, names: string[]) {
     const selection = new URLSearchParams({ from: date, to: shift(date, 1) });
@@ -491,6 +497,10 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
               clearDay();
             }} />
             <HistoryImportForm onImported={refreshHistory} account={profile.username} />
+            <section className="settings-panel" aria-labelledby="export-history-heading">
+              <h2 id="export-history-heading">Export listening history</h2>
+              <HistoryExport />
+            </section>
           </>,
           labs: <section className="preference-section" aria-labelledby="labs-preferences">
             <h2 id="labs-preferences">Labs</h2>
@@ -607,14 +617,16 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
             {!scopedHistory && <a className="settings-button" href="#settings?section=history">Import listening history</a>}
           </div>}
         </SectionHeading>
+        {page === "history" && feedQuery && <HistoryExport filters={feedQuery} />}
         {day && <div className="filter-message">
           <span>{label(day, true)}</span>
           <button className="text-link" onClick={() => setDetail(day)}>Day details</button>
           <button className="text-link" onClick={clearDay}>Clear day filter</button>
         </div>}
         {feedStatus}
+        {page === "history" && listenNotice && <p className="notice" role="status">{listenNotice}</p>}
         {scopedHistory && <p className="filter-message"><span>Filtered history</span><a className="text-link" href={historyLink()}>Clear filter</a></p>}
-        {feedRows.length ? table(feedRows) : feed.page && <EmptyState title="No matching plays">
+        {feedRows.length ? table(feedRows, page === "history" ? setEditingListen : undefined) : feed.page && <EmptyState title="No matching plays">
           {query ? <button className="settings-button" onClick={() => updateParam("q", "")}>Clear search</button> : <p>Choose another listening period.</p>}
         </EmptyState>}
         {page === "overview" ? <div className="table-toolbar">
@@ -799,6 +811,14 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
       <ArtworkEditor title={editingArtwork.title} kind={editingArtwork.kind} item={currentArtwork} sourceID={settings.source_id}
         onSaved={() => { setEditingArtwork(null); artwork.refresh(); }} />
     </Dialog>}
+    {page === "history" && editingListen && <ListenEditor row={editingListen} onClose={() => setEditingListen(null)}
+      onChanged={message => {
+        setEditingListen(null);
+        setListenNotice(message);
+        invalidatePlayData();
+        feed.retry();
+        refreshHistory();
+      }} />}
   </Shell>;
 }
 

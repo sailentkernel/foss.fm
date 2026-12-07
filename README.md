@@ -1,10 +1,10 @@
-# Navidrome Viewer
+# foss.fm
 
 A self-hosted dashboard for your listening history. Connect Navidrome for new
-plays or import an export to see your existing history. Viewer stores each
+plays or import an export to see your existing history. foss.fm stores each
 account’s history in SQLite.
 
-![Viewer Overview with play counts, album covers, and daily activity from sample listening history](docs/images/overview.webp)
+![foss.fm Overview with play counts, album covers, and daily activity from sample listening history](docs/images/overview.webp)
 
 [Docker Compose](#docker-compose) · [Run from source](#run-from-source) ·
 [Connect Navidrome](#connect-navidrome) · [Import past plays](#import-past-plays) ·
@@ -13,11 +13,11 @@ account’s history in SQLite.
 ## Docker Compose
 
 Install Docker with Compose. Run these commands on the machine that will host
-Viewer.
+foss.fm.
 
 ```sh
-git clone https://github.com/sailentkernel/maloja-viewer.git
-cd maloja-viewer
+git clone https://github.com/sailentkernel/foss.fm.git
+cd foss.fm
 docker compose up -d --build
 ```
 
@@ -27,7 +27,7 @@ from another machine, see [HTTPS](#https).
 
 ```sh
 docker compose logs -f dashboard  # Follow server logs
-docker compose stop              # Stop Viewer and keep its data
+docker compose stop              # Stop foss.fm and keep its data
 docker compose up -d             # Start it again
 ```
 
@@ -57,7 +57,7 @@ for local access.
 ## Run from source
 
 Use Go 1.24 or newer and Node.js 24 or newer. From the repository root, build
-the web app and start Viewer with a project-local database.
+the web app and start foss.fm with a project-local database.
 
 ```sh
 (cd web && npm ci && npm run build)
@@ -107,29 +107,29 @@ this setup and use local HTTP settings.
 
    ```dotenv
    ND_LISTENBRAINZ_ENABLED=true
-   ND_LISTENBRAINZ_BASEURL=https://viewer.example.com/1/
+   ND_LISTENBRAINZ_BASEURL=https://fossfm.example.com/1/
    ```
 
    Use `http://127.0.0.1:8080/1/` when Navidrome runs directly on the same host.
-   If both containers share a private Docker network, use the Viewer service
+   If both containers share a private Docker network, use the foss.fm service
    address on that network, for example `http://dashboard:8080/1/`. For a
-   connection across hosts, use Viewer’s HTTPS URL.
+   connection across hosts, use foss.fm’s HTTPS URL.
 
-2. In Viewer, open **Preferences → Navidrome**, select **Generate API key**,
+2. In foss.fm, open **Preferences → Navidrome**, select **Generate API key**,
    and use the copy button next to the key.
 3. In the listener’s Navidrome **Personal Settings**, enable **Scrobble to
-   ListenBrainz**, paste the Viewer key, and save. Repeat for each listener,
-   using their own Viewer key.
+   ListenBrainz**, paste the foss.fm key, and save. Repeat for each listener,
+   using their own foss.fm key.
 4. Play a track long enough for Navidrome to scrobble it. Look for the play
-   under **Recently played** in Viewer. If linking fails, check the URL from
+   under **Recently played** in foss.fm. If linking fails, check the URL from
    the Navidrome server and confirm you copied the active key.
 
-![Viewer’s Navidrome preferences showing the ListenBrainz URL and Generate API key button](docs/images/connect-navidrome.webp)
+![foss.fm’s Navidrome preferences showing the ListenBrainz URL and buttons to generate, reveal, copy, and delete API keys](docs/images/connect-navidrome.webp)
 
 Generating a key keeps your existing keys active. In **Preferences → Navidrome**,
 use the eye icon to show or hide a key and the trash icon to delete it. Keys
-from older Viewer versions still work and can be deleted here. Generate a new
-key if you need to copy one of those values, then update Navidrome.
+created before key reveal was available still work and can be deleted here.
+Generate a new key if you need to copy one of those values, then update Navidrome.
 See [Navidrome’s scrobbling guide](https://www.navidrome.org/docs/usage/features/scrobbling/).
 
 <details>
@@ -165,9 +165,20 @@ Open **Overview** and choose **Lifetime** to see older imports. File imports
 skip matching plays already in your history. Navidrome sends new scrobbles
 after linking. Use an import to bring in earlier plays.
 
-Navidrome usually sends track length, so Viewer marks those listening-time
+Navidrome usually sends track length, so foss.fm marks those listening-time
 totals as approximate. Plays without duration still count. A collaboration
 adds one play to the overall total and one to each credited artist.
+
+## Export or correct listening history
+
+Open **History** and choose **Export CSV** or **Export JSON** to download every
+play matching your current date range and search. For your full history, use
+the export buttons under **Preferences → Listening history**. Exports include
+UTC timestamps and artist credits.
+
+Choose **Edit play** next to a track in **History** to correct its details or
+delete that individual play. The correction updates your listening totals and
+charts, and the play's timestamp is entered in UTC.
 
 ## Explore the dashboard
 
@@ -186,13 +197,13 @@ Studio. You can set your display timezone under **Listening history**. An admini
 | `LISTEN_ADDR` | Go’s bind address. Default `127.0.0.1:8080`. Compose fixes this at `:8080` inside the container. |
 | `VIEWER_ADMIN_USERNAME` | Username to manage as the instance administrator. Optional. |
 | `VIEWER_ADMIN_PASSWORD` | Set a password to create the administrator or change its password. Leave it empty to retain an existing active account’s password. |
-| `VIEWER_PUBLIC_ORIGIN` | Browser-facing HTTPS origin, for example `https://viewer.example.com` without a trailing slash. Leave it empty for local HTTP. |
+| `VIEWER_PUBLIC_ORIGIN` | Browser-facing HTTPS origin, for example `https://fossfm.example.com` without a trailing slash. Leave it empty for local HTTP. |
 | `VIEWER_TRUSTED_PROXIES` | Comma-separated CIDRs of proxies authorized to set forwarding headers. |
 
 ### Administrator
 
 Set both admin variables to create a new admin. To promote an active local
-account and keep its password, set only its username. Restart Viewer, sign in,
+account and keep its password, set only its username. Restart foss.fm, sign in,
 and open `/admin` to manage accounts, sign-ups, artwork jobs, and the activity log.
 Changing the password ends existing admin sessions. Removing both variables and
 restarting disables the managed admin account.
@@ -203,12 +214,12 @@ LDAP is off by default. To enable it, set `VIEWER_LDAP_URL` and
 `VIEWER_LDAP_BASE_DN` in your `.env` file. Add search account credentials if
 your directory requires them. With Docker Compose, run `docker compose up -d`
 to recreate the service. When running from source, export the same variables
-and restart Viewer.
+and restart foss.fm.
 
 ```dotenv
 VIEWER_LDAP_URL=ldaps://ldap.example.com
 VIEWER_LDAP_BASE_DN='ou=people,dc=example,dc=com'
-VIEWER_LDAP_BIND_DN='cn=viewer,ou=services,dc=example,dc=com'
+VIEWER_LDAP_BIND_DN='cn=fossfm,ou=services,dc=example,dc=com'
 VIEWER_LDAP_BIND_PASSWORD='replace-with-your-search-account-password'
 ```
 
@@ -221,33 +232,33 @@ VIEWER_LDAP_BIND_PASSWORD='replace-with-your-search-account-password'
 | `VIEWER_LDAP_ID_ATTRIBUTE` | Unique, immutable attribute that the search account must be able to read. Defaults to `entryUUID`. For Active Directory, use `objectGUID`. |
 | `VIEWER_LDAP_USER_FILTER` | Optional LDAP filter that further limits eligible entries, e.g. `(objectClass=inetOrgPerson)`. |
 
-Viewer verifies the directory’s TLS certificate. For a private CA, make the
-CA bundle available to Viewer and set `SSL_CERT_FILE` in the server
+foss.fm verifies the directory’s TLS certificate. For a private CA, make the
+CA bundle available to foss.fm and set `SSL_CERT_FILE` in the server
 environment. In Docker, mount the bundle into the container and set
 `SSL_CERT_FILE` to that path using a Compose override.
 
 Directory users choose **Sign in** and enter their directory username and
 password. Usernames are lowercased and must be 3–32 characters, starting
 with a letter or number and using letters, numbers, dots, underscores or
-hyphens. The first successful LDAP sign-in creates a Viewer account if
+hyphens. The first successful LDAP sign-in creates a foss.fm account if
 registration is open. Later sign-ins use the directory entry’s stable ID.
 If the directory username changes, the user signs in with the new name and
-keeps their original Viewer profile and history.
+keeps their original foss.fm profile and history.
 
 Existing local accounts keep their passwords and take precedence over LDAP
 for matching usernames. The deployment-managed administrator uses a local
-account. Viewer stores no users’ LDAP passwords. Directory changes affect the
-next sign-in. Administrators can ban an account in Viewer to revoke its active
+account. foss.fm stores no users’ LDAP passwords. Directory changes affect the
+next sign-in. Administrators can ban an account in foss.fm to revoke its active
 sessions immediately.
 
 ### HTTPS
 
 Terminate HTTPS at a reverse proxy and set the public origin and the CIDRs of
-the proxies Viewer will receive connections from. A proxy connecting from
+the proxies foss.fm will receive connections from. A proxy connecting from
 IPv4 loopback on a direct Go install can use `127.0.0.1/32`. For Compose, use
-the actual source address or subnet Viewer sees inside the container.
+the actual source address or subnet foss.fm sees inside the container.
 
-Forward all paths to Viewer, including `/1/`, and pass through the
+Forward all paths to foss.fm, including `/1/`, and pass through the
 `Authorization` header. Preserve the public `Host`, set a single
 `X-Forwarded-Proto: https` value, and replace incoming `X-Forwarded-For` at
 the edge with the client address. Trusted inner proxies can then append their
@@ -256,28 +267,28 @@ Keep the backend reachable only by the proxy and trusted services.
 
 ### Back up and upgrade
 
-Stop Viewer and back up the full Docker data volume or, for a Go install, the
+Stop foss.fm and back up the full Docker data volume or, for a Go install, the
 files at `DATABASE_PATH` and the adjacent `${DATABASE_PATH}.accounts/`
-directory. Start the new version with the same path or volume. Use one Viewer
+directory. Start the new version with the same path or volume. Use one foss.fm
 process per SQLite data directory.
 
 The accounts directory includes `listenbrainz.key` once an API key has been
-generated. Keep it with your backup so Viewer can reveal and copy your keys.
+generated. Keep it with your backup so foss.fm can reveal and copy your keys.
 
 <details>
 <summary>Upgrade a legacy single-account installation</summary>
 
-If your history lives directly at `DATABASE_PATH`, create a Viewer account
+If your history lives directly at `DATABASE_PATH`, create a foss.fm account
 first and stop the server. Find the account ID in
 `${DATABASE_PATH}.accounts/accounts.db` with
-`SELECT id FROM accounts WHERE username = 'your-viewer-username';`.
+`SELECT id FROM accounts WHERE username = 'your-fossfm-username';`.
 Use SQLite’s `.backup` command to copy the original database to
 `${DATABASE_PATH}.accounts/<account-id>/history.db`. Copy any
 `.source-<hash>.db` and `.imports.db` archives into that directory, renaming
 their prefix to `history.db`.
 
-Ensure Viewer can write the copies and has space for SQLite to rebuild them.
-Start Viewer and sign in to migrate the history and artwork. Keep the original
+Ensure foss.fm can write the copies and has space for SQLite to rebuild them.
+Start foss.fm and sign in to migrate the history and artwork. Keep the original
 backup private and rotate any still-valid upstream credentials it contains.
 
 </details>
@@ -293,7 +304,7 @@ go vet ./...
 
 [OpenAPI](docs/openapi.yaml) covers receiver requests, statistics, and the rest
 of the HTTP API. When retrying a failed receiver batch, resend the same
-payload. Viewer matches plays by timestamp and recording within each account.
+payload. foss.fm matches plays by timestamp and recording within each account.
 Overlap between receiver submissions and file imports can count twice.
 
 After changing the API spec, run `npm run api:types` in `web/` to regenerate

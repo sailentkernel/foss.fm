@@ -196,7 +196,7 @@ func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) e
 	if err := tx.QueryRowContext(ctx, "PRAGMA legacy_history.user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 1 || version > 9 {
+	if version < 1 || version > 10 {
 		return fmt.Errorf("unsupported archive schema version %d", version)
 	}
 	fields := "id, played_at_epoch, title, artists_json, album, duration_seconds"
@@ -209,10 +209,28 @@ func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) e
 	if version >= 6 {
 		fields += ", duration_played_ms, track_length_ms, listenbrainz_metadata"
 	}
-	queries := []string{
-		"INSERT INTO main.listens (" + fields + ") SELECT " + fields + " FROM legacy_history.listens WHERE true ON CONFLICT (id) DO NOTHING",
-		"INSERT INTO main.listen_artists (listen_id, artist, artist_played_at) SELECT credits.listen_id, credits.artist, listens.played_at_epoch FROM legacy_history.listen_artists AS credits JOIN main.listens ON id = listen_id WHERE true ON CONFLICT DO NOTHING",
+	var queries []string
+	if version >= 9 {
+		var hasDeletedListens bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM legacy_history.sqlite_schema WHERE type = 'table' AND name = 'deleted_listens')
+		`).Scan(&hasDeletedListens); err != nil {
+			return err
+		}
+		if hasDeletedListens {
+			queries = append(queries,
+				"INSERT INTO main.deleted_listens SELECT id FROM legacy_history.deleted_listens WHERE true ON CONFLICT DO NOTHING",
+				"DELETE FROM main.listens WHERE id IN (SELECT id FROM legacy_history.deleted_listens)",
+			)
+		}
 	}
+	queries = append(queries,
+		"INSERT INTO main.listens ("+fields+") SELECT "+fields+" FROM legacy_history.listens WHERE true ON CONFLICT (id) DO NOTHING",
+		`INSERT INTO main.listen_artists (listen_id, artist, artist_played_at)
+			SELECT credits.listen_id, credits.artist, listens.played_at_epoch
+			FROM legacy_history.listen_artists AS credits JOIN main.listens ON id = credits.listen_id
+			WHERE true ON CONFLICT DO NOTHING`,
+	)
 	if version >= 2 {
 		queries = append(queries, "INSERT INTO main.artwork SELECT * FROM legacy_history.artwork WHERE true ON CONFLICT (key) DO NOTHING")
 	}
@@ -220,6 +238,9 @@ func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) e
 		if _, err := tx.ExecContext(ctx, query); err != nil {
 			return err
 		}
+	}
+	if err := rebuildListenRollups(ctx, tx); err != nil {
+		return err
 	}
 	if err := updateLocalCoverage(ctx, tx, time.Time{}); err != nil {
 		return err

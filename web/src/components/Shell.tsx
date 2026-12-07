@@ -40,10 +40,10 @@ export function Icon({ name }: { name: IconName }) {
 export function Brand({ href }: { href?: string }) {
   const wordmark = <><span className="brand-mark" aria-hidden="true">
     <span className="brand-record"><Icon name="record" /></span><span className="brand-terminal">{">_"}</span>
-  </span><span className="brand-name">Viewer</span></>;
+  </span><span className="brand-name">foss.fm</span></>;
   return href
-    ? <a className="brand" href={href} aria-label="Viewer home">{wordmark}</a>
-    : <div className="brand" aria-label="Viewer">{wordmark}</div>;
+    ? <a className="brand" href={href} aria-label="foss.fm home">{wordmark}</a>
+    : <div className="brand" aria-label="foss.fm">{wordmark}</div>;
 }
 
 type NavLink = { label: string; href: string; icon: IconName; active?: boolean };

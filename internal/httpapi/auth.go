@@ -137,7 +137,7 @@ func (a api) credentials(w http.ResponseWriter, r *http.Request, register bool) 
 		}
 	case errors.Is(err, accounts.ErrBusy):
 		w.Header().Set("Retry-After", "2")
-		writeError(w, http.StatusServiceUnavailable, "busy", "Viewer is busy. Try again in a moment.")
+		writeError(w, http.StatusServiceUnavailable, "busy", "foss.fm is busy. Try again in a moment.")
 	case errors.Is(err, errLDAPUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "ldap_unavailable", "LDAP sign-in is temporarily unavailable.")
 	default:

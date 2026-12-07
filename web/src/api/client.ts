@@ -9,15 +9,19 @@ let activeAccount: string | undefined;
 let playSource: string | undefined;
 let playCache = new Map<string, unknown>();
 
+export function invalidatePlayData() {
+  playCache = new Map();
+}
+
 export function setSessionAccount(account?: string) {
   activeAccount = account;
-  playCache = new Map();
+  invalidatePlayData();
 }
 
 export function setPlaySource(source: string) {
   if (source === playSource) return;
   playSource = source;
-  playCache = new Map();
+  invalidatePlayData();
 }
 
 function requestHeaders(account?: string) {
@@ -47,6 +51,7 @@ export type ArtistMapData = components["schemas"]["ArtistMap"];
 export type ArtistTracks = components["schemas"]["ArtistTracks"];
 export type Velocity = components["schemas"]["Velocity"];
 export type Listen = components["schemas"]["Listen"];
+export type ListenCorrection = components["schemas"]["ListenCorrection"];
 export type Overview = components["schemas"]["Overview"];
 export type Rankings = components["schemas"]["Rankings"];
 export type Activity = components["schemas"]["Activity"];
@@ -147,6 +152,23 @@ export async function importHistory(file: File, format: paths["/api/v1/history/i
   });
   checkSession(response, account);
   return json<HistoryImport>(response);
+}
+
+export type HistoryExportFormat = paths["/api/v1/history/export"]["get"]["parameters"]["query"]["format"];
+
+export async function exportHistory(format: HistoryExportFormat, filters: Record<string, string>, signal: AbortSignal) {
+  const account = activeAccount;
+  const headers = requestHeaders(account);
+  const type = format === "csv" ? "text/csv" : "application/json";
+  headers.set("Accept", type);
+  const query = new URLSearchParams({ ...filters, format });
+  const response = await fetch("/api/v1/history/export?" + query, {
+    headers, signal, cache: "no-store", credentials: "same-origin",
+  });
+  checkSession(response, account);
+  if (!response.ok) await json(response);
+  if (!response.headers.get("content-type")?.includes(type)) throw new Error("The dashboard did not return a history file.");
+  return response.blob();
 }
 
 async function json<T>(response: Response): Promise<T> {

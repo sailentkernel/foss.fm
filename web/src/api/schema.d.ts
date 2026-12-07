@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Check the receiver token and return its Viewer username if valid */
+        /** Check the receiver token and return its foss.fm username if valid */
         get: operations["validateListenBrainzToken"];
         put?: never;
         post?: never;
@@ -155,7 +155,7 @@ export interface paths {
         put?: never;
         /**
          * Start a new browser session
-         * @description Accepts local credentials or, when enabled, LDAP credentials. A first LDAP sign-in creates a Viewer account while registration is open.
+         * @description Accepts local credentials or, when enabled, LDAP credentials. A first LDAP sign-in creates a foss.fm account while registration is open.
          */
         post: operations["login"];
         delete?: never;
@@ -786,6 +786,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/history/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the signed-in account's listening history
+         * @description Returns all matches, newest first. Omit the date and search parameters
+         *     to export the full history. CSV stores credit arrays as JSON and prefixes
+         *     formula-like track and album titles with an apostrophe for spreadsheets.
+         */
+        get: operations["exportHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/listen": {
+        parameters: {
+            query: {
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Correct one play in the signed-in account's history */
+        put: operations["updateListen"];
+        post?: never;
+        /** Delete one play from the signed-in account's history */
+        delete: operations["deleteListen"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -1123,7 +1165,7 @@ export interface components {
         /** @description Trimmed credited names in UTF-8 byte order with exact duplicates removed. */
         ArtistCredits: string[];
         Listen: {
-            /** @description Viewer row key, which can change after a source correction. */
+            /** @description foss.fm row key, which can change after a source correction. */
             id: string;
             played_at: components["schemas"]["Instant"];
             title: string;
@@ -1142,6 +1184,22 @@ export interface components {
              * @description Full track length supplied with the listen when available.
              */
             track_length_seconds?: number;
+        };
+        /** @description Omit an optional field or send null to clear it. An album identity change clears the previous MusicBrainz release ID. */
+        ListenCorrection: {
+            /**
+             * Format: date-time
+             * @description RFC 3339 timestamp with whole-second precision.
+             */
+            played_at: string;
+            title: string;
+            artists: components["schemas"]["ArtistCredits"];
+            album?: string | null;
+            album_artists?: string[] | null;
+            /** Format: int64 */
+            duration_seconds?: number | null;
+            /** Format: int64 */
+            track_length_seconds?: number | null;
         };
         ListenPage: {
             items: components["schemas"]["Listen"][];
@@ -1449,7 +1507,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description A Viewer administrator session is required. */
+        /** @description A foss.fm administrator session is required. */
         AdminRequired: {
             headers: {
                 [name: string]: unknown;
@@ -1895,7 +1953,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Viewer could not read the key. */
+            /** @description foss.fm could not read the key. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1951,7 +2009,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The LDAP user needs a new Viewer account and registration is closed. */
+            /** @description The LDAP user needs a new foss.fm account and registration is closed. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1961,7 +2019,7 @@ export interface operations {
                 };
             };
             429: components["responses"]["RateLimit"];
-            /** @description Viewer or its LDAP server is temporarily unavailable. */
+            /** @description foss.fm or its LDAP server is temporarily unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3200,6 +3258,147 @@ export interface operations {
             };
             503: components["responses"]["StoreUnavailable"];
             /** @description The account or data volume has insufficient storage for this import. No plays were added. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    exportHistory: {
+        parameters: {
+            query: {
+                format: "csv" | "json";
+                /**
+                 * @description Inclusive local calendar date. Defaults with end_date as specified by each operation.
+                 * @example 2026-02-11
+                 */
+                start_date?: components["parameters"]["StartDate"];
+                /**
+                 * @description Exclusive local calendar date, later than start_date. Defaults with start_date as specified by each operation.
+                 * @example 2026-02-14
+                 */
+                end_date?: components["parameters"]["EndDate"];
+                /**
+                 * @description IANA timezone, UTC, or a fixed offset in ±HH:MM form. Unknown names and Local are invalid.
+                 * @example Europe/Helsinki
+                 */
+                timezone?: components["parameters"]["Timezone"];
+                /**
+                 * @description Literal substring of title, album or one credited artist, compared after trimming the query and applying Unicode simple lowercase. Accents are significant.
+                 * @example harbor
+                 */
+                q?: components["parameters"]["SearchText"];
+                /** @description Exact credited artist name. */
+                artist?: string;
+                /** @description JSON array with a release MBID, or the exact album title and canonical album credits. */
+                album?: string;
+                /** @description JSON tuple with the exact track title and canonical artist credits. */
+                track?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Download containing every matching play. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Listen"][];
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            503: components["responses"]["StoreUnavailable"];
+        };
+    };
+    updateListen: {
+        parameters: {
+            query: {
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListenCorrection"];
+            };
+        };
+        responses: {
+            /** @description Updated play with the same ID. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Listen"];
+                };
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            /** @description No matching play in the signed-in account's history. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["StoreUnavailable"];
+            /** @description Insufficient storage to apply the change. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteListen: {
+        parameters: {
+            query: {
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The specified play was deleted, or had already been deleted by this account. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidQuery"];
+            401: components["responses"]["SignInRequired"];
+            /** @description No matching play in the signed-in account's history. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["StoreUnavailable"];
+            /** @description Insufficient storage to apply the change. */
             507: {
                 headers: {
                     [name: string]: unknown;

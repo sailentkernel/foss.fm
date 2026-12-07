@@ -267,7 +267,7 @@ export function AppearancePreferences({ appearance }: { appearance: AppearanceSe
           <optgroup label="Seasonal themes">
             {Object.entries(seasonalThemes).map(([id, palette]) => <option key={id} value={id}>{palette.label}</option>)}
           </optgroup>
-          <optgroup label="Viewer themes">
+          <optgroup label="foss.fm themes">
             {legacyThemes.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}
           </optgroup>
         </select>

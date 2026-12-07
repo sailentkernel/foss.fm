@@ -7,7 +7,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
+	"time"
 )
 
 type ListenInput struct {
@@ -191,13 +194,30 @@ func listenOrder(query ListenQuery) string {
 
 func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage, error) {
 	result := ListenPage{Items: make([]Listen, 0, query.Limit+1)}
-	err := s.read(ctx, func(tx *sql.Tx) error {
+	limited := query
+	limited.Limit++
+	var err error
+	result.Coverage, err = s.WalkListens(ctx, limited, func(row Listen) error {
+		result.Items = append(result.Items, row)
+		return nil
+	})
+	if len(result.Items) > query.Limit {
+		result.HasMore = true
+		result.Items = result.Items[:query.Limit]
+	}
+	return result, err
+}
+
+// WalkListens reads matching listens in chronological descending order from a single snapshot.
+// A zero limit visits every match.
+func (s *Store) WalkListens(ctx context.Context, query ListenQuery, visit func(Listen) error) (coverage Coverage, err error) {
+	err = s.read(ctx, func(tx *sql.Tx) error {
 		var err error
-		result.Coverage, err = readCoverage(ctx, tx)
+		coverage, err = readCoverage(ctx, tx)
 		if err != nil {
 			return err
 		}
-		bounds, ok := result.Coverage.restrict(query.Bounds)
+		bounds, ok := coverage.restrict(query.Bounds)
 		if !ok {
 			return nil
 		}
@@ -214,8 +234,12 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 				args = append([]any{matches}, args...)
 			}
 		}
-		rows, err := tx.QueryContext(ctx, prefix+"SELECT "+listenColumns+filter+
-			listenOrder(query)+" LIMIT ?", append(args, query.Limit+1)...)
+		statement := prefix + "SELECT " + listenColumns + filter + listenOrder(query)
+		if query.Limit > 0 {
+			statement += " LIMIT ?"
+			args = append(args, query.Limit)
+		}
+		rows, err := tx.QueryContext(ctx, statement, args...)
 		if err != nil {
 			return err
 		}
@@ -225,15 +249,115 @@ func (s *Store) ListListens(ctx context.Context, query ListenQuery) (ListenPage,
 			if err != nil {
 				return err
 			}
-			result.Items = append(result.Items, row)
+			if err := visit(row); err != nil {
+				return err
+			}
 		}
 		return rows.Err()
 	})
-	if len(result.Items) > query.Limit {
-		result.HasMore = true
-		result.Items = result.Items[:query.Limit]
+	return coverage, err
+}
+
+func (s *Store) UpdateListen(ctx context.Context, id string, input ListenInput, now time.Time) (listen Listen, err error) {
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		var previous rollupRecording
+		prior, err := scanListen(tx.QueryRowContext(ctx, "SELECT "+listenColumns+", artists_json FROM listens WHERE id = ?", id),
+			&previous.artists)
+		if err != nil {
+			return err
+		}
+		if err := rebuildListenRollups(ctx, tx); err != nil {
+			return err
+		}
+		previous.title = prior.Title
+		input.Artists = preserveCreditOrder(prior.Artists, input.Artists)
+		input.AlbumArtists = preserveCreditOrder(prior.AlbumArtists, input.AlbumArtists)
+		// A release ID only describes the original album title and credits.
+		release := prior.ReleaseMBID
+		if !sameAlbumTitle(prior.Album, input.Album) || !slices.Equal(albumCredits(prior.ListenInput), albumCredits(input)) {
+			release = ""
+		}
+		current := rollupRecording{input.Title, string(jsonTuple(input.Artists))}
+		listen, err = scanListen(tx.QueryRowContext(ctx, `
+			UPDATE listens SET played_at_epoch = ?1, title = ?2, artists_json = ?3, album = ?4,
+				album_artists_json = ?5, release_mbid = ?6,
+				duration_played_ms = CASE WHEN `+measuredSecondsSQL+` IS ?7 THEN duration_played_ms END,
+				duration_seconds = ?7,
+				track_length_ms = CASE WHEN `+estimatedSecondsSQL+` IS ?8 THEN track_length_ms END,
+				track_length_seconds = ?8
+			WHERE id = ?9 RETURNING `+listenColumns, input.PlayedAtUnix, input.Title, string(jsonTuple(input.Artists)), input.Album,
+			string(jsonTuple(input.AlbumArtists)), release, input.DurationSeconds, input.TrackLengthSeconds, id))
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(prior.Artists, input.Artists) {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM listen_artists WHERE listen_id = ?", id); err != nil {
+				return err
+			}
+			for _, artist := range input.Artists {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO listen_artists (listen_id, artist, artist_played_at) VALUES (?, ?, ?)", id, artist, input.PlayedAtUnix); err != nil {
+					return err
+				}
+			}
+		}
+		if err := refreshRecordingRollups(ctx, tx, previous, current); err != nil {
+			return err
+		}
+		return updateLocalCoverage(ctx, tx, now)
+	})
+	return listen, err
+}
+
+func preserveCreditOrder(prior, canonical []string) []string {
+	if slices.IsSorted(prior) {
+		return canonical
 	}
-	return result, err
+	sorted := slices.Clone(prior)
+	slices.Sort(sorted)
+	if slices.Equal(sorted, canonical) {
+		return prior
+	}
+	return canonical
+}
+
+func sameAlbumTitle(left, right *string) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
+func albumCredits(input ListenInput) []string {
+	if len(input.AlbumArtists) > 0 {
+		return input.AlbumArtists
+	}
+	return input.Artists
+}
+
+func (s *Store) DeleteListen(ctx context.Context, id string, now time.Time) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if err := rebuildListenRollups(ctx, tx); err != nil {
+			return err
+		}
+		var recording rollupRecording
+		err := tx.QueryRowContext(ctx, "DELETE FROM listens WHERE id = ? RETURNING title, artists_json", id).
+			Scan(&recording.title, &recording.artists)
+		if errors.Is(err, sql.ErrNoRows) {
+			// A retry after a successful deletion is harmless.
+			var deleted string
+			return tx.QueryRowContext(ctx, "SELECT id FROM deleted_listens WHERE id = ?", id).Scan(&deleted)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO deleted_listens (id) VALUES (?)", id); err != nil {
+			return err
+		}
+		if err := refreshRecordingRollups(ctx, tx, recording); err != nil {
+			return err
+		}
+		return updateLocalCoverage(ctx, tx, now)
+	})
 }
 
 type listenerRow interface {
