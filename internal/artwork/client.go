@@ -39,6 +39,7 @@ type ProviderWait struct {
 	Host, Reason  string
 	Until         time.Time
 	alreadyPaused bool
+	quickRetry    bool
 }
 
 func (e *ProviderWait) Error() string { return e.Host + " " + e.Reason }
@@ -52,16 +53,20 @@ type requestGate struct {
 	cooldown atomic.Pointer[ProviderWait]
 	penalty  uint
 	healthy  int
+	busy     uint
 }
 
 // Back off on MusicBrainz rate-limit responses, then move toward the normal
 // spacing after sustained successful requests. All fields are guarded by slot.
-func (g *requestGate) observeMusicStatus(status int) {
+func (g *requestGate) observeMusicStatus(status int, zone string) {
 	switch status {
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-		g.penalty = min(2, g.penalty+1)
-		g.healthy = 0
+		if zone != "global" && zone != "search" {
+			g.penalty = min(2, g.penalty+1)
+			g.healthy = 0
+		}
 	case http.StatusOK, http.StatusNotFound, http.StatusGone:
+		g.busy = 0
 		if g.penalty != 0 {
 			g.healthy++
 			if g.healthy == 8 {
@@ -75,8 +80,28 @@ func (g *requestGate) observeMusicStatus(status int) {
 }
 
 func (g *requestGate) throttle(host, reason, header string) error {
-	delay := max(time.Minute, retryAfter(header))
-	wait := ProviderWait{Host: host, Reason: reason, Until: time.Now().Add(delay)}
+	return g.waitFor(host, reason, max(time.Minute, retryAfter(header)), false)
+}
+
+func (g *requestGate) throttleMusic(host, reason, header, zone string, status int) error {
+	delay := retryAfter(header)
+	switch zone {
+	case "global", "search", "per-ip", "user-agent", "per-user-agent":
+		reason += " (" + zone + ")"
+	}
+	if (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) &&
+		(zone == "global" || zone == "search") && delay > 0 && delay < time.Minute {
+		// Respect the advertised delay for an isolated busy response. Back
+		// off further if successive probes still find the service overloaded.
+		delay = max(delay, min(time.Minute, (2*time.Second)<<g.busy))
+		g.busy = min(5, g.busy+1)
+		return g.waitFor(host, reason, delay, delay < time.Minute)
+	}
+	return g.throttle(host, reason, header)
+}
+
+func (g *requestGate) waitFor(host, reason string, delay time.Duration, quick bool) error {
+	wait := ProviderWait{Host: host, Reason: reason, Until: time.Now().Add(delay), quickRetry: quick}
 	g.cooldown.Store(&wait)
 	slog.Warn("artwork provider paused", "host", host, "reason", reason, "retry_at", wait.Until)
 	return &wait
@@ -171,7 +196,7 @@ func (p *Providers) artworkWaits() (music *ProviderWait, groups [3]artworkWait) 
 		{store.ArtworkUnidentifiedAlbums, latest(archive)},
 		{store.ArtworkArtists, latest(p.wikimedia.activeWait())},
 	}
-	if music != nil && p.audioDBKey != "" && p.audioDB.activeWait() == nil {
+	if music != nil && !music.quickRetry && p.audioDBKey != "" && p.audioDB.activeWait() == nil {
 		for i := range groups {
 			groups[i].wait = nil
 		}
@@ -275,8 +300,9 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 		return nil, gate.throttle(host, reason, "")
 	}
 	defer resp.Body.Close()
+	zone := strings.ToLower(strings.TrimSpace(resp.Header.Get("X-RateLimit-Zone")))
 	if gate == &p.music {
-		gate.observeMusicStatus(resp.StatusCode)
+		gate.observeMusicStatus(resp.StatusCode, zone)
 	}
 	retry := resp.Header.Get("Retry-After")
 	status := resp.StatusCode
@@ -286,7 +312,11 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	denied := status == http.StatusForbidden && (gate == &p.music || backup || actionAPI) ||
 		status == http.StatusUnauthorized && backup
 	if status >= 400 && retry != "" || status == http.StatusTooManyRequests || serverError || denied {
-		return nil, gate.throttle(host, fmt.Sprintf("HTTP %d", status), retry)
+		reason := fmt.Sprintf("HTTP %d", status)
+		if gate == &p.music {
+			return nil, gate.throttleMusic(host, reason, retry, zone, status)
+		}
+		return nil, gate.throttle(host, reason, retry)
 	}
 	switch status {
 	case http.StatusNotFound, http.StatusGone:
