@@ -129,22 +129,73 @@ func TestProviderThrottleSuppressesMoreRequests(t *testing.T) {
 	}
 }
 
+func TestMusicBrainzRetriesShortGlobalRateLimitsBeforeSwitchingToBackup(t *testing.T) {
+	p := NewProvidersWithFallbacks("123", "fanart-key")
+	p.gap = 0
+	calls := 0
+	p.http.Transport = providerTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.Hostname() != "musicbrainz.org" {
+			t.Fatalf("unexpected backup request to %s", req.URL.Hostname())
+		}
+		headers := make(http.Header)
+		headers.Set("X-RateLimit-Zone", "search")
+		headers.Set("Retry-After", "1")
+		return &http.Response{StatusCode: 503, Header: headers, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	for i, seconds := range []time.Duration{2, 4, 8, 16, 32, 60} {
+		// Expire each wait without sleeping through the provider cooldowns.
+		p.music.cooldown.Store(nil)
+		start := time.Now()
+		_, err := p.fetch(t.Context(), musicBrainz+"release", "application/json", 100)
+		var wait *ProviderWait
+		if !errors.As(err, &wait) || wait.Until.Before(start.Add(seconds*time.Second)) ||
+			wait.Until.After(time.Now().Add(seconds*time.Second)) || wait.quickRetry != (seconds < 60) ||
+			wait.Reason != "HTTP 503 (search)" {
+			t.Fatalf("probe %d had an unexpected cooldown: %+v, %v", i+1, wait, err)
+		}
+		if wait.quickRetry {
+			_, groups := p.artworkWaits()
+			if groups[1].wait == nil || groups[2].wait == nil {
+				t.Fatal("a short retry should not enable the backup providers")
+			}
+			_, err := p.backupArtwork(t.Context(), store.ArtworkJob{
+				ArtworkSubject: store.ArtworkSubject{Kind: "artist", Name: "Glass Harbor"},
+			})
+			if err != nil {
+				t.Fatalf("short retry unexpectedly tried backup artwork: %v", err)
+			}
+		}
+	}
+	if calls != 6 || p.music.penalty != 0 {
+		t.Fatalf("unexpected request count or persistent pacing penalty: %d, %d", calls, p.music.penalty)
+	}
+	_, groups := p.artworkWaits()
+	if groups[1].wait != nil || groups[2].wait != nil {
+		t.Fatal("sustained failures should allow the configured backup provider")
+	}
+	p.music.observeMusicStatus(http.StatusOK, "")
+	if p.music.busy != 0 {
+		t.Fatal("a successful request should reset the consecutive busy response count")
+	}
+}
+
 func TestMusicBrainzSlowsDownAfterRateLimiting(t *testing.T) {
 	var gate requestGate
-	gate.observeMusicStatus(http.StatusServiceUnavailable)
-	gate.observeMusicStatus(http.StatusTooManyRequests)
-	gate.observeMusicStatus(http.StatusServiceUnavailable)
+	gate.observeMusicStatus(http.StatusServiceUnavailable, "")
+	gate.observeMusicStatus(http.StatusTooManyRequests, "")
+	gate.observeMusicStatus(http.StatusServiceUnavailable, "")
 	if gate.penalty != 2 {
 		t.Fatalf("the rate-limit slowdown should be capped, got %d", gate.penalty)
 	}
 	for range 7 {
-		gate.observeMusicStatus(http.StatusOK)
+		gate.observeMusicStatus(http.StatusOK, "")
 	}
 	if gate.penalty != 2 {
 		t.Fatal("resumed normal request spacing too quickly")
 	}
 	for range 9 {
-		gate.observeMusicStatus(http.StatusNotFound)
+		gate.observeMusicStatus(http.StatusNotFound, "")
 	}
 	if gate.penalty != 0 {
 		t.Fatalf("healthy responses should restore normal spacing, got %d", gate.penalty)

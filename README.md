@@ -211,8 +211,10 @@ On a personal instance, set `VIEWER_ARTWORK_AUDIODB_KEY=123` in the Compose
 photos. Set `VIEWER_ARTWORK_FANART_KEY` to a Fanart.tv project key for backup
 album covers when a release group can be identified. Both providers reuse the
 albums returned for an artist. TheAudioDB's free tier allows 30 requests per
-minute. Backups run during a MusicBrainz cooldown. The queue checks MusicBrainz
-again after about one minute or the provider's longer retry delay. [TheAudioDB API
+minute. Backups run during a sustained MusicBrainz cooldown. A short
+MusicBrainz global or search rate limit is retried in seconds, with longer
+waits on consecutive failures. Other outages are retried after about a minute
+or the provider's longer retry delay. [TheAudioDB API
 and limits](https://www.theaudiodb.com/free_music_api) · [TheAudioDB terms](https://www.theaudiodb.com/docs_terms_of_use.php) ·
 [Fanart.tv API](https://api.fanart.tv/)
 

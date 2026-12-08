@@ -43,7 +43,7 @@ func (q *Queue) Step(ctx context.Context) (bool, error) {
 	if selection != 0 {
 		job, err = q.db.NextArtwork(ctx, now, selection)
 	}
-	if err == nil && job == nil && musicWait != nil {
+	if err == nil && job == nil && musicWait != nil && !musicWait.quickRetry {
 		job, err = q.nextFanartJob(ctx, p, now)
 	}
 	if err != nil || job == nil {
@@ -175,7 +175,7 @@ func (q *Queue) Schedule(ctx context.Context) (due *int64, hold int64, reason st
 	if available || due == nil {
 		hold = 0
 	}
-	if musicWait != nil {
+	if musicWait != nil && !musicWait.quickRetry {
 		now := time.Now().Unix()
 		if due == nil || *due > now {
 			job, err := q.nextFanartJob(ctx, p, now)

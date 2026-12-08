@@ -210,7 +210,7 @@ func audioThumb(raw string) string {
 }
 
 func (p *Providers) backupArtwork(ctx context.Context, job store.ArtworkJob) (store.ArtworkResult, error) {
-	if p.music.activeWait() == nil {
+	if wait := p.music.activeWait(); wait == nil || wait.quickRetry {
 		return store.ArtworkResult{}, nil
 	}
 	var audioErr error
@@ -236,7 +236,7 @@ func (p *Providers) backupArtwork(ctx context.Context, job store.ArtworkJob) (st
 			audioErr = err
 		}
 	}
-	if job.Kind == "album" && p.music.activeWait() != nil && p.fanart.activeWait() == nil {
+	if wait := p.music.activeWait(); job.Kind == "album" && wait != nil && !wait.quickRetry && p.fanart.activeWait() == nil {
 		image, err := p.fanartCover(ctx, artistID, groupID)
 		if image.Image != nil || err != nil {
 			return image, err
