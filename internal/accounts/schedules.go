@@ -37,7 +37,7 @@ func (s *Store) ClaimArtwork(ctx context.Context, now time.Time) (Job, error) {
 		UPDATE schedules SET art_lease = ?2
 		WHERE (SELECT background_paused = 0 AND online_artwork = 1 AND artwork_paused = 0 FROM server_settings WHERE id = 1)
 		AND account_id = (SELECT account_id FROM schedules JOIN accounts ON accounts.id = schedules.account_id
-			WHERE banned = 0 AND art_due <= ?1 AND art_lease <= ?1 AND art_wait_until <= ?1 ORDER BY art_due, account_id LIMIT 1)
+			WHERE banned = 0 AND art_due <= ?1 AND art_lease <= ?1 ORDER BY art_due, account_id LIMIT 1)
 		RETURNING account_id, generation, art_scan, art_scan_id`, now.Unix(), job.Lease).
 		Scan(&job.AccountID, &job.Generation, &job.Scan, &job.ScanID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -46,11 +46,11 @@ func (s *Store) ClaimArtwork(ctx context.Context, now time.Time) (Job, error) {
 	return job, err
 }
 
-func (s *Store) FinishArtwork(ctx context.Context, job Job, next *int64, waitUntil int64) error {
+func (s *Store) FinishArtwork(ctx context.Context, job Job, next *int64) error {
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE schedules SET art_due = CASE WHEN generation = ?1 THEN ?2 ELSE art_due END,
-			art_lease = 0, art_wait_until = ?5
-		WHERE account_id = ?3 AND art_lease = ?4`, job.Generation, next, job.AccountID, job.Lease, waitUntil)
+			art_lease = 0
+		WHERE account_id = ?3 AND art_lease = ?4`, job.Generation, next, job.AccountID, job.Lease)
 	return err
 }
 
@@ -82,7 +82,7 @@ func readArtworkBackfill(ctx context.Context, db interface {
 		)
 		SELECT (SELECT id FROM run), (SELECT artwork_paused FROM run),
 			count(*) FILTER (WHERE art_scan = 1),
-			count(*) FILTER (WHERE art_scan = 0 AND art_due <= ?1 AND art_wait_until <= ?1),
+			count(*) FILTER (WHERE art_scan = 0 AND art_due <= ?1),
 			count(*) FILTER (WHERE art_error <> '' AND art_error NOT LIKE 'provider %'),
 			CASE WHEN count(*) FILTER (WHERE art_error = 'storage_limit') > 0 THEN 'storage_limit'
 				WHEN count(*) FILTER (WHERE art_error = 'store_busy') > 0 THEN 'store_busy'

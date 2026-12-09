@@ -155,15 +155,12 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil := now.Add(2 * time.Minute).Unix()
-	if err := s.FinishArtwork(ctx, job, &waitUntil, waitUntil); err != nil {
+	if err := s.FinishArtwork(ctx, job, &waitUntil); err != nil {
 		t.Fatal(err)
 	}
 	status, err = s.ArtworkBackfill(ctx, now.Unix())
 	if err != nil || status.LibrariesToScan != 0 || status.DueLibraries != 0 || status.ScanID != job.ScanID || status.ArtworkProgress != progress {
 		t.Fatalf("scan did not finish: %+v, %v", status, err)
-	}
-	if _, err := s.NudgeArtwork(ctx, p.ID, now.Unix(), now.Unix()); err != nil {
-		t.Fatal(err)
 	}
 	check("")
 	stopped, err := s.PauseArtwork(ctx, now.Unix())

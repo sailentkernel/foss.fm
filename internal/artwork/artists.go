@@ -102,59 +102,128 @@ func (p *Providers) ArtistGenres(ctx context.Context, name string) ([]string, er
 }
 
 func (p *Providers) artist(ctx context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
+	var failures lookupErrors
 	id := item.MBID
 	if !store.ValidMBID(id) {
-		var err error
-		id, err = p.findArtist(ctx, item.Name)
-		if err != nil || id == "" {
-			return store.ArtworkResult{}, err
+		id = item.ResolvedMBID
+	}
+	match, err := p.findWikiArtist(ctx, item.Name, item.WikidataID, id)
+	failures.add(err)
+	if match.Ambiguous && id == "" {
+		// A second catalog may have only one of these artists. A name match
+		// there would still leave the local artist's identity ambiguous.
+		return store.ArtworkResult{}, nil
+	}
+	if id == "" {
+		id = match.MBID
+	}
+	entity := match.ID
+	withIdentity := func(image store.ArtworkResult) store.ArtworkResult {
+		image.MBID, image.WikidataID = id, entity
+		return image
+	}
+	if match.Filename != "" {
+		image, err := p.commonsImage(ctx, match.Filename)
+		failures.add(err)
+		if image.Image != nil {
+			return withIdentity(image), nil
 		}
+	}
+	if p.audioDBKey != "" {
+		item.MBID = id
+		artist, err := p.findAudioArtist(ctx, item)
+		failures.add(err)
+		if artist.ID != "" {
+			image, err := p.backupImage(ctx, audioThumb(artist.Thumb),
+				"https://www.theaudiodb.com/artist/"+artist.ID, "", artist.License)
+			failures.add(err)
+			if image.Image != nil {
+				return withIdentity(image), nil
+			}
+		}
+	}
+	if id == "" {
+		id, err = p.findArtist(ctx, item.Name)
+		failures.add(err)
+		if id == "" {
+			return withIdentity(store.ArtworkResult{}), failures.retry()
+		}
+	}
+	artist, err := p.artistLinks(ctx, id)
+	failures.add(err)
+	if artist.ID == "" {
+		return withIdentity(store.ArtworkResult{}), failures.retry()
+	}
+
+	wikiID, filename := artistArtworkLinks(artist)
+	if wikiID != "" && wikiID != entity {
+		claims, err := p.wikidataClaims(ctx, wikiID)
+		failures.add(err)
+		if strings.EqualFold(claims.text("P434"), id) {
+			entity = wikiID
+			if photo := claims.text("P18"); photo != "" && photo != filename {
+				image, err := p.commonsImage(ctx, photo)
+				failures.add(err)
+				if image.Image != nil {
+					return withIdentity(image), nil
+				}
+			}
+		}
+	}
+	if filename != "" && filename != match.Filename {
+		image, err := p.commonsImage(ctx, filename)
+		failures.add(err)
+		if image.Image != nil {
+			return withIdentity(image), nil
+		}
+	}
+	return withIdentity(store.ArtworkResult{}), failures.retry()
+}
+
+func (p *Providers) artistLinks(ctx context.Context, id string) (mbArtist, error) {
+	if cached, ok := p.artistRelations.get(id); ok {
+		return cached, nil
 	}
 	var artist mbArtist
-	ok, err := p.getJSON(ctx, musicBrainz+"artist/"+id, url.Values{"fmt": {"json"}, "inc": {"url-rels+aliases"}}, &artist)
-	if err != nil || !ok || artist.ID != id || (item.MBID == "" && !artist.matches(item.Name)) {
-		return store.ArtworkResult{}, err
+	ok, err := p.getJSON(ctx, musicBrainz+"artist/"+id, url.Values{"fmt": {"json"}, "inc": {"url-rels"}}, &artist)
+	if err != nil {
+		return mbArtist{}, err
 	}
-	var entity string
+	if !ok || artist.ID != id {
+		artist = mbArtist{}
+	}
+	p.artistRelations.put(id, artist, time.Hour, 2048)
+	return artist, nil
+}
+
+func artistArtworkLinks(artist mbArtist) (entity, filename string) {
+	var multipleEntities, multipleFiles bool
 	for _, rel := range artist.Relations {
-		if rel.Type != "wikidata" || rel.Ended {
+		if rel.Ended {
 			continue
 		}
-		candidate := entityID(rel.URL.Resource)
-		if candidate == "" || (entity != "" && entity != candidate) {
-			return store.ArtworkResult{}, nil
-		}
-		entity = candidate
-	}
-	var filename string
-	if entity != "" {
-		filename, err = p.wikidataImage(ctx, entity, id)
-		if err != nil {
-			return store.ArtworkResult{}, err
-		}
-	}
-	if filename == "" {
-		for _, rel := range artist.Relations {
-			if rel.Type != "image" || rel.Ended {
-				continue
+		switch rel.Type {
+		case "wikidata":
+			candidate := entityID(rel.URL.Resource)
+			if candidate != "" {
+				multipleEntities = multipleEntities || entity != "" && entity != candidate
+				entity = candidate
 			}
+		case "image":
 			candidate := commonsFilename(rel.URL.Resource)
 			if candidate != "" {
-				if filename != "" && filename != candidate {
-					return store.ArtworkResult{}, nil
-				}
+				multipleFiles = multipleFiles || filename != "" && filename != candidate
 				filename = candidate
 			}
 		}
 	}
-	if filename == "" {
-		return store.ArtworkResult{}, nil
+	if multipleEntities {
+		entity = ""
 	}
-	result, err := p.commonsImage(ctx, filename)
-	if result.Image != nil {
-		result.MBID = id
+	if multipleFiles {
+		filename = ""
 	}
-	return result, err
+	return
 }
 
 // A MusicBrainz image relationship supplies identity. Commons still
@@ -198,60 +267,6 @@ func entityID(raw string) string {
 	return parts[2]
 }
 
-type claim struct {
-	Rank     string
-	MainSnak struct {
-		SnakType  string
-		DataValue struct {
-			Value string
-		}
-	}
-}
-
-func bestClaim(claims []claim) string {
-	for _, rank := range []string{"preferred", "normal"} {
-		var value string
-		for _, c := range claims {
-			if c.Rank != rank || c.MainSnak.SnakType != "value" {
-				continue
-			}
-			candidate := strings.TrimSpace(c.MainSnak.DataValue.Value)
-			if candidate == "" || (value != "" && value != candidate) {
-				return ""
-			}
-			value = candidate
-		}
-		if value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func (p *Providers) wikidataImage(ctx context.Context, entity, id string) (string, error) {
-	// The entity may contain structured data values in unrelated claims.
-	// Decode only the two string-valued claims used for artist artwork.
-	var response struct {
-		Entities map[string]struct {
-			Claims struct {
-				ArtistID []claim `json:"P434"`
-				Image    []claim `json:"P18"`
-			}
-		}
-	}
-	ok, err := p.getJSON(ctx, wikidataAPI, url.Values{
-		"action": {"wbgetentities"}, "ids": {entity}, "props": {"claims"}, "format": {"json"}, "maxlag": {"5"},
-	}, &response)
-	if err != nil || !ok {
-		return "", err
-	}
-	item := response.Entities[entity]
-	if !strings.EqualFold(bestClaim(item.Claims.ArtistID), id) {
-		return "", nil
-	}
-	return bestClaim(item.Claims.Image), nil
-}
-
 type commonsFile struct {
 	URL, ThumbURL, DescriptionURL string
 	ExtMetadata                   map[string]struct{ Value string }
@@ -278,7 +293,7 @@ func (p *Providers) commonsImage(ctx context.Context, filename string) (store.Ar
 	if imageURL == "" {
 		imageURL = file.URL
 	}
-	thumb, source := httpsURL(imageURL, "upload.wikimedia.org"), httpsURL(file.DescriptionURL, "commons.wikimedia.org")
+	thumb, source := httpsURL(imageURL, "thumb.wikimedia.org", "upload.wikimedia.org"), httpsURL(file.DescriptionURL, "commons.wikimedia.org")
 	credit := creditText(file.ExtMetadata["Attribution"].Value)
 	if credit == "" {
 		credit = creditText(file.ExtMetadata["Artist"].Value)
@@ -303,9 +318,9 @@ func (p *Providers) commonsImage(ctx context.Context, filename string) (store.Ar
 	return store.ArtworkResult{Image: image, MIME: mime, Credit: credit, License: license, LicenseURL: licenseURL, SourceURL: source}, nil
 }
 
-func httpsURL(raw, host string) string {
+func httpsURL(raw string, hosts ...string) string {
 	link, err := url.Parse(raw)
-	if err != nil || link.Host != host || link.User != nil || link.Scheme != "https" {
+	if err != nil || !slices.Contains(hosts, link.Host) || link.User != nil || link.Scheme != "https" {
 		return ""
 	}
 	return link.String()

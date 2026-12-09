@@ -185,46 +185,57 @@ charts, and the play's timestamp is entered in UTC.
 **Search** finds artists, albums, and tracks in your history. **Labs** includes
 activity charts, artist comparisons, and an album quilt you can export as a PNG.
 Use **Preferences → Appearance** to switch between Material You, Classic, and
-Studio. You can set your display timezone under **Listening history**. An administrator can enable online artwork for the instance in **Administration → Server settings**. The instance setting starts off until an administrator enables it. Existing cached covers and local uploads remain available.
+Studio. You can set your display timezone under **Listening history**.
 
-Use **Administration → Server settings → Fetch all artwork** to queue missing
-album covers and artist photos across active accounts, including artwork for
-items nobody has opened yet. The scan also retries previously unmatched artwork.
-It preserves local uploads, hidden artwork, cached images, and provider retry delays.
-The progress bar shows artwork checked and how many lookups are waiting to retry.
-Artwork on screen and from the most-played parts of the library is fetched first.
-Use **Stop fetch** to pause artwork downloads and **Resume fetch** to pick up the
-same queue. The queue and its paused state persist across restarts.
-Downloaded images have a separate 512 MiB allowance per library, subject to
-available space on the data volume.
+An administrator can enable **Online artwork** in **Administration → Server settings**.
+It starts off. Turning it off stops external artwork requests, and saved images
+and uploads remain visible.
 
-Album covers use MusicBrainz and the Cover Art Archive. Artist photos use
-MusicBrainz, Wikidata and Wikimedia Commons, with the photo’s license and credit.
-Albums with a known release ID can fetch a front cover directly from the archive
-while MusicBrainz is temporarily unavailable.
-The scanner groups MusicBrainz artist searches and album searches separately.
-It shrinks a batch when results exceed the API's 100-result page and checks the
-exact names and artist credits before saving artwork.
+**Fetch all artwork** queues unresolved covers and photos across active accounts,
+including items nobody has opened yet. On-screen artwork and the most-played
+parts of each library have priority. **Stop fetch** pauses the shared queue,
+and **Resume fetch** continues the same scan, even after a restart. Progress
+shows which entries had no match and which are waiting to retry. An upgrade
+makes unresolved automatic entries eligible for the new lookup order and
+preserves uploads, hidden artwork, and MusicBrainz pins.
 
-On a personal instance, set `VIEWER_ARTWORK_AUDIODB_KEY=123` in the Compose
-`.env` file to opt in to TheAudioDB's free API for backup covers and artist
-photos. Set `VIEWER_ARTWORK_FANART_KEY` to a Fanart.tv project key for backup
-album covers when a release group can be identified. Both providers reuse the
-albums returned for an artist. TheAudioDB's free tier allows 30 requests per
-minute. Backups run during a sustained MusicBrainz cooldown. A short
-MusicBrainz global or search rate limit is retried in seconds, with longer
-waits on consecutive failures. Other outages are retried after about a minute
-or the provider's longer retry delay. [TheAudioDB API
-and limits](https://www.theaudiodb.com/free_music_api) · [TheAudioDB terms](https://www.theaudiodb.com/docs_terms_of_use.php) ·
-[Fanart.tv API](https://api.fanart.tv/)
+- **Artist photos** use a known Wikidata link or an exact Wikidata name or alias
+  match, constrained by a known artist MBID when available. Automatic matches
+  require a musician or group with corroborating catalog data and reject
+  ambiguous names. Wikimedia Commons supplies the photo, credit, license,
+  and file link. TheAudioDB can supply a photo for an eligible artist, including
+  after a Wikidata miss. MusicBrainz relationships are the final fallback.
+  [Wikidata API](https://www.mediawiki.org/wiki/Wikibase/API/en) ·
+  [Commons reuse and attribution](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia)
+- **Album covers** try Cover Art Archive directly when the release MBID is already
+  verified. Otherwise, configured ListenBrainz metadata can find a release from
+  a representative track in covered history. foss.fm checks the recording,
+  release title, and release artist credit before trying that ID with Cover Art
+  Archive. Then it tries configured TheAudioDB and Fanart.tv where the album
+  can be identified. MusicBrainz text search is reserved for albums still lacking
+  a verified release ID. MusicBrainz metadata can also identify verified release
+  groups and alternate editions for the remaining cover lookups.
+  [Cover Art Archive API](https://musicbrainz.org/doc/Cover_Art_Archive/API) ·
+  [Cover Art Archive policy](https://musicbrainz.org/doc/Cover_Art_Archive) ·
+  [MusicBrainz API limits and usage](https://musicbrainz.org/doc/MusicBrainz_API)
 
-Requests are serialized within each provider family across accounts and spaced
-at least 1.05 seconds apart at the start of each lookup. The Wikimedia Action
-API also uses `maxlag`, with a five-second pause after slow responses. Provider
-cooldowns honor `Retry-After`. Large libraries can take hours to fill. [MusicBrainz
-rate limits](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting) ·
-[Cover Art Archive API](https://musicbrainz.org/doc/Cover_Art_Archive/API) ·
-[Wikimedia robot policy](https://wikitech.wikimedia.org/wiki/Robot_policy)
+Provider pacing and cooldowns are shared by all accounts on the instance.
+A rate limit delays lookups that still need that provider while other work
+continues. Retries honor provider headers such as `Retry-After` and ListenBrainz's
+rate-limit reset. Genuine misses are cached for three days. Timeouts and service
+errors get their own retry schedule. Artist photos stay fresh for 180 days and
+remain visible with their saved attribution during background refreshes, even if
+a refresh fails. Downloaded images have a separate 512 MiB allowance per library,
+subject to available space on the data volume.
+
+Optional credentials go in the server environment or Compose `.env` file.
+Unconfigured providers are skipped.
+
+| Setting | Credential and use |
+| --- | --- |
+| `VIEWER_ARTWORK_LISTENBRAINZ_TOKEN` | Use a [ListenBrainz.org user token](https://listenbrainz.org/settings/) authorized for metadata lookup. Requests send the artist, track and album tags from one representative listen, without timestamps or foss.fm account identifiers. The keys generated by foss.fm for incoming scrobbles stay local. [Lookup API](https://listenbrainz.readthedocs.io/en/latest/users/api/metadata.html#get-1-metadata-lookup) · [ListenBrainz terms](https://listenbrainz.org/terms-of-service/) |
+| `VIEWER_ARTWORK_AUDIODB_KEY` | Use a TheAudioDB key for your usage tier. The free development key is `123` and allows 30 requests per minute. foss.fm stores TheAudioDB as the image source. [API and limits](https://www.theaudiodb.com/free_music_api) · [TheAudioDB terms](https://www.theaudiodb.com/docs_terms_of_use.php) |
+| `VIEWER_ARTWORK_FANART_KEY` | Use a Fanart.tv project key authorized for your instance. Album lookup uses the MusicBrainz release-group ID. [Project keys](https://fanart.tv/get-an-api-key/) · [Fanart.tv API](https://api.fanart.tv/) · [Fanart.tv terms](https://fanart.tv/terms-and-conditions/) |
 
 
 ![Labs with the album quilt preview, activity history, and artist velocity](docs/images/labs.webp)

@@ -23,11 +23,14 @@ func ArtworkName(value string) string {
 }
 
 type ArtworkSubject struct {
-	Key, Kind, Name string
-	Credits         []string
-	MBID            string
-	Eligible        bool
-	Priority        int64
+	Key, Kind, Name                 string
+	Credits                         []string
+	MBID                            string
+	ResolvedMBID, WikidataID        string `json:"-"`
+	ReleaseGroupID, ReleaseArtistID string `json:"-"`
+	TrackTitle, TrackArtist         string `json:"-"`
+	Eligible                        bool
+	Priority                        int64
 }
 
 func artworkSubject(kind, name string, credits []string, id string, eligible bool) ArtworkSubject {
@@ -227,89 +230,89 @@ func readArtwork(ctx context.Context, tx *sql.Tx, keys []string) (map[string]Art
 	return items, rows.Err()
 }
 
-type ArtworkSelection int
+const artworkDue = "mode = 'auto' AND next_attempt IS NOT NULL AND (image IS NULL OR kind = 'artist')"
 
-const (
-	ArtworkIdentifiedAlbums ArtworkSelection = 1 << iota
-	ArtworkUnidentifiedAlbums
-	ArtworkArtists
-	ArtworkAll = ArtworkIdentifiedAlbums | ArtworkUnidentifiedAlbums | ArtworkArtists
-)
-
-// Keep the values in step with ArtworkSelection. A set of bits selects multiple groups.
-const artworkSelectionSQL = `(? = ? OR (? & CASE
-	WHEN kind = 'artist' THEN 4
-	WHEN pinned_mbid <> '' OR source_mbid <> '' OR resolved_mbid <> '' THEN 1
-	ELSE 2 END) <> 0)`
-
-func (s *Store) ArtworkDue(ctx context.Context, selection ArtworkSelection) (*int64, error) {
+func (s *Store) ArtworkDue(ctx context.Context) (*int64, error) {
 	var due *int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT (SELECT next_attempt FROM artwork WHERE mode = 'auto' AND image IS NULL AND next_attempt IS NOT NULL
-			AND `+artworkSelectionSQL+` ORDER BY next_attempt, key LIMIT 1)`, selection, ArtworkAll, selection).Scan(&due)
+		SELECT (SELECT next_attempt FROM artwork WHERE `+artworkDue+` ORDER BY next_attempt, key LIMIT 1)`).Scan(&due)
 	return due, err
 }
 
 type ArtworkJob struct {
 	ArtworkSubject
-	MatchedReleaseID string
-	Failures         int
-	Revision         int64
+	Failures   int
+	Revision   int64
+	ImageBytes int64
 }
 
-func (s *Store) NextArtwork(ctx context.Context, now int64, selection ArtworkSelection) (*ArtworkJob, error) {
-	jobs, err := s.ArtworkJobs(ctx, now, selection, 1)
-	if err != nil || len(jobs) == 0 {
-		return nil, err
+func (s *Store) NextArtwork(ctx context.Context, now int64) (*ArtworkJob, error) {
+	var job ArtworkJob
+	var credits string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT key, kind, name, credits_json, coalesce(nullif(pinned_mbid, ''), source_mbid),
+			resolved_mbid, wikidata_id, release_group_id, release_artist_id, failures, revision, coalesce(length(image), 0)
+		FROM artwork WHERE `+artworkDue+` AND next_attempt <= ?
+		ORDER BY priority DESC, next_attempt, key LIMIT 1`, now).
+		Scan(&job.Key, &job.Kind, &job.Name, &credits, &job.MBID, &job.ResolvedMBID, &job.WikidataID,
+			&job.ReleaseGroupID, &job.ReleaseArtistID, &job.Failures, &job.Revision, &job.ImageBytes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	return &jobs[0], nil
-}
-
-func (s *Store) ArtworkJobs(ctx context.Context, now int64, selection ArtworkSelection, limit int) ([]ArtworkJob, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT key, kind, name, credits_json,
-			coalesce(nullif(pinned_mbid, ''), source_mbid), resolved_mbid, failures, revision
-		FROM artwork WHERE mode = 'auto' AND image IS NULL AND next_attempt <= ? AND `+artworkSelectionSQL+`
-		ORDER BY priority DESC, next_attempt, key LIMIT ?`, now, selection, ArtworkAll, selection, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	jobs := make([]ArtworkJob, 0, limit)
-	for rows.Next() {
-		var job ArtworkJob
-		var credits string
-		if err := rows.Scan(&job.Key, &job.Kind, &job.Name, &credits, &job.MBID, &job.MatchedReleaseID, &job.Failures, &job.Revision); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(credits), &job.Credits); err != nil {
-			return nil, err
-		}
-		jobs = append(jobs, job)
+	if err := json.Unmarshal([]byte(credits), &job.Credits); err != nil {
+		return nil, err
 	}
-	return jobs, rows.Err()
+	return &job, nil
 }
 
-// DeferArtwork keeps a partially checked job eligible for the remaining provider lookup.
-func (s *Store) DeferArtwork(ctx context.Context, job ArtworkJob, until int64, matchedReleaseID string) error {
-	return s.exec(ctx, `UPDATE artwork SET next_attempt = max(next_attempt, ?),
-		resolved_mbid = coalesce(nullif(?, ''), resolved_mbid)
-		WHERE key = ? AND revision = ? AND mode = 'auto' AND image IS NULL`, until, matchedReleaseID, job.Key, job.Revision)
+// ArtworkTrack uses the same covered album identity as the queue. Prefer a
+// track credited to the album artist, and leave compound track credits alone.
+func (s *Store) ArtworkTrack(ctx context.Context, subject ArtworkSubject) (title, artist string, err error) {
+	if len(subject.Credits) != 1 {
+		return "", "", nil
+	}
+	err = s.db.QueryRowContext(ctx, `
+		SELECT title, json_extract(artists_json, '$[0]')
+		FROM covered_listens
+		WHERE album = ?1 AND release_mbid = '' AND `+albumCreditsSQL+` = ?2
+			AND json_array_length(artists_json) = 1 AND title <> ''
+		ORDER BY (artists_json = ?2) DESC, played_at_epoch DESC, id DESC LIMIT 1`, subject.Name, string(jsonTuple(subject.Credits))).Scan(&title, &artist)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
 }
 
 type ArtworkResult struct {
-	MBID, MIME, Credit, License, LicenseURL, SourceURL string
-	Image                                              []byte
+	MBID, WikidataID, ReleaseGroupID, ReleaseArtistID string
+	MIME, Credit, License, LicenseURL, SourceURL      string
+	Image                                             []byte
 }
 
-func (s *Store) FinishArtwork(ctx context.Context, job ArtworkJob, result ArtworkResult, state string, next *int64, failures int) error {
-	return s.writeWithArtwork(ctx, int64(len(result.Image)), func(tx *sql.Tx) error {
+func (s *Store) FinishArtwork(ctx context.Context, job ArtworkJob, result ArtworkResult, state string, next *int64, failures int, providerIssue string) error {
+	// The guarded revision also identifies the old blob credited to this replacement.
+	growth := max(0, int64(len(result.Image))-job.ImageBytes)
+	return s.writeWithArtwork(ctx, growth, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
-			UPDATE artwork SET resolved_mbid = ?, mime = ?, credit = ?, license = ?, license_url = ?, source_url = ?,
-				image = ?, state = ?, next_attempt = ?, failures = ?, revision = revision + 1
-			WHERE key = ? AND revision = ? AND mode = 'auto' AND image IS NULL`,
-			result.MBID, result.MIME, result.Credit, result.License, result.LicenseURL, result.SourceURL,
-			result.Image, state, next, failures, job.Key, job.Revision)
+			UPDATE artwork SET resolved_mbid = coalesce(nullif(?1, ''), resolved_mbid),
+				wikidata_id = coalesce(nullif(?2, ''), wikidata_id),
+				release_group_id = coalesce(nullif(?3, ''), release_group_id),
+				release_artist_id = CASE WHEN ?3 <> '' THEN ?4 ELSE release_artist_id END,
+				mime = CASE WHEN ?5 IS NOT NULL THEN ?6 ELSE mime END,
+				credit = CASE WHEN ?5 IS NOT NULL THEN ?7 ELSE credit END,
+				license = CASE WHEN ?5 IS NOT NULL THEN ?8 ELSE license END,
+				license_url = CASE WHEN ?5 IS NOT NULL THEN ?9 ELSE license_url END,
+				source_url = CASE WHEN ?5 IS NOT NULL THEN ?10 ELSE source_url END,
+				image = coalesce(?5, image), state = CASE WHEN image IS NOT NULL THEN 'ready' ELSE ?11 END,
+				next_attempt = ?12, failures = ?13, provider_issue = ?14,
+				revision = revision + (image IS NULL OR ?5 IS NOT NULL)
+			WHERE key = ?15 AND revision = ?16 AND mode = 'auto' AND (image IS NULL OR kind = 'artist')`,
+			result.MBID, result.WikidataID, result.ReleaseGroupID, result.ReleaseArtistID,
+			result.Image, result.MIME, result.Credit, result.License, result.LicenseURL, result.SourceURL,
+			state, next, failures, providerIssue, job.Key, job.Revision)
 		return err
 	})
 }
@@ -320,6 +323,7 @@ func (s *Store) OverrideArtwork(ctx context.Context, key, mode, pin, mime string
 		return tx.QueryRowContext(ctx, `
 			UPDATE artwork SET mode = ?1, pinned_mbid = ?2, mime = ?3, image = ?4, resolved_mbid = '',
 				credit = '', license = '', license_url = '', source_url = '', failures = 0, revision = revision + 1,
+				wikidata_id = '', release_group_id = '', release_artist_id = '', provider_issue = '',
 				state = CASE WHEN ?1 = 'local' THEN 'ready'
 					WHEN ?1 = 'auto' AND (eligible = 1 OR ?2 <> '') THEN 'pending' ELSE 'missing' END,
 				next_attempt = CASE WHEN ?1 = 'auto' AND (eligible = 1 OR ?2 <> '') THEN ?5 END

@@ -11,15 +11,16 @@ import (
 )
 
 type Config struct {
-	DatabasePath   string
-	ListenAddr     string
-	PublicOrigin   string
-	TrustedProxies []netip.Prefix
-	AdminUsername  string
-	AdminPassword  string
-	LDAP           *LDAP
-	AudioDBKey     string
-	FanartKey      string
+	DatabasePath      string
+	ListenAddr        string
+	PublicOrigin      string
+	TrustedProxies    []netip.Prefix
+	AdminUsername     string
+	AdminPassword     string
+	LDAP              *LDAP
+	AudioDBKey        string
+	FanartKey         string
+	ListenBrainzToken string
 }
 
 func Load() (Config, error) {
@@ -28,12 +29,13 @@ func Load() (Config, error) {
 
 func load(get func(string) string) (Config, error) {
 	config := Config{
-		DatabasePath:  get("DATABASE_PATH"),
-		ListenAddr:    get("LISTEN_ADDR"),
-		AdminUsername: get("VIEWER_ADMIN_USERNAME"),
-		AdminPassword: get("VIEWER_ADMIN_PASSWORD"),
-		AudioDBKey:    strings.TrimSpace(get("VIEWER_ARTWORK_AUDIODB_KEY")),
-		FanartKey:     strings.TrimSpace(get("VIEWER_ARTWORK_FANART_KEY")),
+		DatabasePath:      get("DATABASE_PATH"),
+		ListenAddr:        get("LISTEN_ADDR"),
+		AdminUsername:     get("VIEWER_ADMIN_USERNAME"),
+		AdminPassword:     get("VIEWER_ADMIN_PASSWORD"),
+		AudioDBKey:        strings.TrimSpace(get("VIEWER_ARTWORK_AUDIODB_KEY")),
+		FanartKey:         strings.TrimSpace(get("VIEWER_ARTWORK_FANART_KEY")),
+		ListenBrainzToken: strings.TrimSpace(get("VIEWER_ARTWORK_LISTENBRAINZ_TOKEN")),
 	}
 	var err error
 	if config.ListenAddr == "" {
