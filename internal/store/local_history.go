@@ -196,7 +196,7 @@ func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) e
 	if err := tx.QueryRowContext(ctx, "PRAGMA legacy_history.user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 1 || version > 12 {
+	if version < 1 || version > 13 {
 		return fmt.Errorf("unsupported archive schema version %d", version)
 	}
 	fields := "id, played_at_epoch, title, artists_json, album, duration_seconds"
@@ -232,9 +232,20 @@ func (s *Store) MergeLegacyHistory(ctx context.Context, path, filename string) e
 			WHERE true ON CONFLICT DO NOTHING`,
 	)
 	if version >= 2 {
-		const fields = "key, kind, name, credits_json, source_mbid, pinned_mbid, resolved_mbid, eligible, mode, state, " +
-			"next_attempt, failures, revision, image, mime, credit, license, license_url, source_url"
-		queries = append(queries, "INSERT INTO main.artwork ("+fields+") SELECT "+fields+
+		const identity = "key, kind, name, credits_json, source_mbid, pinned_mbid, resolved_mbid, eligible, mode"
+		const saved = "revision, image, mime, credit, license, license_url, source_url"
+		fields := identity + ", state, next_attempt, failures, " + saved
+		selectFields := fields
+		if version >= 13 {
+			fields += ", wikidata_id, release_group_id, release_artist_id, provider_issue"
+			selectFields = fields
+		} else {
+			const unresolved = "mode = 'auto' AND image IS NULL AND eligible = 1 AND pinned_mbid = ''"
+			selectFields = identity + ", CASE WHEN " + unresolved + " THEN 'pending' ELSE state END, " +
+				"CASE WHEN (" + unresolved + ") OR (mode = 'auto' AND kind = 'artist' AND image IS NOT NULL) THEN 0 ELSE next_attempt END, " +
+				"CASE WHEN " + unresolved + " THEN 0 ELSE failures END, " + saved
+		}
+		queries = append(queries, "INSERT INTO main.artwork ("+fields+") SELECT "+selectFields+
 			" FROM legacy_history.artwork WHERE true ON CONFLICT (key) DO NOTHING")
 	}
 	for _, query := range queries {

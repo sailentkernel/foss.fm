@@ -72,7 +72,7 @@ func TestQueueLibraryArtworkPreservesOverridesAndBackoff(t *testing.T) {
 	} {
 		old := before.Albums[ids[test.album]]
 		job := ArtworkJob{ArtworkSubject: ArtworkSubject{Key: old.Key}, Revision: old.Revision}
-		if err := s.FinishArtwork(ctx, job, ArtworkResult{Image: test.image, MIME: "image/png"}, test.state, test.next, test.failures); err != nil {
+		if err := s.FinishArtwork(ctx, job, ArtworkResult{Image: test.image, MIME: "image/png"}, test.state, test.next, test.failures, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -110,7 +110,7 @@ func TestQueueLibraryArtworkPreservesOverridesAndBackoff(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM artwork WHERE kind = 'artist' AND state = 'pending'").Scan(&artists); err != nil || artists != 2 {
 		t.Fatalf("artist credits did not deduplicate: %d, %v", artists, err)
 	}
-	job, err := s.NextArtwork(ctx, now, ArtworkAll)
+	job, err := s.NextArtwork(ctx, now)
 	if err != nil || job == nil || job.Kind != "artist" {
 		t.Fatalf("most-played items should go first: %v, %v", job, err)
 	}
@@ -121,11 +121,11 @@ func TestQueueLibraryArtworkPreservesOverridesAndBackoff(t *testing.T) {
 	if retry := viewed.Albums[ids["Retrying"]]; retry.State != "retrying" || !reflect.DeepEqual(retry.NextAttempt, &retryAt) {
 		t.Fatalf("viewing the album skipped its provider backoff: %+v", retry)
 	}
-	job, err = s.NextArtwork(ctx, now, ArtworkAll)
+	job, err = s.NextArtwork(ctx, now)
 	if err != nil || job == nil || job.Name != "Unseen" {
 		t.Fatalf("queued work: %v, %v", job, err)
 	}
-	if err := s.FinishArtwork(ctx, *job, ArtworkResult{Image: cachedImage, MIME: "image/png"}, "ready", nil, 0); err != nil {
+	if err := s.FinishArtwork(ctx, *job, ArtworkResult{Image: cachedImage, MIME: "image/png"}, "ready", nil, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.ArtworkProgress(ctx, 1); err != nil || got != (ArtworkProgress{Total: 5, Ready: 1, Pending: 3, Retrying: 1}) {
@@ -133,7 +133,7 @@ func TestQueueLibraryArtworkPreservesOverridesAndBackoff(t *testing.T) {
 	}
 }
 
-func TestArtworkBatchSkipsSavedArtistEvenWithOldSchedule(t *testing.T) {
+func TestArtworkBatchKeepsSavedArtistEligibleForRefresh(t *testing.T) {
 	ctx := t.Context()
 	db, err := Open(ctx, filepath.Join(t.TempDir(), "history.sqlite"))
 	if err != nil {
@@ -155,14 +155,14 @@ func TestArtworkBatchSkipsSavedArtistEvenWithOldSchedule(t *testing.T) {
 	}
 	job := ArtworkJob{ArtworkSubject: ArtworkSubject{Key: view.Artists[artist].Key}, Revision: view.Artists[artist].Revision}
 	image := []byte("existing photo")
-	if err := db.FinishArtwork(ctx, job, ArtworkResult{Image: image, MIME: "image/png"}, "ready", &now, 0); err != nil {
+	if err := db.FinishArtwork(ctx, job, ArtworkResult{Image: image, MIME: "image/png"}, "ready", &now, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueueLibraryArtwork(ctx, 1, now); err != nil {
 		t.Fatal(err)
 	}
-	if jobs, err := db.ArtworkJobs(ctx, now, ArtworkArtists, 100); err != nil || len(jobs) != 0 {
-		t.Fatalf("saved artist should not be in the batch even with a due timestamp: %v, %v", jobs, err)
+	if refresh, err := db.NextArtwork(ctx, now); err != nil || refresh == nil || refresh.Key != job.Key {
+		t.Fatalf("saved artist should be eligible for a background refresh: %v, %v", refresh, err)
 	}
 	if progress, err := db.ArtworkProgress(ctx, 1); err != nil || progress.Total != 0 {
 		t.Fatalf("saved artist should not be in scan progress: %+v, %v", progress, err)

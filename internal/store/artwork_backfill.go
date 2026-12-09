@@ -11,7 +11,8 @@ import (
 // QueueLibraryArtwork discovers subjects from covered history, including ones
 // that have never appeared in the browser. It only reopens automatic misses.
 func (s *Store) QueueLibraryArtwork(ctx context.Context, scanID, now int64) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+	var subjects []ArtworkSubject
+	err := s.read(ctx, func(tx *sql.Tx) error {
 		coverage, err := readCoverage(ctx, tx)
 		if err != nil {
 			return err
@@ -40,7 +41,6 @@ func (s *Store) QueueLibraryArtwork(ctx context.Context, scanID, now int64) erro
 		}
 		defer rows.Close()
 		seen := make(map[string]int)
-		subjects := make([]ArtworkSubject, 0)
 		for rows.Next() {
 			var kind, name, encoded, release string
 			var plays int64
@@ -63,11 +63,15 @@ func (s *Store) QueueLibraryArtwork(ctx context.Context, scanID, now int64) erro
 				subjects = append(subjects, subject)
 			}
 		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		for batch := range slices.Chunk(subjects, 256) {
-			if _, err := tx.ExecContext(ctx, `
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	// Release the history snapshot and yield the write lock between batches
+	// so a large scan can coexist with visible artwork and history edits.
+	for batch := range slices.Chunk(subjects, 256) {
+		if err := s.exec(ctx, `
 				INSERT INTO artwork (key, kind, name, credits_json, source_mbid, eligible, state, next_attempt, scan_id, priority)
 				SELECT value->>'Key', value->>'Kind', value->>'Name', value->'Credits', value->>'MBID', 1, 'pending', ?, ?, value->>'Priority'
 				FROM json_each(?) WHERE true
@@ -78,21 +82,21 @@ func (s *Store) QueueLibraryArtwork(ctx context.Context, scanID, now int64) erro
 					next_attempt = CASE WHEN artwork.state = 'missing' AND artwork.scan_id <> excluded.scan_id THEN excluded.next_attempt ELSE artwork.next_attempt END
 				WHERE artwork.mode = 'auto' AND artwork.image IS NULL
 					AND (artwork.scan_id <> excluded.scan_id OR (artwork.state IN ('pending', 'retrying') AND artwork.priority < excluded.priority))`,
-				now, scanID, string(jsonTuple(batch))); err != nil {
-				return err
-			}
+			now, scanID, string(jsonTuple(batch))); err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 type ArtworkProgress struct {
-	Total    int64 `json:"total"`
-	Ready    int64 `json:"ready"`
-	Missing  int64 `json:"missing"`
-	Pending  int64 `json:"pending"`
-	Retrying int64 `json:"retrying"`
-	Skipped  int64 `json:"skipped"`
+	Total     int64  `json:"total"`
+	Ready     int64  `json:"ready"`
+	Missing   int64  `json:"missing"`
+	Pending   int64  `json:"pending"`
+	Retrying  int64  `json:"retrying"`
+	Skipped   int64  `json:"skipped"`
+	WaitingOn string `json:"-"`
 }
 
 func (s *Store) ArtworkProgress(ctx context.Context, scanID int64) (result ArtworkProgress, err error) {
@@ -101,8 +105,9 @@ func (s *Store) ArtworkProgress(ctx context.Context, scanID int64) (result Artwo
 			count(*) FILTER (WHERE mode = 'auto' AND state = 'missing'),
 			count(*) FILTER (WHERE mode = 'auto' AND state = 'pending'),
 			count(*) FILTER (WHERE mode = 'auto' AND state = 'retrying'),
-			count(*) FILTER (WHERE mode = 'hidden')
+			count(*) FILTER (WHERE mode = 'hidden'),
+			coalesce(min(nullif(provider_issue, '')) FILTER (WHERE state = 'retrying'), '')
 		FROM artwork WHERE scan_id > 0 AND scan_id = ?`, scanID).
-		Scan(&result.Total, &result.Ready, &result.Missing, &result.Pending, &result.Retrying, &result.Skipped)
+		Scan(&result.Total, &result.Ready, &result.Missing, &result.Pending, &result.Retrying, &result.Skipped, &result.WaitingOn)
 	return
 }

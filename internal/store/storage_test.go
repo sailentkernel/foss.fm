@@ -74,7 +74,7 @@ func TestSavedArtworkSurvivesFailedQueueWriteAndHistoryQuota(t *testing.T) {
 	pending := batch.Albums[fetchedID]
 	job := ArtworkJob{ArtworkSubject: ArtworkSubject{Key: pending.Key}, Revision: pending.Revision}
 	image := bytes.Repeat([]byte{0x9f}, 128<<10)
-	if err := db.FinishArtwork(ctx, job, ArtworkResult{Image: image, MIME: "image/png"}, "ready", nil, 0); err != nil {
+	if err := db.FinishArtwork(ctx, job, ArtworkResult{Image: image, MIME: "image/png"}, "ready", nil, 0, ""); err != nil {
 		t.Fatalf("saving artwork at the history quota: %v", err)
 	}
 	saved, err := db.LookupArtwork(ctx, albums, nil, now.Unix(), true)

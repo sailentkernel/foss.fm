@@ -115,7 +115,7 @@ func TestVersionNineHistoryUpgrades(t *testing.T) {
 			upgrade := open(path)
 			check(upgrade)
 			var version int
-			if err := upgrade.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 12 {
+			if err := upgrade.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 13 {
 				t.Fatalf("unexpected upgraded schema: %d, %v", version, err)
 			}
 			corrected := ListenInput{PlayedAtUnix: 30, Title: "Corrected track", Artists: []string{"Corrected artist"}}
@@ -141,5 +141,68 @@ func TestVersionNineHistoryUpgrades(t *testing.T) {
 			}
 			assertRollups(0)
 		})
+	}
+}
+
+func TestArtworkUpgradeReopensMissesAndPreservesSavedArtwork(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "version-twelve.sqlite")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := fs.Glob(migrations.Files, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names[:12] {
+		body, err := migrations.Files.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.ExecContext(ctx, string(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = raw.ExecContext(ctx, `
+		PRAGMA user_version = 12;
+		INSERT INTO artwork (key, kind, name, credits_json, source_mbid, pinned_mbid, eligible, mode, state, next_attempt, image, credit)
+		VALUES ('miss', 'album', 'Miss', '[]', '', '', 1, 'auto', 'missing', 999, NULL, ''),
+		       ('retry', 'artist', 'Retry', '[]', '', '', 1, 'auto', 'retrying', 999, NULL, ''),
+		       ('artist', 'artist', 'Photo', '[]', '', '', 1, 'auto', 'ready', NULL, x'01', 'Photo credit'),
+		       ('album', 'album', 'Cover', '[]', '', '', 1, 'auto', 'ready', NULL, x'02', ''),
+		       ('local', 'artist', 'Local', '[]', '', '', 1, 'local', 'ready', NULL, x'03', ''),
+		       ('hidden', 'artist', 'Hidden', '[]', '', '', 1, 'hidden', 'missing', NULL, NULL, ''),
+		       ('pinned', 'artist', 'Pinned', '[]', '', '25de7a78-85a3-4858-ac40-a5049adaec97', 1, 'auto', 'retrying', 999, NULL, '');
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, want := range []struct {
+		key, mode, state, image, credit, pinned string
+		due                                     int64
+	}{
+		{key: "miss", mode: "auto", state: "pending"},
+		{key: "retry", mode: "auto", state: "pending"},
+		{key: "artist", mode: "auto", state: "ready", image: "01", credit: "Photo credit"},
+		{key: "album", mode: "auto", state: "ready", image: "02", due: -1},
+		{key: "local", mode: "local", state: "ready", image: "03", due: -1},
+		{key: "hidden", mode: "hidden", state: "missing", due: -1},
+		{key: "pinned", mode: "auto", state: "retrying", due: 999, pinned: "25de7a78-85a3-4858-ac40-a5049adaec97"},
+	} {
+		got := want
+		err := db.db.QueryRowContext(ctx, `SELECT mode, state, hex(image), credit, pinned_mbid, coalesce(next_attempt, -1)
+			FROM artwork WHERE key = ?`, want.key).Scan(&got.mode, &got.state, &got.image, &got.credit, &got.pinned, &got.due)
+		if err != nil || got != want {
+			t.Fatalf("artwork changed incorrectly during upgrade: got %+v, want %+v (%v)", got, want, err)
+		}
 	}
 }

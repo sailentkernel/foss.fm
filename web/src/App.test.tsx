@@ -1027,16 +1027,17 @@ it("shows how much artwork was checked and how many lookups are retrying", async
         }
         return json({ scan_id: 1, paused: stopped, libraries_to_scan: 0, due_libraries: 0,
           failed_libraries: 0, issue: "", provider_issue: "musicbrainz.org HTTP 503",
-          total: 9, ready: 4, missing: 3, pending: 0, retrying: 2, skipped: 0 });
+          total: 10, ready: 4, missing: 3, pending: 1, retrying: 2, skipped: 0 });
       default: return json({});
     }
   }));
   render(<App />);
-  const progress = await screen.findByRole("progressbar", { name: "7 of 9 artwork items checked" }) as HTMLProgressElement;
+  const progress = await screen.findByRole("progressbar", { name: "7 of 10 artwork items checked" }) as HTMLProgressElement;
   expect(progress.value).toBe(7);
-  expect(progress.max).toBe(9);
-  expect(screen.getByText("4 ready · 3 unavailable · 0 queued · 2 retrying")).toBeTruthy();
+  expect(progress.max).toBe(10);
+  expect(screen.getByText("4 ready · 3 no match · 1 queued · 2 retrying")).toBeTruthy();
   expect(screen.getByText(/Waiting for an artwork provider \(musicbrainz.org HTTP 503\)/)).toBeTruthy();
+  expect(screen.getByText("Fetching artwork…")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Stop fetch" }));
   await screen.findByText("Artwork fetching stopped. Resume to continue the existing queue.");
   expect(progress.value).toBe(7);

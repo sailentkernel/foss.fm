@@ -159,12 +159,9 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 	} else {
 		settings.OnlineArtwork = *input.OnlineArtwork
 	}
-	if err := a.accounts.Store.SaveServerSettings(r.Context(), a.profile.Username, settings, a.now()); err != nil {
+	if err := a.accounts.SaveServerSettings(r.Context(), a.profile.Username, settings, a.now()); err != nil {
 		unavailable(w)
 		return
-	}
-	if !settings.BackgroundPaused {
-		a.accounts.WakeArtwork()
 	}
 	writeJSON(w, http.StatusOK, settings)
 }

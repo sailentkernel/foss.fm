@@ -54,7 +54,7 @@ func OpenAccounts(ctx context.Context, cfg config.Config, runWorkers bool) (*Acc
 	cfg.AdminPassword = ""
 	lifetime, cancel := context.WithCancel(ctx)
 	a := &Accounts{Store: db, config: cfg,
-		providers: artwork.NewProvidersWithFallbacks(cfg.AudioDBKey, cfg.FanartKey), ctx: lifetime, cancel: cancel, cache: make(map[string]*entry),
+		providers: artwork.NewProvidersWithCredentials(cfg.AudioDBKey, cfg.FanartKey, cfg.ListenBrainzToken), ctx: lifetime, cancel: cancel, cache: make(map[string]*entry),
 		wakeArt: make(chan struct{}, 2)}
 	a.artCtx, a.cancelArt = context.WithCancel(lifetime)
 	if runWorkers {
@@ -207,6 +207,25 @@ func (a *Accounts) WakeArtwork() {
 	}
 }
 
+func (a *Accounts) SaveServerSettings(ctx context.Context, actor string, settings accounts.ServerSettings, now time.Time) error {
+	a.artMu.Lock()
+	defer a.artMu.Unlock()
+	if err := a.Store.SaveServerSettings(ctx, actor, settings, now); err != nil {
+		return err
+	}
+	if !settings.OnlineArtwork {
+		a.cancelArt()
+	} else {
+		if a.artCtx.Err() != nil {
+			a.artCtx, a.cancelArt = context.WithCancel(a.ctx)
+		}
+		if !settings.BackgroundPaused {
+			a.WakeArtwork()
+		}
+	}
+	return nil
+}
+
 func (a *Accounts) StartArtwork(ctx context.Context, now int64) (accounts.ArtworkBackfill, error) {
 	a.artMu.Lock()
 	defer a.artMu.Unlock()
@@ -258,7 +277,6 @@ func (a *Accounts) artworkTurn(run context.Context, job accounts.Job) {
 	var release func()
 	var scanned bool
 	var issue string
-	var waitUntil int64
 	schedule := func(delay time.Duration) {
 		at := time.Now().Add(delay).Unix()
 		next = &at
@@ -268,15 +286,19 @@ func (a *Accounts) artworkTurn(run context.Context, job accounts.Job) {
 			return nil
 		}
 		var counts *store.ArtworkProgress
+		reportIssue := issue
 		if db != nil && (scanned || !job.Scan) {
 			progress, err := db.ArtworkProgress(reportCtx, job.ScanID)
 			if err != nil {
-				issue = store.StorageFailure(err)
+				reportIssue = store.StorageFailure(err)
 			} else {
 				counts = &progress
+				if reportIssue == "" && progress.WaitingOn != "" {
+					reportIssue = "provider " + progress.WaitingOn
+				}
 			}
 		}
-		return a.Store.SaveArtworkProgress(reportCtx, job, counts, scanned, issue)
+		return a.Store.SaveArtworkProgress(reportCtx, job, counts, scanned, reportIssue)
 	}
 	defer func() {
 		if release != nil {
@@ -290,7 +312,7 @@ func (a *Accounts) artworkTurn(run context.Context, job accounts.Job) {
 		if run.Err() != nil && a.ctx.Err() == nil {
 			schedule(0)
 		}
-		if err := a.Store.FinishArtwork(finishCtx, job, next, waitUntil); err != nil {
+		if err := a.Store.FinishArtwork(finishCtx, job, next); err != nil {
 			a.logBackgroundError(finishCtx, job, "finalize_artwork", err)
 		}
 	}()
@@ -333,10 +355,6 @@ func (a *Accounts) artworkTurn(run context.Context, job accounts.Job) {
 			return
 		}
 		worked, err := queue.Step(ctx)
-		var wait *artwork.ProviderWait
-		if errors.As(err, &wait) {
-			continue
-		}
 		if err != nil {
 			fail("artwork", err)
 			return
@@ -345,15 +363,12 @@ func (a *Accounts) artworkTurn(run context.Context, job accounts.Job) {
 			break
 		}
 	}
-	due, hold, reason, err := queue.Schedule(ctx)
+	due, err := db.ArtworkDue(ctx)
 	if err != nil {
 		fail("schedule_artwork", err)
 		return
 	}
-	next, waitUntil = due, hold
-	if reason != "" {
-		issue = "provider " + reason
-	}
+	next = due
 }
 
 func (a *Accounts) logBackgroundError(ctx context.Context, job accounts.Job, operation string, err error) {

@@ -61,11 +61,21 @@ func mockProviders(t *testing.T, replies map[string]mockReply, calls *[]string) 
 	p.http.Transport = providerTransport(func(r *http.Request) (*http.Response, error) {
 		route := r.URL.Host + r.URL.Path
 		*calls = append(*calls, route)
+		var auth string
+		if r.URL.Hostname() == "api.listenbrainz.org" {
+			auth = "Token " + p.listenBrainzToken
+		}
 		if r.Method != "GET" || r.URL.Scheme != "https" || r.Header.Get("User-Agent") != userAgent ||
-			r.Header.Get("Authorization") != "" || r.Header.Get("Referer") != "" {
+			r.Header.Get("Authorization") != auth || r.Header.Get("Referer") != "" {
 			t.Errorf("unexpected provider request metadata for %s", route)
 		}
 		reply, ok := replies[route]
+		if route == wikidataRoute && r.URL.Query().Get("action") == "wbsearchentities" {
+			reply, ok = replies[route+"?search="+r.URL.Query().Get("search")]
+			if !ok {
+				reply, ok = jsonReply(map[string]any{"search": []any{}}), true
+			}
+		}
 		if !ok {
 			t.Errorf("unexpected provider route %s", route)
 			reply.Status = 404
@@ -116,11 +126,11 @@ func TestProviderThrottleSuppressesMoreRequests(t *testing.T) {
 		return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"120"}},
 			Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
-	for i := range 2 {
+	for range 2 {
 		_, err := p.fetch(t.Context(), musicBrainz+"artist", "application/json", 100)
 		var throttle *ProviderWait
 		if !errors.As(err, &throttle) || time.Until(throttle.Until) < 119*time.Second ||
-			throttle.Host != "musicbrainz.org" || throttle.Reason != "HTTP 429" || throttle.alreadyPaused != (i == 1) {
+			throttle.Host != "musicbrainz.org" || throttle.Reason != "HTTP 429" {
 			t.Fatalf("unexpected cooldown %v", err)
 		}
 	}
@@ -129,8 +139,8 @@ func TestProviderThrottleSuppressesMoreRequests(t *testing.T) {
 	}
 }
 
-func TestMusicBrainzRetriesShortGlobalRateLimitsBeforeSwitchingToBackup(t *testing.T) {
-	p := NewProvidersWithFallbacks("123", "fanart-key")
+func TestMusicBrainzBacksOffOnRepeatedSearchRateLimits(t *testing.T) {
+	p := NewProviders()
 	p.gap = 0
 	calls := 0
 	p.http.Transport = providerTransport(func(req *http.Request) (*http.Response, error) {
@@ -150,29 +160,13 @@ func TestMusicBrainzRetriesShortGlobalRateLimitsBeforeSwitchingToBackup(t *testi
 		_, err := p.fetch(t.Context(), musicBrainz+"release", "application/json", 100)
 		var wait *ProviderWait
 		if !errors.As(err, &wait) || wait.Until.Before(start.Add(seconds*time.Second)) ||
-			wait.Until.After(time.Now().Add(seconds*time.Second)) || wait.quickRetry != (seconds < 60) ||
+			wait.Until.After(time.Now().Add(seconds*time.Second)) ||
 			wait.Reason != "HTTP 503 (search)" {
 			t.Fatalf("probe %d had an unexpected cooldown: %+v, %v", i+1, wait, err)
-		}
-		if wait.quickRetry {
-			_, groups := p.artworkWaits()
-			if groups[1].wait == nil || groups[2].wait == nil {
-				t.Fatal("a short retry should not enable the backup providers")
-			}
-			_, err := p.backupArtwork(t.Context(), store.ArtworkJob{
-				ArtworkSubject: store.ArtworkSubject{Kind: "artist", Name: "Glass Harbor"},
-			})
-			if err != nil {
-				t.Fatalf("short retry unexpectedly tried backup artwork: %v", err)
-			}
 		}
 	}
 	if calls != 6 || p.music.penalty != 0 {
 		t.Fatalf("unexpected request count or persistent pacing penalty: %d, %d", calls, p.music.penalty)
-	}
-	_, groups := p.artworkWaits()
-	if groups[1].wait != nil || groups[2].wait != nil {
-		t.Fatal("sustained failures should allow the configured backup provider")
 	}
 	p.music.observeMusicStatus(http.StatusOK, "")
 	if p.music.busy != 0 {
@@ -232,31 +226,31 @@ func TestCoverArtRedirectsShareTheProviderPace(t *testing.T) {
 	}
 }
 
-func TestWikimediaMaxlagPausesTheWholeProvider(t *testing.T) {
+func TestWikidataMaxlagDoesNotBlockCommons(t *testing.T) {
 	p := NewProviders()
 	p.gap = 0
-	calls := 0
+	var calls []string
 	p.http.Transport = providerTransport(func(req *http.Request) (*http.Response, error) {
-		calls++
-		if req.URL.Hostname() != "www.wikidata.org" || req.URL.Query().Get("maxlag") != "5" {
-			t.Fatalf("unexpected Wikidata request: %s", req.URL)
+		calls = append(calls, req.URL.Hostname())
+		if req.URL.Hostname() == "www.wikidata.org" {
+			if req.URL.Query().Get("maxlag") != "5" {
+				t.Fatalf("unexpected Wikidata request: %s", req.URL)
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Retry-After": {"120"}},
+				Body: io.NopCloser(strings.NewReader(`{"error":{"code":"maxlag"}}`))}, nil
 		}
-		return &http.Response{StatusCode: 200, Header: http.Header{"Retry-After": {"120"}},
-			Body: io.NopCloser(strings.NewReader(`{"error":{"code":"maxlag"}}`))}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 	})
-	_, err := p.wikidataImage(t.Context(), "Q123", artistID)
-	var throttle *ProviderWait
-	if !errors.As(err, &throttle) || time.Until(throttle.Until) < 119*time.Second {
-		t.Fatalf("Wikidata maxlag was not treated as a provider cooldown: %v", err)
-	}
-	for _, request := range []string{commonsAPI, "https://upload.wikimedia.org/example.png"} {
-		_, err := p.fetch(t.Context(), request, "application/json", 100)
+	for range 2 {
+		_, err := p.wikidataClaims(t.Context(), "Q123")
+		var throttle *ProviderWait
 		if !errors.As(err, &throttle) || time.Until(throttle.Until) < 119*time.Second {
-			t.Fatalf("Wikimedia cooldown did not cover %s: %v", request, err)
+			t.Fatalf("Wikidata maxlag was not treated as a provider cooldown: %v", err)
 		}
 	}
-	if calls != 1 {
-		t.Fatalf("requests sent during Wikimedia cooldown: %d", calls)
+	if _, err := p.fetch(t.Context(), commonsAPI, "application/json", 100); err != nil ||
+		!slices.Equal(calls, []string{"www.wikidata.org", "commons.wikimedia.org"}) {
+		t.Fatalf("Wikidata cooldown blocked another provider or repeated requests: %v, %v", calls, err)
 	}
 }
 
@@ -313,9 +307,9 @@ func TestAlbumSearchAndAmbiguity(t *testing.T) {
 		wantID    string
 	}{
 		{"strong exact match and missing release front", []map[string]any{candidate(releaseID, nil)}, []map[string]string{artist(artistID)},
-			[]string{searchRelease, searchArtist, front, groupLookup, groupFront}, groupID},
+			[]string{searchRelease, searchArtist, front, groupLookup, groupFront}, releaseID},
 		{"alternate editions", []map[string]any{candidate(releaseID, nil), candidate(otherID, nil)}, []map[string]string{artist(artistID)},
-			[]string{searchRelease, searchArtist, front, groupLookup, groupFront}, groupID},
+			[]string{searchRelease, searchArtist, front, groupLookup, groupFront}, releaseID},
 		{"compilation", []map[string]any{candidate(releaseID, []string{"Compilation"})}, nil, []string{searchRelease}, ""},
 		{"same-name artist", []map[string]any{candidate(releaseID, nil)}, []map[string]string{artist(artistID), artist(otherID)}, []string{searchRelease, searchArtist}, ""},
 		{"missing release", nil, nil, []string{searchRelease}, ""},
@@ -394,7 +388,7 @@ func TestArtistPhotoUsesReciprocalIdentityAndCredit(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !scenario.match || scenario.ambiguous {
-			if result.Image != nil || len(calls) != 2 {
+			if result.Image != nil || len(calls) != 3 {
 				t.Fatalf("uncertain artist got a photo or probed Commons: %+v, %v", result, calls)
 			}
 			continue
@@ -402,7 +396,7 @@ func TestArtistPhotoUsesReciprocalIdentityAndCredit(t *testing.T) {
 		if result.MBID != artistID || result.Credit != "Ada & Co" || result.License != "CC BY-SA 4.0" ||
 			!strings.HasPrefix(result.SourceURL, "https://commons.wikimedia.org/") ||
 			result.LicenseURL != "https://creativecommons.org/licenses/by-sa/4.0/" ||
-			!reflect.DeepEqual(calls, []string{artist, wikidata, commons, asset}) {
+			!reflect.DeepEqual(calls, []string{wikidata, artist, wikidata, commons, asset}) {
 			t.Fatalf("photo attribution and identity: %+v, %v", result, calls)
 		}
 	}
@@ -422,7 +416,7 @@ func TestArtistPhotoUsesLicensedCommonsImageRelationship(t *testing.T) {
 	}, &calls)
 	result, err := p.Resolve(t.Context(), store.ArtworkSubject{Kind: "artist", Name: "Glass Harbor", MBID: artistID})
 	if err != nil || result.MBID != artistID || result.Credit != "Ada" || len(result.Image) == 0 ||
-		result.LicenseURL != "https://creativecommons.org/licenses/by/4.0/" || !reflect.DeepEqual(calls, []string{artist, commons, asset}) {
+		result.LicenseURL != "https://creativecommons.org/licenses/by/4.0/" || !reflect.DeepEqual(calls, []string{wikidataRoute, artist, commons, asset}) {
 		t.Fatalf("related artist photo: %+v, %v, %v", result, err, calls)
 	}
 }
@@ -431,111 +425,6 @@ type resolveFunc func(context.Context, store.ArtworkSubject) (store.ArtworkResul
 
 func (f resolveFunc) Resolve(ctx context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
 	return f(ctx, item)
-}
-
-func TestArtworkQueueContinuesAlbumsDuringWikimediaCooldown(t *testing.T) {
-	ctx := t.Context()
-	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "viewer.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.InitializeLocalHistory(ctx, store.LocalSettings{Timezone: "UTC"}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	album := "Folded Maps"
-	play := store.ListenInput{
-		PlayedAtUnix: now.Unix() - 1, Title: "Paper Satellites", Album: &album,
-		Artists: []string{"Glass Harbor"}, ReleaseMBID: releaseID,
-	}
-	if _, err := db.ImportLocalHistory(ctx, "lastfm", [][]store.ListenInput{{play}}, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueueLibraryArtwork(ctx, 1, now.Unix()); err != nil {
-		t.Fatal(err)
-	}
-	var calls []string
-	front := "coverartarchive.org/release/" + releaseID + "/front-500"
-	p := mockProviders(t, map[string]mockReply{front: pngReply(t)}, &calls)
-	p.wikimedia.cooldown.Store(&ProviderWait{Host: "commons.wikimedia.org", Reason: "HTTP 429", Until: now.Add(time.Minute)})
-	queue := NewQueue(db, p)
-	if worked, err := queue.Step(ctx); !worked || err != nil || !reflect.DeepEqual(calls, []string{front}) {
-		t.Fatalf("healthy album lookup was blocked: %t, %v, %v", worked, err, calls)
-	}
-	if progress, err := db.ArtworkProgress(ctx, 1); err != nil || progress != (store.ArtworkProgress{Total: 2, Ready: 1, Pending: 1}) {
-		t.Fatalf("the artist should still be pending: %+v, %v", progress, err)
-	}
-	if due, hold, reason, err := queue.Schedule(ctx); err != nil || due == nil || *due < now.Add(time.Minute).Unix() ||
-		hold != 0 || reason != "commons.wikimedia.org HTTP 429" {
-		t.Fatalf("the remaining artist should wake after cooldown: %v, %d, %s, %v", due, hold, reason, err)
-	}
-}
-
-func TestArtworkQueueContinuesKnownReleasesDuringMusicBrainzCooldown(t *testing.T) {
-	ctx := t.Context()
-	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "viewer.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.InitializeLocalHistory(ctx, store.LocalSettings{Timezone: "UTC"}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().Truncate(time.Second)
-	fixtures := []struct{ album, id string }{
-		{"Known album", releaseID},
-		{"No front cover", otherID},
-		{"Unidentified album", ""},
-	}
-	var plays []store.ListenInput
-	for i, fixture := range fixtures {
-		plays = append(plays, store.ListenInput{
-			PlayedAtUnix: now.Unix() - int64(i) - 1, Title: fixture.album + " track", Album: &fixture.album,
-			Artists: []string{"Glass Harbor"}, ReleaseMBID: fixture.id,
-		})
-	}
-	if _, err := db.ImportLocalHistory(ctx, "lastfm", [][]store.ListenInput{plays}, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueueLibraryArtwork(ctx, 1, now.Unix()); err != nil {
-		t.Fatal(err)
-	}
-	var calls []string
-	front := "coverartarchive.org/release/" + releaseID + "/front-500"
-	noFront := "coverartarchive.org/release/" + otherID + "/front-500"
-	const previousReleaseID = "0a000000-0000-4000-8000-000000000005"
-	previousMatch := "coverartarchive.org/release/" + previousReleaseID + "/front-500"
-	p := mockProviders(t, map[string]mockReply{front: pngReply(t), noFront: {Status: 404}, previousMatch: pngReply(t)}, &calls)
-	wait := &ProviderWait{Host: "musicbrainz.org", Reason: "HTTP 503", Until: now.Add(time.Minute)}
-	p.music.cooldown.Store(wait)
-	queue := NewQueue(db, p)
-	for range 2 {
-		if worked, err := queue.Step(ctx); !worked || err != nil {
-			t.Fatalf("the archive lookup should proceed without MusicBrainz: %t, %v", worked, err)
-		}
-	}
-	if worked, err := queue.Step(ctx); worked || err != nil || len(calls) != 2 || !slices.Contains(calls, front) || !slices.Contains(calls, noFront) {
-		t.Fatalf("cover lookup repeated or used MusicBrainz during its cooldown: %t, %v, %v", worked, err, calls)
-	}
-	if progress, err := db.ArtworkProgress(ctx, 1); err != nil || progress != (store.ArtworkProgress{Total: 4, Ready: 1, Pending: 3}) {
-		t.Fatalf("missing front cover should wait for edition checks: %+v, %v", progress, err)
-	}
-	if due, hold, reason, err := queue.Schedule(ctx); err != nil || due == nil || *due != wait.Until.Unix()+1 ||
-		hold != 0 || reason != "musicbrainz.org HTTP 503" {
-		t.Fatalf("remaining items should wait until the provider is available: %v, %d, %s, %v", due, hold, reason, err)
-	}
-	matched, err := db.NextArtwork(ctx, now.Unix(), store.ArtworkUnidentifiedAlbums)
-	if err != nil || matched == nil {
-		t.Fatalf("the album without an ID should remain queued: %v, %v", matched, err)
-	}
-	at := now.Unix()
-	if err := db.FinishArtwork(ctx, *matched, store.ArtworkResult{MBID: previousReleaseID}, "retrying", &at, 1); err != nil {
-		t.Fatal(err)
-	}
-	if worked, err := queue.Step(ctx); !worked || err != nil || len(calls) != 3 || calls[2] != previousMatch {
-		t.Fatalf("a verified prior match should also go directly to the archive: %t, %v, %v", worked, err, calls)
-	}
 }
 
 func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
@@ -567,16 +456,6 @@ func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
 	if err != nil || batch.Albums[ids[0]].Key == "" || batch.Albums[ids[0]].Key != batch.Albums[ids[1]].Key {
 		t.Fatalf("two tracks queued twice for the same album: %+v %v", batch, err)
 	}
-	wait := &ProviderWait{Until: time.Now().Add(time.Minute), alreadyPaused: true}
-	paused := &Queue{db: db, providers: resolveFunc(func(context.Context, store.ArtworkSubject) (store.ArtworkResult, error) {
-		return store.ArtworkResult{}, wait
-	})}
-	if worked, err := paused.Step(t.Context()); worked || err != wait {
-		t.Fatalf("a paused provider should defer the queue: %t, %v", worked, err)
-	}
-	if job, err := db.NextArtwork(t.Context(), now, store.ArtworkAll); err != nil || job == nil || job.Failures != 0 {
-		t.Fatalf("the paused provider must leave the unattempted job queued: %+v, %v", job, err)
-	}
 	var processed []store.ArtworkSubject
 	q := &Queue{db: db, providers: resolveFunc(func(_ context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
 		processed = append(processed, item)
@@ -603,10 +482,10 @@ func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer saved.Close()
-	if job, err := saved.NextArtwork(t.Context(), now+3600, store.ArtworkAll); err != nil || job != nil {
+	if job, err := saved.NextArtwork(t.Context(), now+3600); err != nil || job != nil {
 		t.Fatalf("negative cache did not survive restart: %+v, %v", job, err)
 	}
-	if job, err := saved.NextArtwork(t.Context(), now+int64(missingRetry.Seconds())+5, store.ArtworkAll); err != nil || job == nil {
+	if job, err := saved.NextArtwork(t.Context(), now+int64(missingRetry.Seconds())+5); err != nil || job == nil {
 		t.Fatalf("missing result was not made eligible for retry: %+v, %v", job, err)
 	}
 	if state, delay, _ := artworkOutcome(store.ArtworkResult{}, &ProviderWait{Until: time.Now().Add(90 * time.Second)}, 0); state != "retrying" || delay < 89*time.Second {

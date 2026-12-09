@@ -108,15 +108,16 @@ func (p *Providers) audioAlbumSearch(ctx context.Context, artist, title string) 
 	return response.Album, nil
 }
 
-func (p *Providers) findAudioAlbum(ctx context.Context, item store.ArtworkSubject) (audioAlbum, error) {
-	if len(item.Credits) != 1 || store.ValidMBID(item.MBID) {
+func (p *Providers) findAudioAlbum(ctx context.Context, item store.ArtworkSubject, verifiedGroup string) (audioAlbum, error) {
+	if len(item.Credits) != 1 || (store.ValidMBID(item.MBID) && verifiedGroup == "") {
 		return audioAlbum{}, nil
 	}
 	artist := item.Credits[0]
 	verifiedID, _ := p.artists.get(store.ArtworkName(artist))
 	matches := func(album audioAlbum) bool {
 		return sameName(album.Artist, artist) && sameName(album.Title, item.Name) &&
-			(verifiedID == "" || strings.EqualFold(verifiedID, album.ArtistID))
+			(verifiedID == "" || strings.EqualFold(verifiedID, album.ArtistID)) &&
+			(verifiedGroup == "" || strings.EqualFold(verifiedGroup, album.GroupID))
 	}
 	catalog, err := p.audioAlbumSearch(ctx, artist, "")
 	if err != nil {
@@ -141,29 +142,24 @@ func (p *Providers) findAudioAlbum(ctx context.Context, item store.ArtworkSubjec
 	return match, nil
 }
 
-func (p *Providers) verifiedFanartIDs(job store.ArtworkJob) (artist, group string) {
-	release, ok := p.verifiedAlbums.get(releaseQuery(job.ArtworkSubject))
-	if !ok || len(release.Credits) != 1 ||
-		(store.ValidMBID(job.MBID) && job.MBID != release.ID && !slices.Contains(release.alternate, job.MBID)) {
-		return "", ""
-	}
-	return release.Credits[0].Artist.ID, release.Group.ID
-}
-
 func (p *Providers) fanartCover(ctx context.Context, artist, group string) (store.ArtworkResult, error) {
-	if p.fanartKey == "" || !store.ValidMBID(artist) || !store.ValidMBID(group) {
+	if p.fanartKey == "" || !store.ValidMBID(group) {
 		return store.ArtworkResult{}, nil
 	}
-	catalog, exists := p.fanartAlbums.get(artist)
+	key := artist
+	if !store.ValidMBID(artist) {
+		key = "albums/" + group
+	}
+	catalog, exists := p.fanartAlbums.get(key)
 	if !exists {
-		ok, err := p.getJSON(ctx, fanartAPI+artist, nil, &catalog)
+		ok, err := p.getJSON(ctx, fanartAPI+key, nil, &catalog)
 		if err != nil {
 			return store.ArtworkResult{}, err
 		}
-		if ok && !strings.EqualFold(catalog.ArtistID, artist) {
+		if ok && store.ValidMBID(artist) && !strings.EqualFold(catalog.ArtistID, artist) {
 			return store.ArtworkResult{}, nil
 		}
-		p.fanartAlbums.put(artist, catalog, time.Hour, 256)
+		p.fanartAlbums.put(key, catalog, time.Hour, 256)
 	}
 	for _, album := range catalog.Albums {
 		if !strings.EqualFold(album.GroupID, group) {
@@ -209,38 +205,6 @@ func audioThumb(raw string) string {
 	return link.String()
 }
 
-func (p *Providers) backupArtwork(ctx context.Context, job store.ArtworkJob) (store.ArtworkResult, error) {
-	if wait := p.music.activeWait(); wait == nil || wait.quickRetry {
-		return store.ArtworkResult{}, nil
-	}
-	var audioErr error
-	artistID, groupID := p.verifiedFanartIDs(job)
-	if p.audioDBKey != "" && p.audioDB.activeWait() == nil {
-		if job.Kind == "artist" {
-			artist, err := p.findAudioArtist(ctx, job.ArtworkSubject)
-			if err != nil || artist.ID == "" {
-				return store.ArtworkResult{}, err
-			}
-			return p.backupImage(ctx, audioThumb(artist.Thumb), "https://www.theaudiodb.com/artist/"+artist.ID, "", artist.License)
-		}
-		album, err := p.findAudioAlbum(ctx, job.ArtworkSubject)
-		audioErr = err
-		if album.ID != "" {
-			if artistID == "" && groupID == "" {
-				artistID, groupID = album.ArtistID, album.GroupID
-			}
-			image, err := p.backupImage(ctx, audioThumb(album.Thumb), "https://www.theaudiodb.com/album/"+album.ID, "", "")
-			if image.Image != nil {
-				return image, nil
-			}
-			audioErr = err
-		}
-	}
-	if wait := p.music.activeWait(); job.Kind == "album" && wait != nil && !wait.quickRetry && p.fanart.activeWait() == nil {
-		image, err := p.fanartCover(ctx, artistID, groupID)
-		if image.Image != nil || err != nil {
-			return image, err
-		}
-	}
-	return store.ArtworkResult{}, audioErr
+func (p *Providers) audioAlbumImage(ctx context.Context, album audioAlbum) (store.ArtworkResult, error) {
+	return p.backupImage(ctx, audioThumb(album.Thumb), "https://www.theaudiodb.com/album/"+album.ID, "", "")
 }

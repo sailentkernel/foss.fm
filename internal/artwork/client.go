@@ -22,12 +22,13 @@ import (
 )
 
 const (
-	musicBrainz = "https://musicbrainz.org/ws/2/"
-	coverArt    = "https://coverartarchive.org/"
-	wikidataAPI = "https://www.wikidata.org/w/api.php"
-	commonsAPI  = "https://commons.wikimedia.org/w/api.php"
-	userAgent   = "foss.fm-artwork-bot/0.1 (+https://github.com/sailentkernel/foss.fm/issues)"
-	MaxImage    = 2 << 20
+	musicBrainz     = "https://musicbrainz.org/ws/2/"
+	coverArt        = "https://coverartarchive.org/"
+	wikidataAPI     = "https://www.wikidata.org/w/api.php"
+	listenBrainzAPI = "https://api.listenbrainz.org/1/metadata/lookup/"
+	commonsAPI      = "https://commons.wikimedia.org/w/api.php"
+	userAgent       = "foss.fm-artwork-bot/0.1 (+https://github.com/sailentkernel/foss.fm/issues)"
+	MaxImage        = 2 << 20
 )
 
 var (
@@ -36,16 +37,14 @@ var (
 )
 
 type ProviderWait struct {
-	Host, Reason  string
-	Until         time.Time
-	alreadyPaused bool
-	quickRetry    bool
+	Host, Reason string
+	Until        time.Time
 }
 
 func (e *ProviderWait) Error() string { return e.Host + " " + e.Reason }
 
 // Each provider family has a shared, cancellable gate for every account and
-// both workers. Wikimedia's Action API and media requests share the same gate.
+// both workers. Commons metadata and media requests share one gate.
 type requestGate struct {
 	slot     chan struct{}
 	minGap   time.Duration
@@ -80,7 +79,7 @@ func (g *requestGate) observeMusicStatus(status int, zone string) {
 }
 
 func (g *requestGate) throttle(host, reason, header string) error {
-	return g.waitFor(host, reason, max(time.Minute, retryAfter(header)), false)
+	return g.waitFor(host, reason, max(time.Minute, retryAfter(header)))
 }
 
 func (g *requestGate) throttleMusic(host, reason, header, zone string, status int) error {
@@ -95,48 +94,59 @@ func (g *requestGate) throttleMusic(host, reason, header, zone string, status in
 		// off further if successive probes still find the service overloaded.
 		delay = max(delay, min(time.Minute, (2*time.Second)<<g.busy))
 		g.busy = min(5, g.busy+1)
-		return g.waitFor(host, reason, delay, delay < time.Minute)
+		return g.waitFor(host, reason, delay)
 	}
 	return g.throttle(host, reason, header)
 }
 
-func (g *requestGate) waitFor(host, reason string, delay time.Duration, quick bool) error {
-	wait := ProviderWait{Host: host, Reason: reason, Until: time.Now().Add(delay), quickRetry: quick}
+func (g *requestGate) waitFor(host, reason string, delay time.Duration) error {
+	wait := ProviderWait{Host: host, Reason: reason, Until: time.Now().Add(delay)}
 	g.cooldown.Store(&wait)
 	slog.Warn("artwork provider paused", "host", host, "reason", reason, "retry_at", wait.Until)
 	return &wait
 }
 
 type Providers struct {
-	http           *http.Client
-	gap            time.Duration
-	music          requestGate
-	archive        requestGate
-	wikimedia      requestGate
-	artists        metadataCache[string]
-	albums         metadataCache[mbRelease]
-	verifiedAlbums metadataCache[mbRelease]
-	audioDB        requestGate
-	fanart         requestGate
-	audioDBKey     string
-	fanartKey      string
-	audioArtists   metadataCache[audioArtist]
-	audioAlbums    metadataCache[[]audioAlbum]
-	fanartAlbums   metadataCache[fanartCatalog]
+	http              *http.Client
+	gap               time.Duration
+	music             requestGate
+	archive           requestGate
+	wikidata          requestGate
+	commons           requestGate
+	listenBrainz      requestGate
+	artists           metadataCache[string]
+	albums            metadataCache[mbRelease]
+	verifiedAlbums    metadataCache[mbRelease]
+	releaseMetadata   metadataCache[mbRelease]
+	groupMetadata     metadataCache[mbGroup]
+	audioDB           requestGate
+	fanart            requestGate
+	listenBrainzToken string
+	audioDBKey        string
+	fanartKey         string
+	audioArtists      metadataCache[audioArtist]
+	audioAlbums       metadataCache[[]audioAlbum]
+	fanartAlbums      metadataCache[fanartCatalog]
+	wikiArtists       metadataCache[wikiMatch]
+	artistRelations   metadataCache[mbArtist]
+	listenReleases    metadataCache[listenRelease]
+	coverMisses       metadataCache[struct{}]
 }
 
 func NewProviders() *Providers {
-	return NewProvidersWithFallbacks("", "")
+	return NewProvidersWithCredentials("", "", "")
 }
 
-func NewProvidersWithFallbacks(audioDBKey, fanartKey string) *Providers {
+func NewProvidersWithCredentials(audioDBKey, fanartKey, listenBrainzToken string) *Providers {
 	p := &Providers{
 		gap:   1050 * time.Millisecond,
 		music: requestGate{slot: make(chan struct{}, 1)}, archive: requestGate{slot: make(chan struct{}, 1)},
-		wikimedia:  requestGate{slot: make(chan struct{}, 1)},
-		audioDB:    requestGate{slot: make(chan struct{}, 1), minGap: 2100 * time.Millisecond},
-		fanart:     requestGate{slot: make(chan struct{}, 1)},
-		audioDBKey: audioDBKey, fanartKey: fanartKey,
+		wikidata:     requestGate{slot: make(chan struct{}, 1)},
+		commons:      requestGate{slot: make(chan struct{}, 1)},
+		listenBrainz: requestGate{slot: make(chan struct{}, 1)},
+		audioDB:      requestGate{slot: make(chan struct{}, 1), minGap: 2100 * time.Millisecond},
+		fanart:       requestGate{slot: make(chan struct{}, 1)},
+		audioDBKey:   audioDBKey, fanartKey: fanartKey, listenBrainzToken: listenBrainzToken,
 	}
 	p.http = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if err := artworkRedirect(req, via); err != nil {
@@ -159,8 +169,12 @@ func (p *Providers) gateForHost(host string) *requestGate {
 		return &p.music
 	case "coverartarchive.org":
 		return &p.archive
-	case "www.wikidata.org", "commons.wikimedia.org", "upload.wikimedia.org":
-		return &p.wikimedia
+	case "www.wikidata.org":
+		return &p.wikidata
+	case "commons.wikimedia.org", "upload.wikimedia.org", "thumb.wikimedia.org":
+		return &p.commons
+	case "api.listenbrainz.org":
+		return &p.listenBrainz
 	case "www.theaudiodb.com", "theaudiodb.com", "r2.theaudiodb.com":
 		return &p.audioDB
 	case "webservice.fanart.tv", "assets.fanart.tv":
@@ -170,11 +184,6 @@ func (p *Providers) gateForHost(host string) *requestGate {
 	}
 }
 
-type artworkWait struct {
-	selection store.ArtworkSelection
-	wait      *ProviderWait
-}
-
 func (g *requestGate) activeWait() *ProviderWait {
 	if wait := g.cooldown.Load(); wait != nil && wait.Until.After(time.Now()) {
 		return wait
@@ -182,26 +191,32 @@ func (g *requestGate) activeWait() *ProviderWait {
 	return nil
 }
 
-func (p *Providers) artworkWaits() (music *ProviderWait, groups [3]artworkWait) {
-	music = p.music.activeWait()
-	archive := p.archive.activeWait()
-	latest := func(other *ProviderWait) *ProviderWait {
-		if music != nil && (other == nil || music.Until.After(other.Until)) {
-			return music
+// Continue through eligible providers and remember when an incomplete
+// lookup can make progress again.
+type lookupErrors struct {
+	err  error
+	wait *ProviderWait
+}
+
+func (e *lookupErrors) add(err error) {
+	if err == nil || errors.Is(err, errThumbnail) {
+		return
+	}
+	var wait *ProviderWait
+	if errors.As(err, &wait) {
+		if e.wait == nil || wait.Until.Before(e.wait.Until) {
+			e.wait = wait
 		}
-		return other
+		return
 	}
-	groups = [3]artworkWait{
-		{store.ArtworkIdentifiedAlbums, archive},
-		{store.ArtworkUnidentifiedAlbums, latest(archive)},
-		{store.ArtworkArtists, latest(p.wikimedia.activeWait())},
+	e.err = err
+}
+
+func (e lookupErrors) retry() error {
+	if e.wait != nil {
+		return e.wait
 	}
-	if music != nil && !music.quickRetry && p.audioDBKey != "" && p.audioDB.activeWait() == nil {
-		for i := range groups {
-			groups[i].wait = nil
-		}
-	}
-	return music, groups
+	return e.err
 }
 
 func artworkRedirect(req *http.Request, via []*http.Request) error {
@@ -214,7 +229,8 @@ func artworkRedirect(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme == "http" {
 			req.URL.Scheme = "https"
 		}
-	} else if original != destination && !(audioDBHost(original) && audioDBHost(destination)) {
+	} else if original != destination && !(audioDBHost(original) && audioDBHost(destination)) &&
+		!(commonsMediaHost(original) && commonsMediaHost(destination)) {
 		// Callers still verify the returned IDs after any same-host redirect.
 		return http.ErrUseLastResponse
 	}
@@ -222,6 +238,9 @@ func artworkRedirect(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 	req.Header.Del("Referer")
+	// The metadata token is only sent to the configured ListenBrainz endpoint.
+	req.Header.Del("Authorization")
+	req.Header.Del("api-key")
 	return nil
 }
 
@@ -254,14 +273,17 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", accept)
 	host := req.URL.Hostname()
-	if host == "webservice.fanart.tv" {
+	switch host {
+	case "webservice.fanart.tv":
 		req.Header.Set("api-key", p.fanartKey)
+	case "api.listenbrainz.org":
+		req.Header.Set("Authorization", "Token "+p.listenBrainzToken)
 	}
 	gate := p.gateForHost(host)
 	if gate == nil {
 		return nil, errUnavailable
 	}
-	actionAPI := gate == &p.wikimedia && req.URL.Path == "/w/api.php"
+	actionAPI := (gate == &p.wikidata || gate == &p.commons) && req.URL.Path == "/w/api.php"
 	if !allowedMediaPath(req.URL) {
 		return nil, nil
 	}
@@ -271,10 +293,8 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if cooldown := gate.cooldown.Load(); cooldown != nil && time.Now().Before(cooldown.Until) {
-		wait := *cooldown
-		wait.alreadyPaused = true
-		return nil, &wait
+	if wait := gate.activeWait(); wait != nil {
+		return nil, wait
 	}
 	if !pause(ctx, time.Until(gate.next)) {
 		return nil, ctx.Err()
@@ -306,11 +326,28 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	}
 	retry := resp.Header.Get("Retry-After")
 	status := resp.StatusCode
-	backup := gate == &p.audioDB || gate == &p.fanart
-	serverError := status >= http.StatusBadGateway && status <= http.StatusGatewayTimeout ||
-		(gate == &p.music || backup) && status >= http.StatusInternalServerError
-	denied := status == http.StatusForbidden && (gate == &p.music || backup || actionAPI) ||
-		status == http.StatusUnauthorized && backup
+	credentialed := gate == &p.audioDB || gate == &p.fanart || gate == &p.listenBrainz
+	serverError := status >= http.StatusInternalServerError
+	denied := status == http.StatusForbidden || status == http.StatusUnauthorized
+	if denied && credentialed {
+		return nil, gate.waitFor(host, fmt.Sprintf("HTTP %d", status), max(time.Hour, retryAfter(retry)))
+	}
+	if gate == &p.listenBrainz && (status == http.StatusTooManyRequests || resp.Header.Get("X-RateLimit-Remaining") == "0") {
+		reset := retryAfter(resp.Header.Get("X-RateLimit-Reset-In"))
+		if reset == 0 {
+			if epoch, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+				reset = max(0, time.Until(time.Unix(epoch, 0)))
+			}
+		}
+		delay := max(reset, retryAfter(retry))
+		if delay == 0 {
+			delay = time.Minute
+		}
+		wait := gate.waitFor(host, fmt.Sprintf("HTTP %d (rate limit)", status), delay)
+		if status != http.StatusOK {
+			return nil, wait
+		}
+	}
 	if status >= 400 && retry != "" || status == http.StatusTooManyRequests || serverError || denied {
 		reason := fmt.Sprintf("HTTP %d", status)
 		if gate == &p.music {
@@ -332,7 +369,13 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	if limit == MaxImage && int64(len(data)) > limit {
 		return nil, errThumbnail
 	}
-	if err != nil || int64(len(data)) > limit || len(data) == 0 {
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, gate.throttle(host, "response interrupted", "")
+	}
+	if int64(len(data)) > limit || len(data) == 0 {
 		return nil, errUnavailable
 	}
 	if actionAPI {
@@ -352,8 +395,19 @@ func (p *Providers) fetch(ctx context.Context, endpoint, accept string, limit in
 	return data, nil
 }
 
+func commonsMediaHost(host string) bool {
+	return host == "thumb.wikimedia.org" || host == "upload.wikimedia.org"
+}
+
 func allowedMediaPath(link *url.URL) bool {
-	return link.Hostname() != "upload.wikimedia.org" || !strings.HasPrefix(link.Path, "/wikipedia/commons/archive/")
+	switch link.Hostname() {
+	case "thumb.wikimedia.org":
+		return strings.HasPrefix(link.Path, "/wikipedia/commons/thumb/")
+	case "upload.wikimedia.org":
+		return !strings.HasPrefix(link.Path, "/wikipedia/commons/archive/")
+	default:
+		return true
+	}
 }
 
 func (p *Providers) image(ctx context.Context, endpoint string) ([]byte, string, error) {

@@ -414,7 +414,7 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
         const progress = await get<ArtworkBackfill>("admin/artwork", {}, controller.signal);
         if (controller.signal.aborted) return;
         setStatus(progress);
-        const slow = paused || progress.paused || progress.provider_issue || progress.failed_libraries ||
+        const slow = paused || progress.paused || progress.failed_libraries ||
           !progress.pending && !progress.libraries_to_scan;
         timer = setTimeout(update, slow ? 15000 : 4000);
       } catch {
@@ -450,14 +450,15 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
     ? "Artwork storage has reached its limit. Check the data volume’s free space."
     : status?.issue === "store_busy" ? "The artwork database is busy. The worker will retry."
     : status?.failed_libraries ? "The worker could not access artwork storage. Check the server logs for details." : "";
+  const waiting = status?.provider_issue ? `Waiting for an artwork provider (${status.provider_issue}). Lookups that need it will retry automatically.`
+    : retrying ? "Some lookups are waiting for provider retries." : "";
   const progress = !enabled ? "Save Online artwork as enabled to start a scan."
     : status?.paused ? "Artwork fetching stopped. Resume to continue the existing queue."
     : paused && active ? "Paused. Artwork work will resume when background processing is enabled."
-    : status?.provider_issue ? `Waiting for an artwork provider (${status.provider_issue}). Lookups that need it will retry automatically.`
     : scanning ? `${scanning} ${scanning === 1 ? "library" : "libraries"} waiting or being scanned.`
     : pending ? "Fetching artwork…"
-    : retrying ? "Some lookups are waiting for provider retries."
-    : status?.scan_id && !issue ? (total ? "Scan complete." : "Scan complete. There was no missing artwork to queue.") : "";
+    : waiting || (status?.scan_id && !issue ? (total ? "Scan complete." : "Scan complete. There was no missing artwork to queue.") : "");
+  const showWaiting = Boolean(enabled && !paused && !status?.paused && (pending || scanning) && waiting);
 
   return <section aria-labelledby="admin-artwork">
     <div className="admin-section-heading">
@@ -482,12 +483,13 @@ function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused:
         <progress id="artwork-scan-progress" max={Math.max(total, 1)} value={scanning ? undefined : completed} />
       </>}
       {total > 0 && <p>
-        {status.ready.toLocaleString()} ready · {status.missing.toLocaleString()} unavailable · {pending.toLocaleString()} queued · {retrying.toLocaleString()} retrying
+        {status.ready.toLocaleString()} ready · {status.missing.toLocaleString()} no match · {pending.toLocaleString()} queued · {retrying.toLocaleString()} retrying
         {status.skipped > 0 && ` · ${status.skipped.toLocaleString()} skipped`}
       </p>}
     </div> : null}
     {(progress || issue || error) && <div className="admin-feedback">
       {progress && <p role="status">{progress}</p>}
+      {showWaiting && <p>{waiting}</p>}
       {issue && <p className="settings-error" role="alert">{issue}</p>}
       {error && <p className="settings-error" role="alert">{error}</p>}
     </div>}

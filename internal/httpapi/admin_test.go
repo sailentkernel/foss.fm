@@ -1,16 +1,22 @@
 package httpapi
 
 import (
+	"bytes"
+	"image"
+	"image/png"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
+	"github.com/sailentkernel/navidrome-viewer/internal/viewer"
 )
 
 func TestActivityLogSamplesAnonymousRequestErrors(t *testing.T) {
@@ -206,4 +212,126 @@ func TestAccountDeletionRevokesAccessAndRemovesHistory(t *testing.T) {
 	}
 	accountRequest(t, h, "POST", "/auth/login", credentialsFor("operator"), nil, nil, 401)
 	accountRequest(t, h, "POST", "/auth/register", credentialsFor("operator"), nil, nil, 409)
+}
+
+func TestAdminArtworkControlsRunAndResumePersistentWorker(t *testing.T) {
+	cfg := setupConfig(t)
+	cfg.PublicOrigin, cfg.AdminUsername, cfg.AdminPassword = testOrigin, "operator", testPassword
+	var cover bytes.Buffer
+	if err := png.Encode(&cover, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	firstCall := make(chan struct{})
+	canceled := make(chan struct{})
+	var requests atomic.Int64
+	original := http.DefaultTransport
+	http.DefaultTransport = artworkRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if requests.Add(1) == 1 {
+			close(firstCall)
+			<-req.Context().Done()
+			close(canceled)
+			return nil, req.Context().Err()
+		}
+		data := []byte(`{"search":[]}`)
+		switch req.URL.Hostname() {
+		case "musicbrainz.org":
+			data = []byte(`{"count":0,"artists":[]}`)
+		case "coverartarchive.org":
+			data = cover.Bytes()
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(data))}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = original })
+	open := func() (*viewer.Accounts, http.Handler) {
+		t.Helper()
+		app, err := viewer.OpenAccounts(t.Context(), cfg, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		api := api{accounts: app, protection: newProtection(cfg), now: time.Now}
+		return app, api.handler(nil)
+	}
+	app, h := open()
+	defer func() { app.Close() }()
+	admin := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentialsFor("operator"), nil, nil, 200))
+	sourceID := decode[settingsResponse](t, accountRequest(t, h, "GET", "/settings", nil, admin, nil, 200)).SourceID
+	token := issueListenBrainzToken(t, h, admin)
+	listenBrainzRequest(t, h, "POST", "/1/submit-listens", token,
+		listenSubmission("single", navidromeListen(time.Now().Unix()-1, "Synthetic Track", map[string]any{
+			"artist_names": []string{"Fixture Artist"},
+		})), 200)
+	rows := decode[listenPage](t, accountRequest(t, h, "GET", "/listens/recent", nil, admin, nil, 200))
+	lookup := map[string]any{"source_id": sourceID, "album_listen_ids": []string{rows.Items[0].ID}}
+	savedCover := func() artworkItem {
+		t.Helper()
+		result := accountRequest(t, h, "POST", "/artwork/lookup", lookup, admin, nil, 200)
+		return decode[struct{ Albums map[string]artworkItem }](t, result).Albums[rows.Items[0].ID]
+	}
+	settings := func(online, backgroundPaused bool) {
+		t.Helper()
+		accountRequest(t, h, "PUT", "/admin/settings", accounts.ServerSettings{
+			RegistrationOpen: true, OnlineArtwork: online, BackgroundPaused: backgroundPaused,
+		}, admin, nil, 200)
+	}
+	accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, admin, nil, 409)
+	if item := savedCover(); item.State != "disabled" || item.ImageURL != nil {
+		t.Fatalf("disabled lookups should serve local state: %+v", item)
+	}
+	settings(true, true)
+	initial := decode[accounts.ArtworkBackfill](t, accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, admin, nil, 202))
+	accountRequest(t, h, "DELETE", "/admin/artwork", nil, admin, nil, 200)
+	app.Close()
+
+	app, h = open()
+	settings(true, false)
+	progress := func() accounts.ArtworkBackfill {
+		t.Helper()
+		return decode[accounts.ArtworkBackfill](t, accountRequest(t, h, "GET", "/admin/artwork", nil, admin, nil, 200))
+	}
+	if status := progress(); !status.Paused || status.ScanID != initial.ScanID || status.LibrariesToScan != 1 || requests.Load() != 0 {
+		t.Fatalf("paused scan should survive restart: %+v, requests=%d", status, requests.Load())
+	}
+	resumed := decode[accounts.ArtworkBackfill](t, accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, admin, nil, 202))
+	if resumed.ScanID != initial.ScanID || resumed.Paused {
+		t.Fatalf("resume started a new scan: %+v", resumed)
+	}
+	select {
+	case <-firstCall:
+	case <-time.After(7 * time.Second):
+		t.Fatal("resumed queue did not reach a provider")
+	}
+	settings(false, false)
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("turning online artwork off did not cancel the provider request")
+	}
+	if requests.Load() != 1 {
+		t.Fatal("disabled worker continued to other providers")
+	}
+	settings(true, false)
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		status := progress()
+		if status.Missing > 0 && status.Ready > 0 && status.Pending == 0 {
+			if status.ScanID != initial.ScanID || status.ProviderIssue != "" || status.Retrying != 0 {
+				t.Fatalf("unexpected completed scan: %+v", status)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reenabling artwork did not complete the scan: %+v", status)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	settings(false, false)
+	if item := savedCover(); item.ImageURL == nil || item.State != "ready" {
+		t.Fatalf("disabling online artwork hid the saved cover: %+v", item)
+	}
+}
+
+type artworkRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f artworkRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
