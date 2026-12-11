@@ -473,15 +473,24 @@ it("switches interface styles independently of the theme and remembers the choic
 
 it("finds artwork shape choices by name and saves each shape independently", async () => {
   history.replaceState(null, "", "/#settings");
+  localStorage.setItem(`viewer:${profile.username}:appearance`, JSON.stringify({
+    interfaceShape: "skew", artistShape: "skew", albumShape: "skew",
+  }));
   vi.stubGlobal("fetch", vi.fn(async (url: string) => json(defaults[apiPath(url)])));
   const app = render(<App />);
   const buttons = await screen.findByRole("group", { name: "Buttons and menus" });
+  expect(within(buttons).queryByRole("button", { name: "Soft slant" })).toBeNull();
+  expect(document.documentElement.dataset).toMatchObject({
+    interfaceShape: "default", albumArtwork: "rounded", artistArtwork: "rounded",
+  });
   fireEvent.click(within(buttons).getByRole("button", { name: "Arch" }));
   fireEvent.change(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: "rounded triangle" } });
   expect(screen.getByRole("button", { name: "Artist and profile photo shape Artwork" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Album cover shape Artwork" }));
   const albums = await screen.findByRole("group", { name: "Album covers" });
   const artists = screen.getByRole("group", { name: "Artist and profile photos" });
+  expect(within(albums).queryByRole("button", { name: "Soft slant" })).toBeNull();
+  expect(within(artists).queryByRole("button", { name: "Soft slant" })).toBeNull();
   fireEvent.click(within(albums).getByRole("button", { name: "Padded X" }));
   fireEvent.click(within(artists).getByRole("button", { name: "Flower" }));
   expect(within(albums).queryByRole("button", { name: "Diamond" })).toBeNull();

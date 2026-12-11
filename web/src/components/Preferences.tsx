@@ -27,10 +27,10 @@ type Palette = keyof typeof allPalettes;
 type Font = keyof typeof fonts;
 export const interfaceShapes = {
   default: "Style default", capsule: "Capsule", rounded: "Rounded", square: "Square",
-  arch: "Arch", diagonal: "Diagonal corners", skew: "Soft slant",
+  arch: "Arch", diagonal: "Diagonal corners",
 } as const;
 export const artworkShapes = {
-  rounded: "Padded square", circle: "Circle", square: "Square", skew: "Soft slant", arch: "Arch",
+  rounded: "Padded square", circle: "Circle", square: "Square", arch: "Arch",
   dome: "Dome", diagonal: "Diagonal corners", oval: "Tilted oval", triangle: "Rounded triangle",
   fan: "Quarter circle", hexagon: "Soft hexagon", pentagon: "Soft pentagon", cross: "Padded X",
   flower: "Flower", scallop: "Scalloped circle",

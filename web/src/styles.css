@@ -195,8 +195,9 @@ h1, h2, h3, h4, p { margin: 0; }
 .sidebar .brand-mark { color:var(--nav-ink); background:var(--nav-active); }
 .brand-terminal { display:none; }
 :where([data-interface-style="classic"]) .sidebar .navigation { gap:4px; }
-:where([data-interface-style="classic"]) .sidebar .nav-link, :where([data-interface-style="classic"]) .sidebar .preferences-link { color:var(--nav-muted); border-radius:var(--control-radius,4px); }
+:where([data-interface-style="classic"]) .sidebar .nav-link { color:var(--nav-muted); border-radius:var(--control-radius,4px); }
 :where([data-interface-style="material"]) .sidebar .nav-link, :where([data-interface-style="material"]) .sidebar .preferences-link { color:var(--nav-muted); }
+.sidebar .preferences-link { border-radius:var(--radius-small, 6px); }
 .sidebar .nav-link:hover,.sidebar .preferences-link:hover { background:var(--nav-hover); color:var(--nav-ink); }
 .sidebar .nav-link[aria-current="page"],.sidebar .preferences-link[aria-current="page"] { background:var(--nav-active); color:var(--nav-ink); }
 
@@ -716,6 +717,7 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 .timeframe-select option { background:var(--timeframe-bg); color:var(--timeframe-ink); }
 @supports (appearance:base-select) and selector(::picker(select)) {
   .timeframe-select, .timeframe-select::picker(select) { appearance:base-select; }
+  .timeframe-select { align-items:center; }
   .timeframe-select::picker(select) {
     padding:4px; border:1px solid var(--timeframe-line); border-radius:var(--menu-radius, 12px);
     background:var(--timeframe-bg); color:var(--timeframe-ink); min-width:max-content; margin-block:4px;
@@ -735,10 +737,10 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 .app-shell[data-layout="top"] .preferences-link,
 .sidebar .preferences-link:focus-visible { outline-offset: 2px; }
 :where([data-interface-style="classic"]) .app-shell[data-layout="top"] .preferences-link {
-  width: 36px; height: 36px; padding: 8px; display: grid; place-items: center; border: 1px solid var(--nav-line); border-radius: 50%;
+  width: 36px; height: 36px; padding: 8px; display: grid; place-items: center; border: 1px solid var(--nav-line);
 }
 :where([data-interface-style="material"]) .app-shell[data-layout="top"] .preferences-link {
-  width:44px; height:44px; min-height:44px; padding:0; display:grid; place-items:center; background:var(--nav-hover); border-radius:50%;
+  width:44px; height:44px; min-height:44px; padding:0; display:grid; place-items:center; background:var(--nav-hover);
 }
 .app-shell[data-layout="top"] .preferences-link span { display: none; }
 :where([data-interface-style="classic"]) .app-shell[data-layout="top"] .workspace { max-width: 1350px; margin: 0 auto; padding: 88px 34px 28px; }
@@ -1064,11 +1066,11 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
   :where([data-interface-style="material"]) .sidebar-bottom { display:flex; align-items:center; gap:6px; margin:0; }
   :where([data-interface-style="classic"]) .sidebar .preferences-link {
     min-height: 36px; width: 36px; height: 36px; padding: 0; display: grid; place-items: center;
-    background: var(--nav-hover); border: 1px solid var(--nav-line); border-radius: 50%;
+    background: var(--nav-hover); border: 1px solid var(--nav-line);
   }
   :where([data-interface-style="material"]) .sidebar .preferences-link {
     min-height:44px; width:44px; height:44px; padding:0; display:grid; place-items:center;
-    background:var(--nav-hover); border-radius:50%;
+    background:var(--nav-hover);
   }
   .sidebar .preferences-link span { display: none; }
   :where([data-interface-style="classic"]) .workspace { margin: 0; padding: 23px 20px 25px; min-height: calc(100dvh - 98px); }
@@ -1162,7 +1164,6 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
   --shape-rounded: inset(0 round 16%);
   --shape-circle: circle(50%);
   --shape-square: inset(0);
-  --shape-skew: polygon(16% 2%, 94% 2%, 99% 11%, 94% 88%, 87% 98%, 7% 98%, 1% 91%, 7% 11%);
   --shape-arch: inset(0 round 50% 50% 12% 12%);
   --shape-dome: inset(18% 0 round 50% 50% 10% 10% / 78% 78% 12% 12%);
   --shape-diagonal: inset(0 round 38% 12%);
@@ -1177,9 +1178,6 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 }
 @supports (clip-path: shape(from 50% 10%, line to 60% 20%, close)) {
   :root {
-    --shape-skew: shape(from 19% 2%, line to 87% 2%, curve to 98% 15% with 96% 2% / 99% 7%,
-      line to 93% 84%, curve to 81% 98% with 92% 94% / 89% 98%, line to 13% 98%,
-      curve to 2% 85% with 4% 98% / 1% 93%, line to 7% 16%, curve to 19% 2% with 8% 6% / 11% 2%, close);
     --shape-oval: shape(from 87% 5%, curve to 85% 62% with 104% 13% / 102% 38%,
       curve to 13% 95% with 67% 86% / 34% 108%, curve to 15% 38% with -4% 87% / -2% 62%,
       curve to 87% 5% with 33% 14% / 66% -8%, close);
@@ -1208,13 +1206,14 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
 :root[data-interface-shape="square"], .interface-shape-swatch[data-shape="square"] { --control-radius:0px; --menu-radius:0px; }
 :root[data-interface-shape="arch"], .interface-shape-swatch[data-shape="arch"] { --control-radius:24px 24px 5px 5px; --menu-radius:24px 24px 6px 6px; }
 :root[data-interface-shape="diagonal"], .interface-shape-swatch[data-shape="diagonal"] { --control-radius:22px 6px; --menu-radius:24px 8px; }
-:root[data-interface-shape="skew"], .interface-shape-swatch[data-shape="skew"] { --control-radius:5px 17px 9px 15px / 16px 8px 14px 6px; --menu-radius:8px 20px 10px 16px; }
 :root[data-interface-shape]:not([data-interface-shape="default"]) :is(
-  .settings-button, .icon-button, .nav-link, .theme-choice, .feed-search, .search-filters button,
+  .settings-button, .icon-button, .nav-link:not(.preferences-link), .theme-choice, .feed-search, .search-filters button,
   .period-switch button, .lab-segmented button, .auth-submit-button, .auth-motion-toggle, .auth-password-toggle, .dialog-close, .thumb-edit,
   .overview-duration-details summary, input:not([type="checkbox"]):not([type="radio"]):not([type="color"]), select, textarea
 ) { border-radius:var(--control-radius); }
 :root[data-interface-shape]:not([data-interface-shape="default"]) :is(dialog,.period-switch,.lab-segmented) { border-radius:var(--menu-radius); }
+:root[data-interface-shape="capsule"] .theme-choices .theme-choice { overflow:hidden; }
+:root[data-interface-shape="capsule"] .theme-swatch { border-radius:inherit; }
 
 .preferences > section { display:flex; flex-direction:column; gap:12px; }
 .preferences > section h2, .preferences > section > p { margin:0; }
@@ -1249,7 +1248,10 @@ a.overview-metric:hover .overview-metric-label, .overview-duration > button:hove
   width:clamp(28px,4vw,36px); aspect-ratio:1; display:block;
   background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 32%,var(--surface-2)));
 }
-.interface-shape-swatch { width:48px; aspect-ratio:2; border-radius:var(--control-radius, var(--radius-small, 6px)); }
+.interface-shape-swatch {
+  --control-radius:var(--radius-small, 6px);
+  width:48px; aspect-ratio:2; border-radius:var(--control-radius);
+}
 
 .listener-profile-card { max-width:720px; }
 .listener-profile-card .profile-picture { width:84px; height:84px; font-size:34px; }
