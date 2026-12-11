@@ -15,11 +15,18 @@ import (
 
 	"github.com/sailentkernel/navidrome-viewer/internal/accounts"
 	"github.com/sailentkernel/navidrome-viewer/internal/config"
+	"github.com/sailentkernel/navidrome-viewer/internal/historyimport"
 	"github.com/sailentkernel/navidrome-viewer/internal/httpapi"
 	"github.com/sailentkernel/navidrome-viewer/internal/viewer"
 )
 
 func main() {
+	if handled, err := historyimport.RunSQLiteWorker(os.Args[1:], os.Stdout); handled {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {

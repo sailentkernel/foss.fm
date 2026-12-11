@@ -6,10 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/sailentkernel/navidrome-viewer/internal/store"
@@ -25,27 +22,7 @@ const (
 
 var ErrSQLiteImportSize = errors.New("The Maloja backup exceeds the decoded history or artist credit limit. Import smaller files.")
 
-func (b *Batch) malojaSQLite(ctx context.Context, input io.Reader) error {
-	file, err := os.CreateTemp("", "viewer-maloja-*.sqlite")
-	if err != nil {
-		return errors.New("The server could not stage the Maloja SQLite backup.")
-	}
-	defer os.Remove(file.Name())
-	size, copyErr := io.Copy(file, io.LimitReader(input, MaxBytes+1))
-	closeErr := file.Close()
-	if copyErr != nil {
-		return fmt.Errorf("The Maloja SQLite backup could not be read: %w", copyErr)
-	}
-	if size > MaxBytes {
-		return errors.New("Choose a file no larger than 48 MiB.")
-	}
-	if closeErr != nil {
-		return errors.New("The server could not stage the Maloja SQLite backup.")
-	}
-	path, err := filepath.Abs(file.Name())
-	if err != nil {
-		return err
-	}
+func (b *Batch) readMalojaSQLite(ctx context.Context, path string) error {
 	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&immutable=1&_pragma=trusted_schema(OFF)&_pragma=cell_size_check(ON)&_pragma=cache_size(-2048)&_pragma=automatic_index(OFF)"}
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
@@ -63,8 +40,8 @@ func (b *Batch) malojaSQLite(ctx context.Context, input io.Reader) error {
 
 	var tables int
 	err = conn.QueryRowContext(ctx, `
-		SELECT count(*) FROM pragma_table_list
-		WHERE schema = 'main' AND type = 'table'
+		SELECT count(DISTINCT name) FROM main.sqlite_schema
+		WHERE type = 'table' AND upper(substr(sql, 1, 13)) = 'CREATE TABLE '
 		  AND name IN ('scrobbles', 'tracks', 'artists', 'trackartists', 'albums', 'albumartists')
 	`).Scan(&tables)
 	if err != nil || tables != 6 {

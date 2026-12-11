@@ -21,6 +21,7 @@ import (
 
 type ldapAuthenticator interface {
 	Authenticate(context.Context, string, string) ([]byte, error)
+	CheckAccess(context.Context, []byte) error
 }
 
 var errLDAPUnavailable = errors.New("LDAP sign-in unavailable")
@@ -51,11 +52,52 @@ func (a api) sessionCookie(w http.ResponseWriter, token string, now time.Time) {
 	http.SetCookie(w, cookie)
 }
 
-func (a api) authenticate(w http.ResponseWriter, r *http.Request) (accounts.Profile, bool) {
+func (a api) checkDirectory(ctx context.Context, profile accounts.Profile) error {
+	if len(profile.LDAPCheckID) == 0 {
+		return nil
+	}
+	if a.directory == nil {
+		return errLDAPUnavailable
+	}
+	select {
+	case a.protection.ldapChecks <- struct{}{}:
+		defer func() { <-a.protection.ldapChecks }()
+	default:
+		return errLDAPUnavailable
+	}
+	err := a.directory.CheckAccess(ctx, profile.LDAPCheckID)
+	if errors.Is(err, ldapauth.ErrInvalidCredentials) {
+		if err := a.accounts.Store.RevokeLDAPAccess(ctx, profile); err != nil {
+			return err
+		}
+		return accounts.ErrSession
+	}
+	if err != nil {
+		return errLDAPUnavailable
+	}
+	return nil
+}
+
+func (a api) session(r *http.Request) (accounts.Profile, error) {
 	profile, err := a.accounts.Store.Session(r.Context(), a.token(r), a.now())
+	if err != nil {
+		return accounts.Profile{}, err
+	}
+	if err := a.checkDirectory(r.Context(), profile); err != nil {
+		return accounts.Profile{}, err
+	}
+	return profile, nil
+}
+
+func (a api) authenticate(w http.ResponseWriter, r *http.Request) (accounts.Profile, bool) {
+	profile, err := a.session(r)
 	if errors.Is(err, accounts.ErrSession) || (err == nil && r.Header.Get("X-Viewer-Account") != "" &&
 		r.Header.Get("X-Viewer-Account") != profile.Username) {
 		writeError(w, http.StatusUnauthorized, "sign_in_required", "Sign in to continue.")
+		return accounts.Profile{}, false
+	}
+	if errors.Is(err, errLDAPUnavailable) {
+		writeError(w, http.StatusServiceUnavailable, "ldap_unavailable", "LDAP access verification is temporarily unavailable.")
 		return accounts.Profile{}, false
 	}
 	if err != nil {

@@ -87,8 +87,11 @@ func testListenBrainzKeyMigration(t *testing.T, hasKeys, hasArtwork bool) {
 	if err != nil || settings.OnlineArtwork != hasArtwork {
 		t.Fatalf("migrated artwork setting: %+v, %v", settings, err)
 	}
+	if settings.LDAPAccessChecks == nil || !*settings.LDAPAccessChecks {
+		t.Fatal("LDAP access checks should be enabled after upgrading")
+	}
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 13 {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 14 {
 		t.Fatalf("migrated schema version: %d, %v", version, err)
 	}
 	if hasKeys {

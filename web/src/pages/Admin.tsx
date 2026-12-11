@@ -333,7 +333,8 @@ function Settings() {
   }, [attempt]);
 
   const changed = settings?.registration_open !== draft?.registration_open ||
-    settings?.background_paused !== draft?.background_paused || settings?.online_artwork !== draft?.online_artwork;
+    settings?.background_paused !== draft?.background_paused || settings?.online_artwork !== draft?.online_artwork ||
+    settings?.ldap_access_checks !== draft?.ldap_access_checks;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -368,6 +369,13 @@ function Settings() {
               <span><strong>Allow new registrations</strong><small>Let visitors create a foss.fm account from the sign-in page.</small></span>
               <input type="checkbox" checked={draft.registration_open} disabled={working} onChange={(event) => {
                 setDraft({ ...draft, registration_open: event.target.checked });
+                setMessage("");
+              }} />
+            </label>
+            <label>
+              <span><strong>LDAP access checks</strong><small>Check directory eligibility before accepting existing sessions and ListenBrainz keys.</small></span>
+              <input type="checkbox" checked={draft.ldap_access_checks} disabled={working} onChange={(event) => {
+                setDraft({ ...draft, ldap_access_checks: event.target.checked });
                 setMessage("");
               }} />
             </label>

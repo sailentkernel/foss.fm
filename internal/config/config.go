@@ -15,6 +15,7 @@ type Config struct {
 	ListenAddr        string
 	PublicOrigin      string
 	TrustedProxies    []netip.Prefix
+	ListenBrainzHTTP  []netip.Prefix
 	AdminUsername     string
 	AdminPassword     string
 	LDAP              *LDAP
@@ -53,6 +54,10 @@ func load(get func(string) string) (Config, error) {
 		config.PublicOrigin = origin.String()
 	}
 	config.TrustedProxies, err = networks("VIEWER_TRUSTED_PROXIES", get("VIEWER_TRUSTED_PROXIES"))
+	if err != nil {
+		return Config{}, err
+	}
+	config.ListenBrainzHTTP, err = networks("VIEWER_LISTENBRAINZ_HTTP_CIDRS", get("VIEWER_LISTENBRAINZ_HTTP_CIDRS"))
 	if err != nil {
 		return Config{}, err
 	}

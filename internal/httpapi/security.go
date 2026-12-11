@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sailentkernel/navidrome-viewer/internal/config"
 )
@@ -14,6 +15,10 @@ import (
 type protection struct {
 	origin           *url.URL
 	trustedProxies   []netip.Prefix
+	listenBrainzHTTP []netip.Prefix
+	publicRequests   chan struct{}
+	credentials      chan struct{}
+	ldapChecks       chan struct{}
 	requests         chan struct{}
 	receiverRequests chan struct{}
 	receiverSubmits  chan struct{}
@@ -26,7 +31,8 @@ func newProtection(cfg config.Config) *protection {
 	if cfg.PublicOrigin != "" {
 		origin, _ = url.Parse(cfg.PublicOrigin)
 	}
-	return &protection{origin: origin, trustedProxies: cfg.TrustedProxies,
+	return &protection{origin: origin, trustedProxies: cfg.TrustedProxies, listenBrainzHTTP: cfg.ListenBrainzHTTP,
+		publicRequests: make(chan struct{}, 8), credentials: make(chan struct{}, 4), ldapChecks: make(chan struct{}, 8),
 		requests: make(chan struct{}, 24), receiverRequests: make(chan struct{}, 12), receiverSubmits: make(chan struct{}, 2),
 		uploads: make(chan struct{}, 2), genreLookups: make(chan struct{}, 4)}
 }
@@ -66,11 +72,32 @@ func (p *protection) clientIP(r *http.Request) netip.Addr {
 	return addr
 }
 
+func (p *protection) secureTransport(r *http.Request) bool {
+	schemes := r.Header.Values("X-Forwarded-Proto")
+	return r.TLS != nil || p.trusted(peerAddress(r)) && len(schemes) == 1 && schemes[0] == "https"
+}
+
+func (p *protection) allowsListenBrainzHTTP(r *http.Request) bool {
+	peer := peerAddress(r)
+	if p.trusted(peer) || len(r.Header.Values("Forwarded")) > 0 ||
+		len(r.Header.Values("X-Forwarded-For")) > 0 || len(r.Header.Values("X-Forwarded-Proto")) > 0 {
+		return false
+	}
+	if p.origin == nil && peer.IsLoopback() {
+		return true
+	}
+	return (peer.IsLoopback() || peer.IsPrivate()) && slices.ContainsFunc(p.listenBrainzHTTP, func(prefix netip.Prefix) bool {
+		return prefix.Contains(peer)
+	})
+}
+
+func shortBodyDeadline(w http.ResponseWriter) error {
+	return http.NewResponseController(w).SetReadDeadline(time.Now().Add(3 * time.Second))
+}
+
 func (p *protection) originFor(r *http.Request) string {
 	if p.origin != nil {
-		schemes := r.Header.Values("X-Forwarded-Proto")
-		secure := r.TLS != nil || p.trusted(peerAddress(r)) && len(schemes) == 1 && schemes[0] == "https"
-		if secure && strings.EqualFold(r.Host, p.origin.Host) {
+		if p.secureTransport(r) && strings.EqualFold(r.Host, p.origin.Host) {
 			return p.origin.String()
 		}
 		return ""

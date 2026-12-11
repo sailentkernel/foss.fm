@@ -10,13 +10,25 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sailentkernel/navidrome-viewer/internal/historyimport"
 	"github.com/sailentkernel/navidrome-viewer/internal/store"
 )
+
+func TestMain(m *testing.M) {
+	if handled, err := historyimport.RunSQLiteWorker(os.Args[1:], os.Stdout); handled {
+		if err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(m.Run())
+}
 
 func TestFileAndNavidromeHistoryShareOneAccountStore(t *testing.T) {
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
@@ -95,6 +107,9 @@ func TestFileAndNavidromeHistoryShareOneAccountStore(t *testing.T) {
 }
 
 func TestMalojaSQLiteBackupImportsOnlyMissingScrobbles(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the SQLite import worker requires Linux")
+	}
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	_, handler := accountHandler(t, &now)
 	session := cookieFrom(t, accountRequest(t, handler, "POST", "/auth/register", credentialsFor("backup-listener"), nil, nil, 201))
@@ -115,6 +130,7 @@ func TestMalojaSQLiteBackupImportsOnlyMissingScrobbles(t *testing.T) {
 		CREATE TABLE trackartists (id INTEGER PRIMARY KEY, track_id INTEGER, artist_id INTEGER);
 		CREATE TABLE albums (id INTEGER PRIMARY KEY, albtitle TEXT);
 		CREATE TABLE albumartists (id INTEGER PRIMARY KEY, album_id INTEGER, artist_id INTEGER);
+		CREATE VIEW backup_metadata AS SELECT 'fixture' AS name;
 		INSERT INTO artists VALUES (1, 'Fixture Artist'), (2, 'Feature Artist'), (3, 'Album Artist');
 		INSERT INTO albums VALUES (1, 'Backup Album');
 		INSERT INTO tracks VALUES (1, 'MORNING SIGNAL', 194, 1), (2, 'Paper Current', NULL, NULL);
@@ -166,6 +182,20 @@ func TestMalojaSQLiteBackupImportsOnlyMissingScrobbles(t *testing.T) {
 	if original.Title != "Morning Signal" || original.DurationSeconds != nil ||
 		original.TrackLengthSeconds == nil || *original.TrackLengthSeconds != 180 {
 		t.Fatalf("the duplicate changed the original play: %+v", original)
+	}
+
+	if _, err := db.ExecContext(t.Context(), `
+		ALTER TABLE tracks RENAME TO backup_tracks;
+		CREATE VIEW tracks AS SELECT * FROM backup_tracks;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	upload(http.StatusBadRequest)
+	if _, err := db.ExecContext(t.Context(), `
+		DROP VIEW tracks;
+		ALTER TABLE backup_tracks RENAME TO tracks;
+	`); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := db.ExecContext(t.Context(), `

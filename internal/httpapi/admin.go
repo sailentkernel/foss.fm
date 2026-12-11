@@ -140,6 +140,7 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 		RegistrationOpen *bool `json:"registration_open"`
 		BackgroundPaused *bool `json:"background_paused"`
 		OnlineArtwork    *bool `json:"online_artwork"`
+		LDAPAccessChecks *bool `json:"ldap_access_checks"`
 	}
 	if !readJSON(w, r, 1024, &input) {
 		return
@@ -148,7 +149,7 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 		invalidQuery(w, "Send the registration and background processing settings.")
 		return
 	}
-	settings := accounts.ServerSettings{RegistrationOpen: *input.RegistrationOpen, BackgroundPaused: *input.BackgroundPaused}
+	settings := accounts.ServerSettings{RegistrationOpen: *input.RegistrationOpen, BackgroundPaused: *input.BackgroundPaused, LDAPAccessChecks: input.LDAPAccessChecks}
 	if input.OnlineArtwork == nil {
 		current, err := a.accounts.Store.Settings(r.Context())
 		if err != nil {
@@ -163,7 +164,7 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 		unavailable(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, settings)
+	a.adminSettings(w, r, nil)
 }
 
 func (a api) adminArtwork(w http.ResponseWriter, r *http.Request, _ url.Values) {

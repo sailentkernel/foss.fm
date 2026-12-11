@@ -7,7 +7,7 @@ COPY web/src ./src
 COPY web/public ./public
 RUN npm run build
 
-FROM golang:1.26.11-alpine3.23 AS build
+FROM golang:1.26.12-alpine3.23 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
