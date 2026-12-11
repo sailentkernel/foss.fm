@@ -150,8 +150,10 @@ func (s *Store) ListenBrainzAccount(ctx context.Context, token string) (Profile,
 	}
 	var profile Profile
 	err := s.db.QueryRowContext(ctx, `
-		SELECT a.id, a.username FROM listenbrainz_tokens t JOIN accounts a ON t.account_id = a.id
-		WHERE t.digest = ? AND a.banned = 0`, hash).Scan(&profile.ID, &profile.Username)
+		SELECT a.id, a.username,
+			CASE WHEN (SELECT ldap_access_checks FROM server_settings WHERE id = 1) THEN a.ldap_id END
+		FROM listenbrainz_tokens t JOIN accounts a ON t.account_id = a.id
+		WHERE t.digest = ? AND a.banned = 0`, hash).Scan(&profile.ID, &profile.Username, &profile.LDAPCheckID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrListenBrainzToken
 	}

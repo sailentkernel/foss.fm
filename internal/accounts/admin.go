@@ -173,16 +173,17 @@ func (s *Store) SetBan(ctx context.Context, actor, name string, banned bool, now
 }
 
 type ServerSettings struct {
-	RegistrationOpen bool `json:"registration_open"`
-	BackgroundPaused bool `json:"background_paused"`
-	OnlineArtwork    bool `json:"online_artwork"`
-	ArtworkPaused    bool `json:"-"`
+	RegistrationOpen bool  `json:"registration_open"`
+	BackgroundPaused bool  `json:"background_paused"`
+	OnlineArtwork    bool  `json:"online_artwork"`
+	LDAPAccessChecks *bool `json:"ldap_access_checks"`
+	ArtworkPaused    bool  `json:"-"`
 }
 
 func (s *Store) Settings(ctx context.Context) (ServerSettings, error) {
 	var settings ServerSettings
-	err := s.db.QueryRowContext(ctx, "SELECT registration_open, background_paused, online_artwork, artwork_paused FROM server_settings WHERE id = 1").
-		Scan(&settings.RegistrationOpen, &settings.BackgroundPaused, &settings.OnlineArtwork, &settings.ArtworkPaused)
+	err := s.db.QueryRowContext(ctx, "SELECT registration_open, background_paused, online_artwork, artwork_paused, ldap_access_checks FROM server_settings WHERE id = 1").
+		Scan(&settings.RegistrationOpen, &settings.BackgroundPaused, &settings.OnlineArtwork, &settings.ArtworkPaused, &settings.LDAPAccessChecks)
 	return settings, err
 }
 
@@ -192,18 +193,23 @@ func (s *Store) SaveServerSettings(ctx context.Context, actor string, settings S
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `
-		UPDATE server_settings SET registration_open = ?1, background_paused = ?2, online_artwork = ?3
-		WHERE id = 1 AND (registration_open <> ?1 OR background_paused <> ?2 OR online_artwork <> ?3)`, settings.RegistrationOpen, settings.BackgroundPaused, settings.OnlineArtwork)
+	var ldapAccessChecks bool
+	err = tx.QueryRowContext(ctx, `
+		UPDATE server_settings SET registration_open = ?1, background_paused = ?2, online_artwork = ?3,
+			ldap_access_checks = coalesce(?4, ldap_access_checks)
+		WHERE id = 1 AND (registration_open <> ?1 OR background_paused <> ?2 OR online_artwork <> ?3
+			OR ldap_access_checks <> coalesce(?4, ldap_access_checks))
+		RETURNING ldap_access_checks`, settings.RegistrationOpen, settings.BackgroundPaused,
+		settings.OnlineArtwork, settings.LDAPAccessChecks).Scan(&ldapAccessChecks)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	count, err := result.RowsAffected()
-	if err != nil || count == 0 {
-		return err
-	}
 	event := Event{Event: "server_settings_changed", Actor: actor,
-		Detail: fmt.Sprintf("registration_open=%t background_paused=%t online_artwork=%t", settings.RegistrationOpen, settings.BackgroundPaused, settings.OnlineArtwork)}
+		Detail: fmt.Sprintf("registration_open=%t background_paused=%t online_artwork=%t ldap_access_checks=%t",
+			settings.RegistrationOpen, settings.BackgroundPaused, settings.OnlineArtwork, ldapAccessChecks)}
 	if err := recordEvent(ctx, tx, event, now, true); err != nil {
 		return err
 	}

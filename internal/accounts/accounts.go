@@ -65,6 +65,9 @@ var artworkPauseSchema string
 //go:embed 013_artwork_pipeline.sql
 var artworkPipelineSchema string
 
+//go:embed 014_ldap_access_checks.sql
+var ldapAccessChecksSchema string
+
 const SessionLifetime = 30 * 24 * time.Hour
 const passwordIterations = 600_000
 
@@ -79,6 +82,7 @@ var (
 
 type Profile struct {
 	ID            string `json:"-"`
+	LDAPCheckID   []byte `json:"-"`
 	Username      string `json:"username"`
 	Bio           string `json:"bio"`
 	AvatarVersion int64  `json:"avatar_version"`
@@ -207,10 +211,15 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, artworkPipelineSchema); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 13"); err != nil {
+		fallthrough
+	case 13:
+		if _, err := tx.ExecContext(ctx, ldapAccessChecksSchema); err != nil {
 			return err
 		}
-	case 13:
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 14"); err != nil {
+			return err
+		}
+	case 14:
 	default:
 		return fmt.Errorf("unsupported account schema version %d", version)
 	}
@@ -376,10 +385,11 @@ func (s *Store) Session(ctx context.Context, token string, now time.Time) (Profi
 	}
 	var p Profile
 	err := s.db.QueryRowContext(ctx, `
-		SELECT a.id, a.username, a.avatar_version, a.avatar IS NOT NULL, a.is_admin, a.bio
+		SELECT a.id, a.username, a.avatar_version, a.avatar IS NOT NULL, a.is_admin, a.bio,
+			CASE WHEN (SELECT ldap_access_checks FROM server_settings WHERE id = 1) THEN a.ldap_id END
 		FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id
 		WHERE s.digest = ? AND s.expires_at > ? AND a.banned = 0`, key, now.Unix()).
-		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin, &p.Bio)
+		Scan(&p.ID, &p.Username, &p.AvatarVersion, &p.HasAvatar, &p.IsAdmin, &p.Bio, &p.LDAPCheckID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrSession
 	}

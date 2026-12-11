@@ -209,21 +209,31 @@ func (a api) handler(assets http.Handler) http.Handler {
 		admin := strings.HasPrefix(path, "/api/v1/admin/")
 		profiles := strings.HasPrefix(path, "/api/v1/profiles/")
 		if a.accounts != nil && path != "/api/v1/health" {
-			if !trySlot(w, a.protection.requests) {
-				return
-			}
-			defer func() { <-a.protection.requests }()
 			switch {
-			case path == "/api/v1/auth/register" || path == "/api/v1/auth/login" ||
-				path == "/api/v1/profiles/avatar" || path == "/api/v1/profiles/connections":
-			case path == "/api/v1/profiles/view" && r.Header.Get("X-Viewer-Account") == "":
-				profile, err := a.accounts.Store.Session(r.Context(), a.token(r), a.now())
-				if err != nil && !errors.Is(err, accounts.ErrSession) {
+			case path == "/api/v1/auth/register" || path == "/api/v1/auth/login":
+				if err := shortBodyDeadline(w); err != nil && !errors.Is(err, http.ErrNotSupported) {
 					unavailable(w)
 					return
 				}
-				target.profile = profile
-				setRequestActor(w, profile.Username)
+				if !trySlot(w, a.protection.credentials) {
+					return
+				}
+				defer func() { <-a.protection.credentials }()
+			case path == "/api/v1/profiles/avatar" || path == "/api/v1/profiles/connections" ||
+				path == "/api/v1/profiles/view" && r.Header.Get("X-Viewer-Account") == "":
+				if !trySlot(w, a.protection.publicRequests) {
+					return
+				}
+				defer func() { <-a.protection.publicRequests }()
+				if path == "/api/v1/profiles/view" {
+					profile, err := a.session(r)
+					if err != nil && !errors.Is(err, accounts.ErrSession) {
+						unavailable(w)
+						return
+					}
+					target.profile = profile
+					setRequestActor(w, profile.Username)
+				}
 			default:
 				profile, ok := a.authenticate(w, r)
 				if !ok {
@@ -235,6 +245,10 @@ func (a api) handler(assets http.Handler) http.Handler {
 					writeError(w, http.StatusForbidden, "admin_required", "This area is restricted to the foss.fm administrator.")
 					return
 				}
+				if !trySlot(w, a.protection.requests) {
+					return
+				}
+				defer func() { <-a.protection.requests }()
 			}
 		}
 		if target.profile.ID != "" && !admin && !profiles && !strings.HasPrefix(path, "/api/v1/auth/") && !strings.HasPrefix(path, "/api/v1/listenbrainz/") {

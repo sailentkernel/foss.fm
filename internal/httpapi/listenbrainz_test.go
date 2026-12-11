@@ -44,7 +44,7 @@ func listenBrainzRequest(t *testing.T, h http.Handler, method, path, token strin
 			t.Fatal(err)
 		}
 	}
-	r := httptest.NewRequest(method, "http://viewer-internal"+path, bytes.NewReader(body))
+	r := httptest.NewRequest(method, "https://viewer-internal"+path, bytes.NewReader(body))
 	r.Header.Set("Content-Type", "application/json; charset=UTF-8")
 	if token != "" {
 		r.Header.Set("Authorization", "Token "+token)

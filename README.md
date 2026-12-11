@@ -56,7 +56,7 @@ for local access.
 
 ## Run from source
 
-Use Go 1.24 or newer and Node.js 24 or newer. From the repository root, build
+Use Go 1.26.12 or newer and Node.js 24 or newer. From the repository root, build
 the web app and start foss.fm with a project-local database.
 
 ```sh
@@ -110,10 +110,11 @@ this setup and use local HTTP settings.
    ND_LISTENBRAINZ_BASEURL=https://fossfm.example.com/1/
    ```
 
-   Use `http://127.0.0.1:8080/1/` when Navidrome runs directly on the same host.
-   If both containers share a private Docker network, use the foss.fm service
-   address on that network, for example `http://dashboard:8080/1/`. For a
-   connection across hosts, use foss.fm’s HTTPS URL.
+   Use foss.fm’s HTTPS URL when connecting over the network. A local Go install
+   without a public origin also accepts direct loopback connections at
+   `http://127.0.0.1:8080/1/`. On a private Docker network, set
+   `VIEWER_LISTENBRAINZ_HTTP_CIDRS` to allow Navidrome’s source address before
+   using a URL such as `http://dashboard:8080/1/`.
 
 2. In foss.fm, open **Preferences → Navidrome**, select **Generate API key**,
    and use the copy button next to the key.
@@ -154,7 +155,7 @@ Go to **Preferences → Listening history**, select one or more files, and click
 
 | Export | File to select |
 | --- | --- |
-| Maloja backup | `state/malojadb.sqlite` from the extracted backup |
+| Maloja backup (Linux server) | `state/malojadb.sqlite` from the extracted backup |
 | Maloja JSON | The JSON file from `maloja export` |
 | Last.fm | A listening history CSV |
 | Spotify | Streaming history JSON or the ZIP containing it |
@@ -250,6 +251,7 @@ Unconfigured providers are skipped.
 | `VIEWER_ADMIN_PASSWORD` | Set a password to create the administrator or change its password. Leave it empty to retain an existing active account’s password. |
 | `VIEWER_PUBLIC_ORIGIN` | Browser-facing HTTPS origin, for example `https://fossfm.example.com` without a trailing slash. Leave it empty for local HTTP. |
 | `VIEWER_TRUSTED_PROXIES` | Comma-separated CIDRs of proxies authorized to set forwarding headers. |
+| `VIEWER_LISTENBRAINZ_HTTP_CIDRS` | Comma-separated CIDRs for direct ListenBrainz HTTP clients on loopback or private networks. Use narrow ranges or individual source addresses. Connections from trusted proxies require HTTPS. |
 
 ### Administrator
 
@@ -298,9 +300,21 @@ keeps their original foss.fm profile and history.
 
 Existing local accounts keep their passwords and take precedence over LDAP
 for matching usernames. The deployment-managed administrator uses a local
-account. foss.fm stores no users’ LDAP passwords. Directory changes affect the
-next sign-in. Administrators can ban an account in foss.fm to revoke its active
-sessions immediately.
+account. foss.fm stores no users’ LDAP passwords.
+
+**Admin → Server settings → LDAP access checks** is enabled by default. foss.fm
+verifies the stable LDAP ID when a directory account uses an existing browser
+session or ListenBrainz key. A confirmed missing or ineligible account loses its
+sessions and keys. If LDAP cannot be reached or checked, existing LDAP
+credentials are temporarily rejected. Local accounts continue to work.
+
+The search account must be able to read the stable ID and account status.
+foss.fm checks Active Directory’s disabled flag and `nsAccountLock` when the
+directory returns those attributes. For other directory policies, set
+`VIEWER_LDAP_USER_FILTER` so ineligible accounts are excluded from searches.
+When access checks are off, directory changes take effect at the next sign-in.
+Administrators can ban an account in foss.fm to revoke its sessions and keys
+immediately.
 
 ### HTTPS
 

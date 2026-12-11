@@ -80,3 +80,23 @@ func createLDAPAccount(ctx context.Context, tx *sql.Tx, username string, id []by
 	}
 	return profile, nil
 }
+
+// RevokeLDAPAccess removes both kinds of credentials after the directory
+// confirms the account is ineligible. A directory outage leaves them intact.
+func (s *Store) RevokeLDAPAccess(ctx context.Context, profile Profile) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	const account = `SELECT a.id FROM accounts a JOIN server_settings s ON s.id = 1
+		WHERE a.id = ? AND a.ldap_id = ? AND s.ldap_access_checks = 1`
+	if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE account_id IN ("+account+")", profile.ID, profile.LDAPCheckID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM listenbrainz_tokens WHERE account_id IN ("+account+")", profile.ID, profile.LDAPCheckID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

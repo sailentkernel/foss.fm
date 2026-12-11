@@ -43,7 +43,12 @@ func listenBrainzToken(r *http.Request) string {
 
 func (a api) serveListenBrainz(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	securityHeaders(w, a.protection.origin != nil && a.protection.originFor(r) != "")
+	secure := a.protection.secureTransport(r)
+	securityHeaders(w, secure)
+	if !secure && !a.protection.allowsListenBrainzHTTP(r) {
+		listenBrainzError(w, http.StatusForbidden, "Use HTTPS to connect to the ListenBrainz receiver.")
+		return
+	}
 	path := r.URL.Path
 	user, userPath := strings.CutPrefix(path, "/1/user/")
 	user, hasStatus := strings.CutSuffix(user, "/playing-now")
@@ -78,8 +83,14 @@ func (a api) serveListenBrainz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	profile, err := a.accounts.Store.ListenBrainzAccount(r.Context(), token)
+	if err == nil {
+		err = a.checkDirectory(r.Context(), profile)
+		if errors.Is(err, accounts.ErrSession) {
+			err = accounts.ErrListenBrainzToken
+		}
+	}
 	if err != nil && !errors.Is(err, accounts.ErrListenBrainzToken) {
-		listenBrainzError(w, http.StatusServiceUnavailable, "The account store is unavailable.")
+		listenBrainzError(w, http.StatusServiceUnavailable, "The account could not be verified.")
 		return
 	}
 	if validate {

@@ -5,7 +5,8 @@ info:
   description: |
     Same-origin API for history, local settings, ingestion status, and cached artwork.
     Go serves each account's history from SQLite. The ListenBrainz receiver at /1/
-    uses a per-account Authorization header and accepts server-to-server requests. A secure, HTTP-only session cookie expires 30 days after sign-in.
+    uses a per-account Authorization header and requires HTTPS except for explicitly
+    scoped local HTTP connections. A secure, HTTP-only session cookie expires 30 days after sign-in.
     Local loopback development over HTTP uses the viewer_session cookie instead.
     The credentials endpoints and health are public. Public profiles and their shared
     sections can also be read without a session. Other operations return 401 unless
@@ -72,6 +73,8 @@ paths:
                   user_name: {type: string}
         '400':
           $ref: '#/components/responses/ListenBrainzError'
+        '403':
+          $ref: '#/components/responses/ListenBrainzError'
         '503':
           $ref: '#/components/responses/ListenBrainzError'
   /1/submit-listens:
@@ -108,6 +111,8 @@ paths:
         '400':
           $ref: '#/components/responses/ListenBrainzError'
         '401':
+          $ref: '#/components/responses/ListenBrainzError'
+        '403':
           $ref: '#/components/responses/ListenBrainzError'
         '413':
           $ref: '#/components/responses/ListenBrainzError'
@@ -180,6 +185,8 @@ paths:
         '400':
           $ref: '#/components/responses/ListenBrainzError'
         '401':
+          $ref: '#/components/responses/ListenBrainzError'
+        '403':
           $ref: '#/components/responses/ListenBrainzError'
         '404':
           $ref: '#/components/responses/ListenBrainzError'
@@ -771,7 +778,7 @@ paths:
   /api/v1/admin/settings:
     get:
       operationId: getServerSettings
-      summary: Read the server-wide registration and background processing settings
+      summary: Read the server-wide settings
       responses:
         '200':
           $ref: '#/components/responses/ServerSettings'
@@ -783,13 +790,13 @@ paths:
           $ref: '#/components/responses/StoreUnavailable'
     put:
       operationId: saveServerSettings
-      summary: Change server-wide registration and background processing
+      summary: Change the server-wide settings
       description: Pausing background processing stops jobs from starting and lets jobs in progress finish.
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/ServerSettings'}
+            schema: {$ref: '#/components/schemas/ServerSettingsInput'}
       responses:
         '200':
           $ref: '#/components/responses/ServerSettings'
@@ -2126,11 +2133,21 @@ components:
     ServerSettings:
       type: object
       additionalProperties: false
-      required: [registration_open, background_paused, online_artwork]
+      required: [registration_open, background_paused, online_artwork, ldap_access_checks]
       properties:
         registration_open: {type: boolean}
         background_paused: {type: boolean}
         online_artwork: {type: boolean, description: Allow online artwork lookups for the instance.}
+        ldap_access_checks: {type: boolean, description: Verify LDAP accounts before accepting existing sessions and ListenBrainz keys.}
+    ServerSettingsInput:
+      type: object
+      additionalProperties: false
+      required: [registration_open, background_paused]
+      properties:
+        registration_open: {type: boolean}
+        background_paused: {type: boolean}
+        online_artwork: {type: boolean, description: Omit to keep the current setting.}
+        ldap_access_checks: {type: boolean, description: Omit to keep the current setting.}
     ListenBrainzTokenStatus:
       type: object
       required: [active]

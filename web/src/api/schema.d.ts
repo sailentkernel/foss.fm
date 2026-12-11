@@ -441,10 +441,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the server-wide registration and background processing settings */
+        /** Read the server-wide settings */
         get: operations["getServerSettings"];
         /**
-         * Change server-wide registration and background processing
+         * Change the server-wide settings
          * @description Pausing background processing stops jobs from starting and lets jobs in progress finish.
          */
         put: operations["saveServerSettings"];
@@ -1100,6 +1100,16 @@ export interface components {
             background_paused: boolean;
             /** @description Allow online artwork lookups for the instance. */
             online_artwork: boolean;
+            /** @description Verify LDAP accounts before accepting existing sessions and ListenBrainz keys. */
+            ldap_access_checks: boolean;
+        };
+        ServerSettingsInput: {
+            registration_open: boolean;
+            background_paused: boolean;
+            /** @description Omit to keep the current setting. */
+            online_artwork?: boolean;
+            /** @description Omit to keep the current setting. */
+            ldap_access_checks?: boolean;
         };
         ListenBrainzTokenStatus: {
             active: boolean;
@@ -1738,6 +1748,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["ListenBrainzError"];
+            403: components["responses"]["ListenBrainzError"];
             503: components["responses"]["ListenBrainzError"];
         };
     };
@@ -1770,6 +1781,7 @@ export interface operations {
             200: components["responses"]["ListenBrainzAccepted"];
             400: components["responses"]["ListenBrainzError"];
             401: components["responses"]["ListenBrainzError"];
+            403: components["responses"]["ListenBrainzError"];
             413: components["responses"]["ListenBrainzError"];
             503: components["responses"]["ListenBrainzError"];
             /** @description The account or data volume has insufficient storage for this submission. */
@@ -1839,6 +1851,7 @@ export interface operations {
             200: components["responses"]["ListenBrainzAccepted"];
             400: components["responses"]["ListenBrainzError"];
             401: components["responses"]["ListenBrainzError"];
+            403: components["responses"]["ListenBrainzError"];
             404: components["responses"]["ListenBrainzError"];
             503: components["responses"]["ListenBrainzError"];
         };
@@ -2658,7 +2671,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ServerSettings"];
+                "application/json": components["schemas"]["ServerSettingsInput"];
             };
         };
         responses: {

@@ -991,7 +991,7 @@ it.each(["/", "/admin"])("opens Viewer after an administrator signs in from %s",
 
 it("queues missing artwork only after online artwork is saved as enabled", async () => {
   history.replaceState(null, "", "/admin#server");
-  let server = { registration_open: true, online_artwork: false, background_paused: false };
+  let server = { registration_open: true, online_artwork: false, background_paused: false, ldap_access_checks: true };
   let queued = 0;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     switch (apiPath(url)) {
@@ -1021,6 +1021,28 @@ it("queues missing artwork only after online artwork is saved as enabled", async
   expect(queued).toBe(1);
 });
 
+it("saves the LDAP access checks setting from the admin page", async () => {
+  history.replaceState(null, "", "/admin#server");
+  let server = { registration_open: true, online_artwork: false, background_paused: false, ldap_access_checks: true };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    switch (apiPath(url)) {
+      case "auth/session": return json({ ...profile, is_admin: true });
+      case "admin/settings":
+        if (init?.method === "PUT") server = JSON.parse(String(init.body));
+        return json(server);
+      default: return json({});
+    }
+  }));
+  render(<App />);
+  const toggle = await screen.findByRole<HTMLInputElement>("checkbox", { name: /LDAP access checks/ });
+  expect(toggle.checked).toBe(true);
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  await screen.findByText("Server settings saved.");
+  expect(server.ldap_access_checks).toBe(false);
+  expect(toggle.checked).toBe(false);
+});
+
 it("shows how much artwork was checked and how many lookups are retrying", async () => {
   history.replaceState(null, "", "/admin#server");
   let stopped = false;
@@ -1028,7 +1050,7 @@ it("shows how much artwork was checked and how many lookups are retrying", async
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     switch (apiPath(url)) {
       case "auth/session": return json({ ...profile, is_admin: true });
-      case "admin/settings": return json({ registration_open: true, online_artwork: true, background_paused: false });
+      case "admin/settings": return json({ registration_open: true, online_artwork: true, background_paused: false, ldap_access_checks: true });
       case "admin/artwork":
         if (init?.method === "POST" || init?.method === "DELETE") {
           writes.push(init.method);
