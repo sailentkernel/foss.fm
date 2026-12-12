@@ -208,10 +208,16 @@ func (a *Accounts) WakeArtwork() {
 }
 
 func (a *Accounts) SaveServerSettings(ctx context.Context, actor string, settings accounts.ServerSettings, now time.Time) error {
+	_, err := a.UpdateServerSettings(ctx, actor, settings.AsUpdate(), now)
+	return err
+}
+
+func (a *Accounts) UpdateServerSettings(ctx context.Context, actor string, update accounts.ServerSettingsUpdate, now time.Time) (accounts.ServerSettings, error) {
 	a.artMu.Lock()
 	defer a.artMu.Unlock()
-	if err := a.Store.SaveServerSettings(ctx, actor, settings, now); err != nil {
-		return err
+	settings, err := a.Store.UpdateServerSettings(ctx, actor, update, now)
+	if err != nil {
+		return accounts.ServerSettings{}, err
 	}
 	if !settings.OnlineArtwork {
 		a.cancelArt()
@@ -223,7 +229,7 @@ func (a *Accounts) SaveServerSettings(ctx context.Context, actor string, setting
 			a.WakeArtwork()
 		}
 	}
-	return nil
+	return settings, nil
 }
 
 func (a *Accounts) StartArtwork(ctx context.Context, now int64) (accounts.ArtworkBackfill, error) {

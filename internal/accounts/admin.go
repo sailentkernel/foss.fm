@@ -180,38 +180,66 @@ type ServerSettings struct {
 	ArtworkPaused    bool  `json:"-"`
 }
 
+// ServerSettingsUpdate keeps fields added after the original two switches
+// optional. Only the scheduler can change ArtworkPaused.
+type ServerSettingsUpdate struct {
+	RegistrationOpen bool
+	BackgroundPaused bool
+	OnlineArtwork    *bool
+	LDAPAccessChecks *bool
+}
+
+func (s ServerSettings) AsUpdate() ServerSettingsUpdate {
+	return ServerSettingsUpdate{
+		RegistrationOpen: s.RegistrationOpen, BackgroundPaused: s.BackgroundPaused,
+		OnlineArtwork: &s.OnlineArtwork, LDAPAccessChecks: s.LDAPAccessChecks,
+	}
+}
+
+const settingsColumns = "registration_open, background_paused, online_artwork, artwork_paused, ldap_access_checks"
+const selectSettings = "SELECT " + settingsColumns + " FROM server_settings WHERE id = 1"
+
 func (s *Store) Settings(ctx context.Context) (ServerSettings, error) {
+	return scanServerSettings(s.db.QueryRowContext(ctx, selectSettings))
+}
+
+func scanServerSettings(row *sql.Row) (ServerSettings, error) {
 	var settings ServerSettings
-	err := s.db.QueryRowContext(ctx, "SELECT registration_open, background_paused, online_artwork, artwork_paused, ldap_access_checks FROM server_settings WHERE id = 1").
-		Scan(&settings.RegistrationOpen, &settings.BackgroundPaused, &settings.OnlineArtwork, &settings.ArtworkPaused, &settings.LDAPAccessChecks)
+	err := row.Scan(&settings.RegistrationOpen, &settings.BackgroundPaused, &settings.OnlineArtwork, &settings.ArtworkPaused, &settings.LDAPAccessChecks)
 	return settings, err
 }
 
 func (s *Store) SaveServerSettings(ctx context.Context, actor string, settings ServerSettings, now time.Time) error {
+	_, err := s.UpdateServerSettings(ctx, actor, settings.AsUpdate(), now)
+	return err
+}
+
+// Resolve omitted fields, audit changes and return the worker's settings from
+// one transaction. A legacy request must not undo a concurrent artwork change.
+func (s *Store) UpdateServerSettings(ctx context.Context, actor string, update ServerSettingsUpdate, now time.Time) (ServerSettings, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return ServerSettings{}, err
 	}
 	defer tx.Rollback()
-	var ldapAccessChecks bool
-	err = tx.QueryRowContext(ctx, `
-		UPDATE server_settings SET registration_open = ?1, background_paused = ?2, online_artwork = ?3,
-			ldap_access_checks = coalesce(?4, ldap_access_checks)
-		WHERE id = 1 AND (registration_open <> ?1 OR background_paused <> ?2 OR online_artwork <> ?3
-			OR ldap_access_checks <> coalesce(?4, ldap_access_checks))
-		RETURNING ldap_access_checks`, settings.RegistrationOpen, settings.BackgroundPaused,
-		settings.OnlineArtwork, settings.LDAPAccessChecks).Scan(&ldapAccessChecks)
+	settings, err := scanServerSettings(tx.QueryRowContext(ctx, `
+		UPDATE server_settings SET registration_open = ?1, background_paused = ?2,
+			online_artwork = coalesce(?3, online_artwork), ldap_access_checks = coalesce(?4, ldap_access_checks)
+		WHERE id = 1 AND (registration_open <> ?1 OR background_paused <> ?2
+			OR online_artwork <> ?3 OR ldap_access_checks <> ?4)
+		RETURNING `+settingsColumns, update.RegistrationOpen, update.BackgroundPaused, update.OnlineArtwork, update.LDAPAccessChecks))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		// No change, so there is no audit event to write.
+		return scanServerSettings(tx.QueryRowContext(ctx, selectSettings))
 	}
 	if err != nil {
-		return err
+		return ServerSettings{}, err
 	}
 	event := Event{Event: "server_settings_changed", Actor: actor,
 		Detail: fmt.Sprintf("registration_open=%t background_paused=%t online_artwork=%t ldap_access_checks=%t",
-			settings.RegistrationOpen, settings.BackgroundPaused, settings.OnlineArtwork, ldapAccessChecks)}
+			settings.RegistrationOpen, settings.BackgroundPaused, settings.OnlineArtwork, *settings.LDAPAccessChecks)}
 	if err := recordEvent(ctx, tx, event, now, true); err != nil {
-		return err
+		return ServerSettings{}, err
 	}
-	return tx.Commit()
+	return settings, tx.Commit()
 }
