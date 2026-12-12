@@ -36,6 +36,45 @@ func TestActivityLogSamplesAnonymousRequestErrors(t *testing.T) {
 	}
 }
 
+func TestAdminSettingsPreserveOmittedOptions(t *testing.T) {
+	now := time.Now()
+	app, h := accountHandler(t, &now)
+	if err := app.Store.ConfigureAdmin(t.Context(), "operator", testPassword); err != nil {
+		t.Fatal(err)
+	}
+	admin := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentialsFor("operator"), nil, nil, 200))
+	save := func(input map[string]bool) accounts.ServerSettings {
+		t.Helper()
+		return decode[accounts.ServerSettings](t, accountRequest(t, h, "PUT", "/admin/settings", input, admin, nil, 200))
+	}
+
+	for _, online := range []bool{true, false} {
+		save(map[string]bool{
+			"registration_open": true, "background_paused": false,
+			"online_artwork": online, "ldap_access_checks": !online,
+		})
+		// Older clients send only the original two switches.
+		partial := map[string]bool{"registration_open": false, "background_paused": true}
+		got := save(partial)
+		if got.RegistrationOpen || !got.BackgroundPaused || got.OnlineArtwork != online ||
+			got.LDAPAccessChecks == nil || *got.LDAPAccessChecks != !online {
+			t.Fatalf("partial update with online_artwork=%t returned %+v", online, got)
+		}
+		if unchanged := save(partial); unchanged.OnlineArtwork != online || unchanged.LDAPAccessChecks == nil || *unchanged.LDAPAccessChecks != !online {
+			t.Fatal("a repeated save lost the current settings")
+		}
+		want := 202
+		if !online {
+			want = 409
+		}
+		accountRequest(t, h, "POST", "/admin/artwork", struct{}{}, admin, nil, want)
+	}
+	logs := accountRequest(t, h, "GET", "/admin/logs", nil, admin, nil, 200).Body.String()
+	if strings.Count(logs, `"server_settings_changed"`) != 4 {
+		t.Fatal("expected one audit entry per actual change")
+	}
+}
+
 func TestAdminModerationAndSettings(t *testing.T) {
 	now := time.Now().UTC()
 	app, h := accountHandler(t, &now)

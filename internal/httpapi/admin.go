@@ -149,22 +149,17 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 		invalidQuery(w, "Send the registration and background processing settings.")
 		return
 	}
-	settings := accounts.ServerSettings{RegistrationOpen: *input.RegistrationOpen, BackgroundPaused: *input.BackgroundPaused, LDAPAccessChecks: input.LDAPAccessChecks}
-	if input.OnlineArtwork == nil {
-		current, err := a.accounts.Store.Settings(r.Context())
-		if err != nil {
-			unavailable(w)
-			return
-		}
-		settings.OnlineArtwork = current.OnlineArtwork
-	} else {
-		settings.OnlineArtwork = *input.OnlineArtwork
-	}
-	if err := a.accounts.SaveServerSettings(r.Context(), a.profile.Username, settings, a.now()); err != nil {
+	saved, err := a.accounts.UpdateServerSettings(r.Context(), a.profile.Username, accounts.ServerSettingsUpdate{
+		RegistrationOpen: *input.RegistrationOpen,
+		BackgroundPaused: *input.BackgroundPaused,
+		OnlineArtwork:    input.OnlineArtwork,
+		LDAPAccessChecks: input.LDAPAccessChecks,
+	}, a.now())
+	if err != nil {
 		unavailable(w)
 		return
 	}
-	a.adminSettings(w, r, nil)
+	writeJSON(w, http.StatusOK, saved)
 }
 
 func (a api) adminArtwork(w http.ResponseWriter, r *http.Request, _ url.Values) {

@@ -5,12 +5,12 @@ import type { FormEvent } from "react";
 import { get, send } from "../api/client";
 import type { Profile } from "../api/client";
 import type { components } from "../api/schema";
+import { ArtworkBackfillControl } from "./ArtworkBackfillControl";
 import { DeleteAccountDialog } from "../components/DeleteAccountDialog";
 
 type Account = components["schemas"]["AdminAccount"];
 type Log = components["schemas"]["AdminLog"];
 type ServerSettings = components["schemas"]["ServerSettings"];
-type ArtworkBackfill = components["schemas"]["ArtworkBackfill"];
 type Page<T> = { items: T[]; next_cursor: string | null };
 
 const sections = { accounts: "Accounts", logs: "Activity log", server: "Server settings" } as const;
@@ -405,101 +405,4 @@ function Settings() {
       {settings && <ArtworkBackfillControl enabled={settings.online_artwork} paused={settings.background_paused} />}
     </section>
   );
-}
-
-
-function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused: boolean }) {
-  const [status, setStatus] = useState<ArtworkBackfill>();
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!enabled || working) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function update() {
-      try {
-        const progress = await get<ArtworkBackfill>("admin/artwork", {}, controller.signal);
-        if (controller.signal.aborted) return;
-        setStatus(progress);
-        const slow = paused || progress.paused || progress.failed_libraries ||
-          !progress.pending && !progress.libraries_to_scan;
-        timer = setTimeout(update, slow ? 15000 : 4000);
-      } catch {
-        if (!controller.signal.aborted) timer = setTimeout(update, 15000);
-      }
-    }
-    void update();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [enabled, paused, working]);
-
-  async function changeArtwork(method: "POST" | "DELETE") {
-    setWorking(true);
-    setError("");
-    try {
-      setStatus(await send<ArtworkBackfill>("admin/artwork", method, method === "POST" ? {} : undefined));
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setWorking(false);
-    }
-  }
-
-  const scanning = status?.libraries_to_scan ?? 0;
-  const pending = status?.pending ?? 0;
-  const retrying = status?.retrying ?? 0;
-  const active = scanning > 0 || pending > 0 || retrying > 0;
-  const total = status?.total ?? 0;
-  const completed = (status?.ready ?? 0) + (status?.missing ?? 0) + (status?.skipped ?? 0);
-  const issue = status?.issue === "storage_limit"
-    ? "Artwork storage has reached its limit. Check the data volume’s free space."
-    : status?.issue === "store_busy" ? "The artwork database is busy. The worker will retry."
-    : status?.failed_libraries ? "The worker could not access artwork storage. Check the server logs for details." : "";
-  const waiting = status?.provider_issue ? `Waiting for an artwork provider (${status.provider_issue}). Lookups that need it will retry automatically.`
-    : retrying ? "Some lookups are waiting for provider retries." : "";
-  const progress = !enabled ? "Save Online artwork as enabled to start a scan."
-    : status?.paused ? "Artwork fetching stopped. Resume to continue the existing queue."
-    : paused && active ? "Paused. Artwork work will resume when background processing is enabled."
-    : scanning ? `${scanning} ${scanning === 1 ? "library" : "libraries"} waiting or being scanned.`
-    : pending ? "Fetching artwork…"
-    : waiting || (status?.scan_id && !issue ? (total ? "Scan complete." : "Scan complete. There was no missing artwork to queue.") : "");
-  const showWaiting = Boolean(enabled && !paused && !status?.paused && (pending || scanning) && waiting);
-
-  return <section aria-labelledby="admin-artwork">
-    <div className="admin-section-heading">
-      <div>
-        <h3 id="admin-artwork">Library artwork</h3>
-        <p>Queue missing album covers and artist photos for all active accounts. Local uploads and existing artwork are kept.</p>
-      </div>
-      <div className="settings-actions">
-        <button className="settings-button" disabled={!enabled || working || !status?.paused && active && !issue}
-          onClick={() => void changeArtwork("POST")}>
-          {status?.paused ? "Resume fetch" : "Fetch all artwork"}
-        </button>
-        {enabled && active && !status?.paused &&
-          <button className="settings-button" disabled={working} onClick={() => void changeArtwork("DELETE")}>Stop fetch</button>}
-      </div>
-    </div>
-    {status?.scan_id ? <div className="artwork-scan-progress">
-      {(scanning > 0 || total > 0) && <>
-        <label htmlFor="artwork-scan-progress">
-          {scanning ? "Finding artwork to fetch" : `${completed.toLocaleString()} of ${total.toLocaleString()} artwork items checked`}
-        </label>
-        <progress id="artwork-scan-progress" max={Math.max(total, 1)} value={scanning ? undefined : completed} />
-      </>}
-      {total > 0 && <p>
-        {status.ready.toLocaleString()} ready · {status.missing.toLocaleString()} no match · {pending.toLocaleString()} queued · {retrying.toLocaleString()} retrying
-        {status.skipped > 0 && ` · ${status.skipped.toLocaleString()} skipped`}
-      </p>}
-    </div> : null}
-    {(progress || issue || error) && <div className="admin-feedback">
-      {progress && <p role="status">{progress}</p>}
-      {showWaiting && <p>{waiting}</p>}
-      {issue && <p className="settings-error" role="alert">{issue}</p>}
-      {error && <p className="settings-error" role="alert">{error}</p>}
-    </div>}
-  </section>;
 }
