@@ -4,6 +4,7 @@ package calendar
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -53,7 +54,9 @@ func Boundary(date time.Time, zone *time.Location) time.Time {
 }
 
 func LoadZone(name string) (*time.Location, error) {
-	if name == "" || name == "Local" {
+	// Some systems expose host-specific files alongside the IANA zones.
+	if name == "" || name == "Local" || name == "localtime" ||
+		strings.HasPrefix(name, "posix/") || strings.HasPrefix(name, "right/") {
 		return nil, errors.New("expected UTC or an IANA timezone")
 	}
 	return time.LoadLocation(name)

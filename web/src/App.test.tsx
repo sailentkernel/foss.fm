@@ -1345,3 +1345,26 @@ it("opens a shared profile for a signed-out visitor and handles a private profil
   await screen.findByRole("heading", { name: "Profile unavailable" });
   expect(screen.queryByText("Synthetic shared bio")).toBeNull();
 });
+
+it("keeps history preferences usable with an unsupported saved zone and validates corrections", async () => {
+  history.replaceState(null, "", "/#settings?section=history");
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = apiPath(url);
+    if (path !== "settings") return json(defaults[path]);
+    if (init?.method === "PUT") writes.push(JSON.parse(String(init.body)).timezone);
+    return json({ ...settings, timezone: writes.at(-1) ?? "localtime" });
+  }));
+  render(<App />);
+  await screen.findByText(/Using UTC until/);
+  const input = screen.getByLabelText(/Display timezone/);
+  const save = screen.getByRole("button", { name: "Save history settings" });
+  fireEvent.click(save);
+  await screen.findByText(/Enter a timezone supported/);
+  expect(writes).toEqual([]);
+  fireEvent.change(input, { target: { value: " +02:00 " } });
+  fireEvent.click(save);
+  await screen.findByText("History settings saved.");
+  expect(writes).toEqual(["+02:00"]);
+  expect(screen.queryByText(/Using UTC until/)).toBeNull();
+});

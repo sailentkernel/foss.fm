@@ -183,7 +183,9 @@ func TestAccountHistoryAndAvatarIsolation(t *testing.T) {
 	accountRequest(t, h, "PUT", "/auth/avatar", map[string]string{"image_base64": ""}, alex, nil, 200)
 	accountRequest(t, h, "GET", "/auth/avatar", nil, alex, nil, 404)
 
-	accountRequest(t, h, "PUT", "/settings", settingsInput{Timezone: "invalid/timezone"}, sam, nil, 400)
+	for _, zone := range []string{"invalid/timezone", "localtime", "posix/Europe/Helsinki", "right/UTC"} {
+		accountRequest(t, h, "PUT", "/settings", settingsInput{Timezone: zone}, sam, nil, 400)
+	}
 }
 
 func TestRegistrationBudgetSharedAcrossTrustedProxies(t *testing.T) {
