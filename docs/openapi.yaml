@@ -2142,7 +2142,8 @@ components:
     ServerSettingsInput:
       type: object
       additionalProperties: false
-      required: [registration_open, background_paused]
+      minProperties: 1
+      description: Supply only changed switches. Omitted settings keep their current values.
       properties:
         registration_open: {type: boolean}
         background_paused: {type: boolean}

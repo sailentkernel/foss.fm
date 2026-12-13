@@ -492,3 +492,93 @@ func TestPersistentQueueDeduplicatesAndCachesMissing(t *testing.T) {
 		t.Fatalf("ignored Retry-After: %s, %v", state, delay)
 	}
 }
+
+func TestRemovedHistoryDoesNotReachProviders(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	album := "Folded Maps"
+	play := store.ListenInput{Title: "Signal", Album: &album, Artists: []string{"Relay"}, PlayedAtUnix: now.Unix() - 1}
+	db := artworkHistory(t, filepath.Join(t.TempDir(), "history.db"), now, play)
+	page, err := db.ListListens(ctx, store.ListenQuery{Limit: 1})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("listen: %+v %v", page, err)
+	}
+	id := page.Items[0].ID
+	inFlight, err := db.NextArtwork(ctx, now.Unix())
+	if err != nil || inFlight == nil {
+		t.Fatalf("claim: %+v %v", inFlight, err)
+	}
+	if err := db.DeleteListen(ctx, id, now); err != nil {
+		t.Fatal(err)
+	}
+	retry := now.Add(time.Minute).Unix()
+	if err := db.FinishArtwork(ctx, *inFlight, store.ArtworkResult{}, "retrying", &retry, 1, "offline"); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := db.ArtworkDue(ctx); err != nil || due != nil {
+		t.Fatalf("removed artwork rescheduled: %v %v", due, err)
+	}
+	if status, err := db.ArtworkProgress(ctx, 1); err != nil || status.Total != 0 {
+		t.Fatalf("stale progress: %+v %v", status, err)
+	}
+
+	// An older browser lookup or scan can enqueue after the deletion commits.
+	// Simulate that using the original key, and exercise the real queue.
+	if ok, err := db.OverrideArtwork(ctx, inFlight.Key, "auto", "", "", nil, now.Unix()); err != nil || !ok {
+		t.Fatalf("stale job: %v %v", ok, err)
+	}
+	q := &Queue{db: db, providers: resolveFunc(func(_ context.Context, item store.ArtworkSubject) (store.ArtworkResult, error) {
+		t.Fatalf("provider called for removed subject: %s", item.Key)
+		return store.ArtworkResult{}, nil
+	})}
+	if worked, err := q.Step(ctx); err != nil || worked {
+		t.Fatalf("dispatch: %v %v", worked, err)
+	}
+	if due, err := db.ArtworkDue(ctx); err != nil || due != nil {
+		t.Fatalf("stale job still scheduled: %v %v", due, err)
+	}
+}
+
+func TestArtworkEditRetainsSharedIdentitiesAndPins(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	first, second := "Window", "WINDOW"
+	db := artworkHistory(t, filepath.Join(t.TempDir(), "history.db"), now,
+		store.ListenInput{Title: "A", Album: &first, Artists: []string{"Glass Harbor"}, AlbumArtists: []string{"One", "Two"}, PlayedAtUnix: now.Unix() - 1},
+		store.ListenInput{Title: "B", Album: &second, Artists: []string{"GLASS  HARBOR"}, AlbumArtists: []string{"two", "one"}, PlayedAtUnix: now.Unix() - 2})
+	page, err := db.ListListens(ctx, store.ListenQuery{Limit: 2})
+	if err != nil || len(page.Items) != 2 {
+		t.Fatalf("listens: %+v %v", page, err)
+	}
+	id := page.Items[0].ID
+	batch, err := db.LookupArtwork(ctx, []string{id}, nil, now.Unix(), true)
+	if err != nil || batch.QueueError != nil {
+		t.Fatalf("lookup: %v %v", err, batch.QueueError)
+	}
+	key := batch.Albums[id].Key
+	if ok, err := db.OverrideArtwork(ctx, key, "auto", releaseID, "", nil, now.Unix()); err != nil || !ok {
+		t.Fatalf("pin: %v %v", ok, err)
+	}
+	if err := db.DeleteListen(ctx, id, now); err != nil {
+		t.Fatal(err)
+	}
+	if progress, err := db.ArtworkProgress(ctx, 1); err != nil || progress.Pending != 2 {
+		t.Fatalf("shared jobs lost: %+v %v", progress, err)
+	}
+	job, err := db.NextArtwork(ctx, now.Unix())
+	if err != nil || job == nil || job.Key != key || job.MBID != releaseID {
+		t.Fatalf("shared pin: %+v %v", job, err)
+	}
+	edit := store.ListenInput{Title: "B", Artists: []string{"New Artist"}, PlayedAtUnix: now.Unix() - 2}
+	if _, err := db.UpdateListen(ctx, page.Items[1].ID, edit, now); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := db.ArtworkDue(ctx); err != nil || due != nil {
+		t.Fatalf("stale after edit: %v %v", due, err)
+	}
+	if _, err := db.UpdateListen(ctx, page.Items[1].ID, page.Items[1].ListenInput, now); err != nil {
+		t.Fatal(err)
+	}
+	batch, err = db.LookupArtwork(ctx, []string{page.Items[1].ID}, nil, now.Unix(), true)
+	if got := batch.Albums[page.Items[1].ID]; err != nil || got.PinnedMBID != releaseID || got.NextAttempt == nil {
+		t.Fatalf("restored pin: %+v %v", got, err)
+	}
+}

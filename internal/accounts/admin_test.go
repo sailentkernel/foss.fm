@@ -163,6 +163,17 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 		t.Fatalf("scan did not finish: %+v, %v", status, err)
 	}
 	check("")
+	// A deletion needs an early progress refresh, even during provider backoff.
+	if err := s.RefreshArtworkAfterEdit(ctx, p.ID, now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	refresh, err := s.ClaimArtwork(ctx, now)
+	if err != nil || refresh.AccountID != p.ID || refresh.Scan || refresh.ScanID != job.ScanID {
+		t.Fatalf("expected a snapshot refresh without new discovery: %+v, %v", refresh, err)
+	}
+	if err := s.FinishArtwork(ctx, refresh, &waitUntil); err != nil {
+		t.Fatal(err)
+	}
 	stopped, err := s.PauseArtwork(ctx, now.Unix())
 	if err != nil || !stopped.Paused || stopped.ArtworkProgress != progress {
 		t.Fatalf("pause lost scan progress: %+v, %v", stopped, err)
@@ -173,5 +184,22 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 	if err != nil || resumed.Paused || resumed.ScanID != job.ScanID || resumed.ArtworkProgress != progress {
 		t.Fatalf("resume did not preserve the original scan: %+v, %v", resumed, err)
 	}
-	check(p.ID)
+	job, err = s.ClaimArtwork(ctx, now)
+	if err != nil || job.AccountID != p.ID {
+		t.Fatalf("resumed retry wasn't claimed: %+v, %v", job, err)
+	}
+	waitUntil = now.Add(time.Minute).Unix()
+	if err := s.FinishArtwork(ctx, job, &waitUntil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deferred retries survive a resume but don't prevent a separate discovery pass.
+	next, err := s.StartArtworkBackfill(ctx, now.Unix())
+	if err != nil || next.ScanID <= job.ScanID || next.LibrariesToScan != 1 {
+		t.Fatalf("retry blocked new discovery: %+v, %v", next, err)
+	}
+	again, err := s.StartArtworkBackfill(ctx, now.Unix())
+	if err != nil || again.ScanID != next.ScanID {
+		t.Fatalf("duplicate discovery while scanning: %+v, %v", again, err)
+	}
 }

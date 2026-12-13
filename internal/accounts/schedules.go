@@ -31,6 +31,17 @@ func (s *Store) NudgeArtwork(ctx context.Context, id string, due, now int64) (bo
 	return count != 0, err
 }
 
+// A history edit may retire jobs before their retry deadline. Refresh the
+// worker snapshot without creating new schedules or bypassing storage backoff.
+func (s *Store) RefreshArtworkAfterEdit(ctx context.Context, id string, now int64) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE schedules SET generation = generation + 1, art_due = min(art_due, ?2)
+		WHERE account_id = ?1 AND art_scan_id > 0 AND (art_due > ?2 OR art_lease > ?2)
+			AND (art_error = '' OR art_error LIKE 'provider %')
+			AND (art_lease > ?2 OR art_progress->>'$.pending' > 0 OR art_progress->>'$.retrying' > 0)`, id, now)
+	return err
+}
+
 func (s *Store) ClaimArtwork(ctx context.Context, now time.Time) (Job, error) {
 	job := Job{Lease: now.Add(time.Minute).Unix()}
 	err := s.db.QueryRowContext(ctx, `
@@ -124,7 +135,9 @@ func (s *Store) StartArtworkBackfill(ctx context.Context, now int64) (ArtworkBac
 			return status, tx.Commit()
 		}
 	}
-	if (status.LibrariesToScan != 0 || status.Pending != 0 || status.Retrying != 0) && status.FailedLibraries == 0 {
+	// A deferred provider retry must not block discovery of new imports.
+	// QueueLibraryArtwork carries retrying rows forward with their deadlines.
+	if (status.LibrariesToScan != 0 || status.Pending != 0) && status.FailedLibraries == 0 {
 		return status, err
 	}
 	var scanID int64

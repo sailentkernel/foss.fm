@@ -73,6 +73,7 @@ func (a api) updateListen(w http.ResponseWriter, r *http.Request, query url.Valu
 		listenWriteError(w, err)
 		return
 	}
+	_ = a.accounts.Store.RefreshArtworkAfterEdit(r.Context(), a.profile.ID, a.now().Unix())
 	writeJSON(w, http.StatusOK, wireListen(row))
 }
 
@@ -95,6 +96,7 @@ func (a api) deleteListen(w http.ResponseWriter, r *http.Request, query url.Valu
 		listenWriteError(w, err)
 		return
 	}
+	_ = a.accounts.Store.RefreshArtworkAfterEdit(r.Context(), a.profile.ID, a.now().Unix())
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -91,7 +91,7 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
   const period = isLabs ? labPreferences.period : libraryPeriod;
   const { preset, offset: periodOffset, from: customStart, until: customEnd } = period;
   const [unit, setUnit] = useState(() => stored(preferenceKey + "time-unit", "hours"));
-  const [zone, setZone] = useState(settings.timezone);
+  const [zone, setZone] = useState(() => validZone(settings.timezone) ? settings.timezone : "UTC");
   const today = localDay(new Date().toISOString(), zone);
   const [weekOffset, setWeekOffset] = useState(0);
   const [month, setMonth] = useState(today.slice(0, 7));
@@ -491,8 +491,9 @@ export default function Dashboard({ settings, onSaved, historyStatus, historyErr
           history: <>
             <HistoryPreferences settings={settings} onSaved={next => {
               onSaved(next);
-              setZone(next.timezone);
-              setZoneDraft(next.timezone);
+              const displayZone = validZone(next.timezone) ? next.timezone : "UTC";
+              setZone(displayZone);
+              setZoneDraft(displayZone);
               setDateError("");
               clearDay();
             }} />
@@ -832,9 +833,13 @@ function HistoryPreferences({ settings, onSaved }: { settings: Settings; onSaved
     event.preventDefault();
     setError("");
     setSaved(false);
+    if (!validZone(timezone.trim())) {
+      setError("Enter a timezone supported by this browser, UTC, or an offset such as +02:00.");
+      return;
+    }
     setWorking(true);
     try {
-      const input: SettingsInput = { timezone };
+      const input: SettingsInput = { timezone: timezone.trim() };
       const next = await send<Settings>("settings", "PUT", input);
       setTimezone(next.timezone);
       onSaved(next);
@@ -848,6 +853,7 @@ function HistoryPreferences({ settings, onSaved }: { settings: Settings; onSaved
 
   return <section className="settings-panel" aria-labelledby="history-preferences">
     <h2 id="history-preferences">History settings</h2>
+    {!validZone(settings.timezone) && <p role="status">This browser cannot display your saved timezone. Using UTC until you choose a supported timezone.</p>}
     <form className="source-form" onSubmit={save}>
       <label>Display timezone
         <input id="history-timezone" value={timezone} onChange={event => { setTimezone(event.target.value); setSaved(false); }} required disabled={working} />

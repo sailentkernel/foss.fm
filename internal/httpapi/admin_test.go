@@ -75,6 +75,25 @@ func TestAdminSettingsPreserveOmittedOptions(t *testing.T) {
 	}
 }
 
+func TestAdminSavesOnlyChangedSwitches(t *testing.T) {
+	now := time.Now()
+	app, h := accountHandler(t, &now)
+	if err := app.Store.ConfigureAdmin(t.Context(), "operator", testPassword); err != nil {
+		t.Fatal(err)
+	}
+	admin := cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentialsFor("operator"), nil, nil, 200))
+	accountRequest(t, h, "PUT", "/admin/settings", map[string]bool{}, admin, nil, 400)
+	for _, change := range []map[string]bool{
+		{"registration_open": false}, {"ldap_access_checks": false}, {"online_artwork": true}, {"background_paused": true},
+	} {
+		accountRequest(t, h, "PUT", "/admin/settings", change, admin, nil, 200)
+	}
+	got := decode[accounts.ServerSettings](t, accountRequest(t, h, "GET", "/admin/settings", nil, admin, nil, 200))
+	if got.RegistrationOpen || !got.BackgroundPaused || !got.OnlineArtwork || got.LDAPAccessChecks == nil || *got.LDAPAccessChecks {
+		t.Fatalf("an unrelated save reverted a setting: %+v", got)
+	}
+}
+
 func TestAdminModerationAndSettings(t *testing.T) {
 	now := time.Now().UTC()
 	app, h := accountHandler(t, &now)
