@@ -95,7 +95,7 @@ export function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; 
   const { status, working, changeArtwork, error } = useArtworkBackfill(enabled, paused);
   const { scanning, pending, retrying, active, total, completed, issue, progress, providerNote } =
     scanProgress(status, enabled, paused);
-  const canStart = enabled && !working && (status?.paused || !active || !!issue);
+  const canStart = enabled && !working && (status?.paused || (!scanning && !pending) || !!issue);
 
   return <section aria-labelledby="admin-artwork">
     <div className="admin-section-heading">

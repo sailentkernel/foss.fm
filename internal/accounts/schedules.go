@@ -124,7 +124,9 @@ func (s *Store) StartArtworkBackfill(ctx context.Context, now int64) (ArtworkBac
 			return status, tx.Commit()
 		}
 	}
-	if (status.LibrariesToScan != 0 || status.Pending != 0 || status.Retrying != 0) && status.FailedLibraries == 0 {
+	// A deferred provider retry must not block discovery of new imports.
+	// QueueLibraryArtwork carries retrying rows forward with their deadlines.
+	if (status.LibrariesToScan != 0 || status.Pending != 0) && status.FailedLibraries == 0 {
 		return status, err
 	}
 	var scanID int64

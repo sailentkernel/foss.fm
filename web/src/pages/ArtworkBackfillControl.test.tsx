@@ -61,3 +61,20 @@ it("ignores a late poll after Stop fetch and cancels polling when artwork is dis
   expect(fetcher.mock.calls[3][1].signal.aborted).toBe(true);
   expect(screen.getByText("Save Online artwork as enabled to start a scan.")).toBeTruthy();
 });
+
+it("allows new discovery while preserving the stop control for deferred retries", async () => {
+  const waiting = { ...running, pending: 0, retrying: 1, due_libraries: 0 };
+  const scanning = { ...waiting, scan_id: 4, libraries_to_scan: 1 };
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(waiting))
+    .mockResolvedValueOnce(Response.json(scanning)).mockResolvedValueOnce(Response.json(scanning));
+  vi.stubGlobal("fetch", fetcher);
+  render(<ArtworkBackfillControl enabled paused={false} />);
+  await screen.findByText(/waiting for provider retries/);
+  expect(screen.getByRole("button", { name: "Stop fetch" })).toBeTruthy();
+  const start = screen.getByRole<HTMLButtonElement>("button", { name: "Fetch all artwork" });
+  expect(start.disabled).toBe(false);
+  fireEvent.click(start);
+  await screen.findByText(/1 library waiting/);
+  expect(fetcher.mock.calls[1][1].method).toBe("POST");
+  expect(start.disabled).toBe(true);
+});
