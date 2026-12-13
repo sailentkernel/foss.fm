@@ -78,3 +78,38 @@ it("allows new discovery while preserving the stop control for deferred retries"
   expect(fetcher.mock.calls[1][1].method).toBe("POST");
   expect(start.disabled).toBe(true);
 });
+
+it("reconciles a lost start response when a poll confirms the scan", async () => {
+  const done = { ...running, pending: 0, ready: 2 };
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(done))
+    .mockRejectedValueOnce(new Error("Lost response"))
+    .mockResolvedValueOnce(Response.json({ ...running, scan_id: 4 }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<ArtworkBackfillControl enabled paused={false} />);
+  await screen.findByText("Scan complete.");
+  fireEvent.click(screen.getByRole("button", { name: "Fetch all artwork" }));
+  await screen.findByText("Fetching artwork…");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("reports polling failures independently and clears a stop error only on confirmation", async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(running))
+    .mockRejectedValueOnce(new Error("Stop failed"))
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce(Response.json(running))
+    .mockResolvedValueOnce(Response.json({ ...running, paused: true }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<ArtworkBackfillControl enabled paused={false} />);
+  const advance = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await advance(0);
+  fireEvent.click(screen.getByRole("button", { name: "Stop fetch" }));
+  await advance(0);
+  expect(screen.getByText("Stop failed")).toBeTruthy();
+  expect(screen.getByText(/Retrying automatically/)).toBeTruthy();
+  await advance(15000);
+  expect(screen.getByRole("alert").textContent).toBe("Stop failed");
+  await advance(4000);
+  expect(screen.getByRole("button", { name: "Resume fetch" })).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});

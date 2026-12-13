@@ -11,7 +11,11 @@ function useArtworkBackfill(enabled: boolean, paused: boolean) {
   const [status, setStatus] = useState<ArtworkBackfill>();
   const [working, setWorking] = useState(false);
   const [pollFailed, setPollFailed] = useState(false);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<{
+    message: string;
+    action: "start" | "resume" | "stop";
+    scanID: number;
+  }>();
 
   useEffect(() => {
     if (!enabled || working) return;
@@ -22,6 +26,14 @@ function useArtworkBackfill(enabled: boolean, paused: boolean) {
         const progress = await get<ArtworkBackfill>("admin/artwork", {}, controller.signal);
         if (controller.signal.aborted) return;
         setPollFailed(false);
+        // A lost response can hide a successful action. Keep genuine failures
+        // visible until the server confirms the requested transition.
+        setFailure(previous => {
+          if (!previous) return;
+          const confirmed = previous.action === "stop" ? progress.paused
+            : !progress.paused && (previous.action === "resume" || progress.scan_id > previous.scanID);
+          return confirmed ? undefined : previous;
+        });
         setStatus(progress);
         const slow = paused || progress.paused || progress.failed_libraries ||
           !progress.pending && !progress.libraries_to_scan;
@@ -42,18 +54,22 @@ function useArtworkBackfill(enabled: boolean, paused: boolean) {
   async function changeArtwork(method: "POST" | "DELETE") {
     setWorking(true);
     setPollFailed(false);
-    setError("");
+    setFailure(undefined);
     try {
       setStatus(await send<ArtworkBackfill>("admin/artwork", method, method === "POST" ? {} : undefined));
     } catch (err) {
-      setError((err as Error).message);
+      setFailure({
+        message: (err as Error).message,
+        action: method === "DELETE" ? "stop" : status?.paused ? "resume" : "start",
+        scanID: status?.scan_id ?? 0,
+      });
     } finally {
       setWorking(false);
     }
   }
 
   const pollError = enabled && pollFailed ? "Could not refresh artwork progress. Retrying automatically." : "";
-  return { status, working, changeArtwork, error: error || pollError };
+  return { status, working, changeArtwork, error: enabled && failure?.message, pollError };
 }
 
 function storageIssue(status?: ArtworkBackfill) {
@@ -92,7 +108,7 @@ function scanProgress(status: ArtworkBackfill | undefined, enabled: boolean, pau
 }
 
 export function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; paused: boolean }) {
-  const { status, working, changeArtwork, error } = useArtworkBackfill(enabled, paused);
+  const { status, working, changeArtwork, error, pollError } = useArtworkBackfill(enabled, paused);
   const { scanning, pending, retrying, active, total, completed, issue, progress, providerNote } =
     scanProgress(status, enabled, paused);
   const canStart = enabled && !working && (status?.paused || (!scanning && !pending) || !!issue);
@@ -124,11 +140,12 @@ export function ArtworkBackfillControl({ enabled, paused }: { enabled: boolean; 
         {status.skipped > 0 && ` · ${status.skipped.toLocaleString()} skipped`}
       </p>}
     </div> : null}
-    {(progress || issue || error) && <div className="admin-feedback">
+    {(progress || issue || error || pollError) && <div className="admin-feedback">
       {progress && <p role="status">{progress}</p>}
       {providerNote && <p>{providerNote}</p>}
       {issue && <p className="settings-error" role="alert">{issue}</p>}
       {error && <p className="settings-error" role="alert">{error}</p>}
+      {pollError && <p className="settings-error" role="alert">{pollError}</p>}
     </div>}
   </section>;
 }
