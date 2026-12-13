@@ -180,18 +180,17 @@ type ServerSettings struct {
 	ArtworkPaused    bool  `json:"-"`
 }
 
-// ServerSettingsUpdate keeps fields added after the original two switches
-// optional. Only the scheduler can change ArtworkPaused.
+// ServerSettingsUpdate changes only supplied switches. ArtworkPaused belongs to the scheduler.
 type ServerSettingsUpdate struct {
-	RegistrationOpen bool
-	BackgroundPaused bool
+	RegistrationOpen *bool
+	BackgroundPaused *bool
 	OnlineArtwork    *bool
 	LDAPAccessChecks *bool
 }
 
 func (s ServerSettings) AsUpdate() ServerSettingsUpdate {
 	return ServerSettingsUpdate{
-		RegistrationOpen: s.RegistrationOpen, BackgroundPaused: s.BackgroundPaused,
+		RegistrationOpen: &s.RegistrationOpen, BackgroundPaused: &s.BackgroundPaused,
 		OnlineArtwork: &s.OnlineArtwork, LDAPAccessChecks: s.LDAPAccessChecks,
 	}
 }
@@ -223,7 +222,7 @@ func (s *Store) UpdateServerSettings(ctx context.Context, actor string, update S
 	}
 	defer tx.Rollback()
 	settings, err := scanServerSettings(tx.QueryRowContext(ctx, `
-		UPDATE server_settings SET registration_open = ?1, background_paused = ?2,
+		UPDATE server_settings SET registration_open = coalesce(?1, registration_open), background_paused = coalesce(?2, background_paused),
 			online_artwork = coalesce(?3, online_artwork), ldap_access_checks = coalesce(?4, ldap_access_checks)
 		WHERE id = 1 AND (registration_open <> ?1 OR background_paused <> ?2
 			OR online_artwork <> ?3 OR ldap_access_checks <> ?4)

@@ -1103,9 +1103,10 @@ export interface components {
             /** @description Verify LDAP accounts before accepting existing sessions and ListenBrainz keys. */
             ldap_access_checks: boolean;
         };
+        /** @description Supply only changed switches. Omitted settings keep their current values. */
         ServerSettingsInput: {
-            registration_open: boolean;
-            background_paused: boolean;
+            registration_open?: boolean;
+            background_paused?: boolean;
             /** @description Omit to keep the current setting. */
             online_artwork?: boolean;
             /** @description Omit to keep the current setting. */

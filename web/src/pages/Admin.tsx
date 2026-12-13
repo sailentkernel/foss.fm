@@ -332,9 +332,13 @@ function Settings() {
     return () => controller.abort();
   }, [attempt]);
 
-  const changed = settings?.registration_open !== draft?.registration_open ||
-    settings?.background_paused !== draft?.background_paused || settings?.online_artwork !== draft?.online_artwork ||
-    settings?.ldap_access_checks !== draft?.ldap_access_checks;
+  const changes: components["schemas"]["ServerSettingsInput"] = {};
+  if (settings && draft) {
+    for (const key of Object.keys(settings) as (keyof ServerSettings)[]) {
+      if (settings[key] !== draft[key]) changes[key] = draft[key];
+    }
+  }
+  const changed = Object.keys(changes).length > 0;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -343,7 +347,7 @@ function Settings() {
     setError("");
     setMessage("");
     try {
-      const saved = await send<ServerSettings>("admin/settings", "PUT", draft);
+      const saved = await send<ServerSettings>("admin/settings", "PUT", changes);
       setSettings(saved);
       setDraft(saved);
       setMessage("Server settings saved.");

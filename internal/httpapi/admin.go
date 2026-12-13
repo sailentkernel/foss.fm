@@ -145,13 +145,13 @@ func (a api) saveAdminSettings(w http.ResponseWriter, r *http.Request, _ url.Val
 	if !readJSON(w, r, 1024, &input) {
 		return
 	}
-	if input.RegistrationOpen == nil || input.BackgroundPaused == nil {
-		invalidQuery(w, "Send the registration and background processing settings.")
+	if input.RegistrationOpen == nil && input.BackgroundPaused == nil && input.OnlineArtwork == nil && input.LDAPAccessChecks == nil {
+		invalidQuery(w, "Send at least one server setting.")
 		return
 	}
 	saved, err := a.accounts.UpdateServerSettings(r.Context(), a.profile.Username, accounts.ServerSettingsUpdate{
-		RegistrationOpen: *input.RegistrationOpen,
-		BackgroundPaused: *input.BackgroundPaused,
+		RegistrationOpen: input.RegistrationOpen,
+		BackgroundPaused: input.BackgroundPaused,
 		OnlineArtwork:    input.OnlineArtwork,
 		LDAPAccessChecks: input.LDAPAccessChecks,
 	}, a.now())

@@ -997,7 +997,7 @@ it("queues missing artwork only after online artwork is saved as enabled", async
     switch (apiPath(url)) {
       case "auth/session": return json({ ...profile, is_admin: true });
       case "admin/settings":
-        if (init?.method === "PUT") server = JSON.parse(String(init.body));
+        if (init?.method === "PUT") Object.assign(server, JSON.parse(String(init.body)));
         return json(server);
       case "admin/artwork":
         if (init?.method === "POST") queued++;
@@ -1028,7 +1028,7 @@ it("saves the LDAP access checks setting from the admin page", async () => {
     switch (apiPath(url)) {
       case "auth/session": return json({ ...profile, is_admin: true });
       case "admin/settings":
-        if (init?.method === "PUT") server = JSON.parse(String(init.body));
+        if (init?.method === "PUT") Object.assign(server, JSON.parse(String(init.body)));
         return json(server);
       default: return json({});
     }
@@ -1036,10 +1036,13 @@ it("saves the LDAP access checks setting from the admin page", async () => {
   render(<App />);
   const toggle = await screen.findByRole<HTMLInputElement>("checkbox", { name: /LDAP access checks/ });
   expect(toggle.checked).toBe(true);
+  // Another tab changed all three unrelated switches after this page loaded.
+  Object.assign(server, { registration_open: false, online_artwork: true, background_paused: true });
   fireEvent.click(toggle);
   fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
   await screen.findByText("Server settings saved.");
-  expect(server.ldap_access_checks).toBe(false);
+  expect(server).toEqual({ registration_open: false, online_artwork: true, background_paused: true, ldap_access_checks: false });
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /Online artwork/ }).checked).toBe(true);
   expect(toggle.checked).toBe(false);
 });
 
