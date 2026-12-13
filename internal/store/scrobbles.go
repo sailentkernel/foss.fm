@@ -303,7 +303,10 @@ func (s *Store) UpdateListen(ctx context.Context, id string, input ListenInput, 
 		if err := refreshRecordingRollups(ctx, tx, previous, current); err != nil {
 			return err
 		}
-		return updateLocalCoverage(ctx, tx, now)
+		if err := updateLocalCoverage(ctx, tx, now); err != nil {
+			return err
+		}
+		return retireListenArtwork(ctx, tx, prior.ListenInput)
 	})
 	return listen, err
 }
@@ -340,8 +343,8 @@ func (s *Store) DeleteListen(ctx context.Context, id string, now time.Time) erro
 			return err
 		}
 		var recording rollupRecording
-		err := tx.QueryRowContext(ctx, "DELETE FROM listens WHERE id = ? RETURNING title, artists_json", id).
-			Scan(&recording.title, &recording.artists)
+		prior, err := scanListen(tx.QueryRowContext(ctx, "DELETE FROM listens WHERE id = ? RETURNING "+listenColumns+", artists_json", id),
+			&recording.artists)
 		if errors.Is(err, sql.ErrNoRows) {
 			// A retry after a successful deletion is harmless.
 			var deleted string
@@ -353,10 +356,14 @@ func (s *Store) DeleteListen(ctx context.Context, id string, now time.Time) erro
 		if _, err := tx.ExecContext(ctx, "INSERT INTO deleted_listens (id) VALUES (?)", id); err != nil {
 			return err
 		}
+		recording.title = prior.Title
 		if err := refreshRecordingRollups(ctx, tx, recording); err != nil {
 			return err
 		}
-		return updateLocalCoverage(ctx, tx, now)
+		if err := updateLocalCoverage(ctx, tx, now); err != nil {
+			return err
+		}
+		return retireListenArtwork(ctx, tx, prior.ListenInput)
 	})
 }
 

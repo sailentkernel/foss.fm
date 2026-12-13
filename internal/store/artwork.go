@@ -100,7 +100,7 @@ func (s *Store) LookupArtwork(ctx context.Context, albumIDs, artistNames []strin
 	var subjects []ArtworkSubject
 	for key, subject := range unique {
 		item, exists := items[key]
-		dormant := queue && item.Mode == "auto" && item.PinnedMBID == "" && item.State == "missing" && item.NextAttempt == nil
+		dormant := queue && item.Mode == "auto" && item.State == "missing" && item.NextAttempt == nil
 		visible := queue && item.Mode == "auto" && !item.HasImage && item.Priority < visibleArtworkPriority &&
 			(item.State == "pending" || item.State == "retrying")
 		if !exists || subject.Eligible && (!item.Eligible || dormant || visible) {
@@ -121,10 +121,10 @@ func (s *Store) LookupArtwork(ctx context.Context, albumIDs, artistNames []strin
 				FROM json_each(?2) WHERE true
 				ON CONFLICT(key) DO UPDATE SET eligible = 1, credits_json = excluded.credits_json,
 					priority = max(artwork.priority, excluded.priority),
-					state = CASE WHEN mode = 'auto' AND pinned_mbid = '' AND artwork.state = 'missing' THEN excluded.state ELSE state END,
-					next_attempt = CASE WHEN mode = 'auto' AND pinned_mbid = '' AND artwork.state = 'missing' THEN excluded.next_attempt ELSE next_attempt END
+					state = CASE WHEN mode = 'auto' AND artwork.state = 'missing' THEN excluded.state ELSE state END,
+					next_attempt = CASE WHEN mode = 'auto' AND artwork.state = 'missing' THEN excluded.next_attempt ELSE next_attempt END
 				WHERE excluded.eligible = 1 AND (artwork.eligible = 0 OR (?1 IS NOT NULL AND artwork.mode = 'auto'
-					AND ((artwork.pinned_mbid = '' AND artwork.state = 'missing' AND artwork.next_attempt IS NULL)
+					AND ((artwork.state = 'missing' AND artwork.next_attempt IS NULL)
 					OR (artwork.state IN ('pending', 'retrying') AND artwork.priority < excluded.priority))))`, due, string(jsonTuple(subjects)))
 			if err != nil {
 				return err
@@ -244,17 +244,50 @@ type ArtworkJob struct {
 	Failures   int
 	Revision   int64
 	ImageBytes int64
+	pin        string
 }
 
 func (s *Store) NextArtwork(ctx context.Context, now int64) (*ArtworkJob, error) {
+	for {
+		job, err := s.dueArtworkJob(ctx, now)
+		if err != nil || job == nil {
+			return nil, err
+		}
+		// A discovery batch or browser lookup can have taken its snapshot
+		// before an edit. Also guard jobs left over from an earlier version.
+		live, err := exactArtworkReference(ctx, s.db, job.ArtworkSubject)
+		if err != nil {
+			return nil, err
+		}
+		if !live {
+			err = s.write(ctx, func(tx *sql.Tx) error {
+				var err error
+				live, err = retainArtwork(ctx, tx, job.ArtworkSubject)
+				return err
+			})
+			if err != nil {
+				return nil, err
+			}
+			if !live {
+				continue
+			}
+		}
+		if job.pin != "" {
+			job.MBID = job.pin
+		}
+		return job, nil
+	}
+}
+
+func (s *Store) dueArtworkJob(ctx context.Context, now int64) (*ArtworkJob, error) {
 	var job ArtworkJob
 	var credits string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT key, kind, name, credits_json, coalesce(nullif(pinned_mbid, ''), source_mbid),
+		SELECT key, kind, name, credits_json, source_mbid, pinned_mbid,
 			resolved_mbid, wikidata_id, release_group_id, release_artist_id, failures, revision, coalesce(length(image), 0)
 		FROM artwork WHERE `+artworkDue+` AND next_attempt <= ?
 		ORDER BY priority DESC, next_attempt, key LIMIT 1`, now).
-		Scan(&job.Key, &job.Kind, &job.Name, &credits, &job.MBID, &job.ResolvedMBID, &job.WikidataID,
+		Scan(&job.Key, &job.Kind, &job.Name, &credits, &job.MBID, &job.pin, &job.ResolvedMBID, &job.WikidataID,
 			&job.ReleaseGroupID, &job.ReleaseArtistID, &job.Failures, &job.Revision, &job.ImageBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

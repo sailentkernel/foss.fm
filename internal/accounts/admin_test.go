@@ -163,6 +163,17 @@ func TestPausedAndBannedAccountsCannotClaimNewJobs(t *testing.T) {
 		t.Fatalf("scan did not finish: %+v, %v", status, err)
 	}
 	check("")
+	// A deletion needs an early progress refresh, even during provider backoff.
+	if err := s.RefreshArtworkAfterEdit(ctx, p.ID, now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	refresh, err := s.ClaimArtwork(ctx, now)
+	if err != nil || refresh.AccountID != p.ID || refresh.Scan || refresh.ScanID != job.ScanID {
+		t.Fatalf("expected a snapshot refresh without new discovery: %+v, %v", refresh, err)
+	}
+	if err := s.FinishArtwork(ctx, refresh, &waitUntil); err != nil {
+		t.Fatal(err)
+	}
 	stopped, err := s.PauseArtwork(ctx, now.Unix())
 	if err != nil || !stopped.Paused || stopped.ArtworkProgress != progress {
 		t.Fatalf("pause lost scan progress: %+v, %v", stopped, err)
