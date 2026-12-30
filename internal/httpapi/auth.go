@@ -27,7 +27,7 @@ type ldapAuthenticator interface {
 var errLDAPUnavailable = errors.New("LDAP sign-in unavailable")
 
 func (a api) cookieName() string {
-	if a.protection.origin != nil {
+	if a.protection.httpsOrigin() {
 		return "__Host-viewer_session"
 	}
 	return "viewer_session"
@@ -43,7 +43,7 @@ func (a api) token(r *http.Request) string {
 
 func (a api) sessionCookie(w http.ResponseWriter, token string, now time.Time) {
 	cookie := &http.Cookie{Name: a.cookieName(), Value: token, Path: "/", HttpOnly: true,
-		Secure: a.protection.origin != nil, SameSite: http.SameSiteLaxMode,
+		Secure: a.protection.httpsOrigin(), SameSite: http.SameSiteLaxMode,
 		MaxAge: int(accounts.SessionLifetime / time.Second), Expires: now.Add(accounts.SessionLifetime)}
 	if token == "" {
 		cookie.MaxAge = -1

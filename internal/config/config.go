@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	_ "time/tzdata"
 )
@@ -47,9 +49,13 @@ func load(get func(string) string) (Config, error) {
 	}
 	if value := strings.TrimSpace(get("VIEWER_PUBLIC_ORIGIN")); value != "" {
 		origin, err := url.Parse(value)
-		if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
+		if err != nil || !validOrigin(origin) || origin.User != nil ||
 			origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || strings.Contains(value, "#") {
-			return Config{}, errors.New("VIEWER_PUBLIC_ORIGIN must be an HTTPS origin without a path, for example https://fossfm.example.com")
+			return Config{}, errors.New("VIEWER_PUBLIC_ORIGIN must be an HTTPS or private HTTP origin without a path")
+		}
+		// Browsers omit default ports from Host and Origin.
+		if origin.Scheme == "http" && origin.Port() == "80" || origin.Scheme == "https" && origin.Port() == "443" {
+			origin.Host = strings.TrimSuffix(origin.Host, ":"+origin.Port())
 		}
 		config.PublicOrigin = origin.String()
 	}
@@ -81,4 +87,54 @@ func networks(name, value string) ([]netip.Prefix, error) {
 		prefixes = append(prefixes, prefix.Masked())
 	}
 	return prefixes, nil
+}
+
+var tailscale = netip.MustParsePrefix("100.64.0.0/10")
+
+// PrivateHTTPAddress includes the shared address space used by Tailscale.
+func PrivateHTTPAddress(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || tailscale.Contains(ip)
+}
+
+var localLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func validOrigin(origin *url.URL) bool {
+	host := strings.ToLower(origin.Hostname())
+	if host == "" || strings.HasSuffix(origin.Host, ":") {
+		return false
+	}
+	if port := origin.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return false
+		}
+	}
+	if origin.Scheme == "https" {
+		return true
+	}
+	if origin.Scheme != "http" {
+		return false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Zone() == "" && PrivateHTTPAddress(ip)
+	}
+	// Match the configured name literally. Never trust DNS answers to authorize a Host.
+	if len(host) > 253 || strings.Contains(origin.Host, "[") {
+		return false
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if !localLabel.MatchString(label) {
+			return false
+		}
+	}
+	if !strings.Contains(host, ".") {
+		return host[0] >= 'a' && host[0] <= 'z'
+	}
+	for _, suffix := range []string{".local", ".lan", ".home.arpa", ".internal", ".ts.net"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
 }

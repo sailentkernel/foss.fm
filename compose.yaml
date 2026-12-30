@@ -1,6 +1,13 @@
 services:
   dashboard:
     build: .
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     environment:
       VIEWER_PUBLIC_ORIGIN: ${VIEWER_PUBLIC_ORIGIN:-}
       VIEWER_TRUSTED_PROXIES: ${VIEWER_TRUSTED_PROXIES:-}
@@ -20,7 +27,7 @@ services:
       DATABASE_PATH: /data/dashboard.db
       LISTEN_ADDR: :8080
     ports:
-      - "127.0.0.1:8080:8080"
+      - "${VIEWER_BIND_ADDRESS:-127.0.0.1}:${VIEWER_PORT:-8080}:8080"
     volumes:
       - dashboard-data:/data
 volumes:

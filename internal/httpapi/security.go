@@ -77,16 +77,21 @@ func (p *protection) secureTransport(r *http.Request) bool {
 	return r.TLS != nil || p.trusted(peerAddress(r)) && len(schemes) == 1 && schemes[0] == "https"
 }
 
-func (p *protection) allowsListenBrainzHTTP(r *http.Request) bool {
+func (p *protection) directHTTPPeer(r *http.Request) netip.Addr {
 	peer := peerAddress(r)
 	if p.trusted(peer) || len(r.Header.Values("Forwarded")) > 0 ||
 		len(r.Header.Values("X-Forwarded-For")) > 0 || len(r.Header.Values("X-Forwarded-Proto")) > 0 {
-		return false
+		return netip.Addr{}
 	}
+	return peer
+}
+
+func (p *protection) allowsListenBrainzHTTP(r *http.Request) bool {
+	peer := p.directHTTPPeer(r)
 	if p.origin == nil && peer.IsLoopback() {
 		return true
 	}
-	return (peer.IsLoopback() || peer.IsPrivate()) && slices.ContainsFunc(p.listenBrainzHTTP, func(prefix netip.Prefix) bool {
+	return config.PrivateHTTPAddress(peer) && slices.ContainsFunc(p.listenBrainzHTTP, func(prefix netip.Prefix) bool {
 		return prefix.Contains(peer)
 	})
 }
@@ -95,9 +100,16 @@ func shortBodyDeadline(w http.ResponseWriter) error {
 	return http.NewResponseController(w).SetReadDeadline(time.Now().Add(3 * time.Second))
 }
 
+func (p *protection) httpsOrigin() bool {
+	return p.origin != nil && p.origin.Scheme == "https"
+}
+
 func (p *protection) originFor(r *http.Request) string {
 	if p.origin != nil {
-		if p.secureTransport(r) && strings.EqualFold(r.Host, p.origin.Host) {
+		if !strings.EqualFold(r.Host, p.origin.Host) || p.secureTransport(r) != p.httpsOrigin() {
+			return ""
+		}
+		if p.httpsOrigin() || config.PrivateHTTPAddress(p.directHTTPPeer(r)) {
 			return p.origin.String()
 		}
 		return ""

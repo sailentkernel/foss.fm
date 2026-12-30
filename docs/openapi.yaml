@@ -6,8 +6,8 @@ info:
     Same-origin API for history, local settings, ingestion status, and cached artwork.
     Go serves each account's history from SQLite. The ListenBrainz receiver at /1/
     uses a per-account Authorization header and requires HTTPS except for explicitly
-    scoped local HTTP connections. A secure, HTTP-only session cookie expires 30 days after sign-in.
-    Local loopback development over HTTP uses the viewer_session cookie instead.
+    scoped local HTTP connections. An HttpOnly session cookie expires 30 days after sign-in.
+    HTTPS uses Secure __Host-viewer_session. Loopback and private HTTP use viewer_session.
     The credentials endpoints and health are public. Public profiles and their shared
     sections can also be read without a session. Other operations return 401 unless
     the session is valid. Mutations use same-origin JSON and may return 429

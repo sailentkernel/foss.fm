@@ -83,3 +83,29 @@ func TestLDAPConfiguration(t *testing.T) {
 		t.Fatal("LDAP configuration did not apply StartTLS and the selected attributes")
 	}
 }
+
+func TestPrivateHTTPOrigins(t *testing.T) {
+	for _, host := range []string{"localhost", "127.0.0.1", "[::1]", "10.1.2.3", "172.31.1.1", "192.168.1.2", "[fd12::1]", "[fc00::2]", "100.64.0.0", "100.127.255.255", "music", "music.local", "music.home.arpa", "music.lan", "music.tail.ts.net"} {
+		t.Run(host, func(t *testing.T) {
+			value := "http://" + host + ":8081"
+			cfg, err := load(originEnv(value))
+			if err != nil || cfg.PublicOrigin != value {
+				t.Fatalf("origin %q: %v", cfg.PublicOrigin, err)
+			}
+		})
+	}
+	for _, host := range []string{"0.0.0.0", "8.8.8.8", "100.63.255.255", "100.128.0.0", "[::]", "[2001:db8::1]", "example.com", "*.lan", "a..local", "user@music.lan", "music.lan:65536", "music.lan:", "music.lan/path", "music.lan#", "music.lan?x"} {
+		if _, err := load(originEnv("http://" + host)); err == nil {
+			t.Errorf("accepted %q", host)
+		}
+	}
+}
+
+func originEnv(origin string) func(string) string {
+	return func(key string) string {
+		if key == "VIEWER_PUBLIC_ORIGIN" {
+			return origin
+		}
+		return ""
+	}
+}

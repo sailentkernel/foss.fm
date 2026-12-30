@@ -132,7 +132,7 @@ func (a api) handler(assets http.Handler) http.Handler {
 		isAPI := path == "/api" || strings.HasPrefix(path, "/api/")
 		if a.protection != nil {
 			origin := a.protection.originFor(r)
-			securityHeaders(w, a.protection.origin != nil && origin != "")
+			securityHeaders(w, a.protection.httpsOrigin() && origin != "")
 			if path != "/api/v1/health" && origin == "" {
 				w.Header().Set("Cache-Control", "no-store")
 				writeError(w, http.StatusForbidden, "forbidden", "Open foss.fm from its configured origin.")

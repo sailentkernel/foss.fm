@@ -23,7 +23,7 @@ docker compose up -d --build
 
 Open [http://localhost:8080](http://localhost:8080), choose **Create an account**,
 and sign in. The default setup is accessible from the Docker host. For access
-from another machine, see [HTTPS](#https).
+from another machine, choose [private HTTP](#private-http) or [HTTPS](#https).
 
 ```sh
 docker compose logs -f dashboard  # Follow server logs
@@ -37,7 +37,7 @@ Keep that volume when updating. `docker compose down -v` deletes it.
 ### Use a .env file
 
 For the default setup you can skip this step. To configure an administrator,
-HTTPS, or LDAP, create a local file from [.env.example](.env.example) if you don’t
+network access, or LDAP, create a local file from [.env.example](.env.example) if you don’t
 already have one, uncomment the settings you need, and recreate the container.
 
 ```sh
@@ -50,13 +50,50 @@ Compose reads `.env` from the project directory. To use a different file, run
 `docker compose --env-file .env.production up -d` with that file in place.
 See [Compose environment files](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/#env-file).
 Compose sets the container’s database path to `/data/dashboard.db` and its
-listen address to `:8080`. Edit the host-side port in [compose.yaml](compose.yaml)
-if 8080 is already in use, or stop the other service. Keep the loopback binding
-for local access.
+listen address to `:8080`. Set `VIEWER_PORT` to change only the published port.
+With no overrides Compose binds to `127.0.0.1:8080`. The health check tests
+database readiness inside the container. Check its status with `docker compose ps`.
+
+### Private HTTP
+
+Put these lines in `.env`, using the Docker host’s LAN address and a free port.
+Run `docker compose up -d --build` and open the exact URL in `VIEWER_PUBLIC_ORIGIN`.
+
+```dotenv
+VIEWER_BIND_ADDRESS=192.168.100.164
+VIEWER_PORT=8081
+VIEWER_PUBLIC_ORIGIN=http://192.168.100.164:8081
+```
+
+For **Tailscale**, use the server’s own tailnet address in both places.
+
+```dotenv
+VIEWER_BIND_ADDRESS=100.80.10.2
+VIEWER_PORT=8081
+VIEWER_PUBLIC_ORIGIN=http://100.80.10.2:8081
+```
+
+For IPv6 use brackets, e.g. `VIEWER_BIND_ADDRESS=[fd12::2]` and
+`VIEWER_PUBLIC_ORIGIN=http://[fd12::2]:8081`. For private DNS, keep the IP
+binding and use the exact browser origin, e.g. `http://music.home.arpa:8081`.
+Single-label names starting with a letter and names ending in `.lan`, `.local`,
+`.home.arpa`, `.internal` or `.ts.net` are supported. Point the name at your
+private address. Only one browser origin is accepted, without a trailing slash.
+For a source install set `LISTEN_ADDR` to the desired address and port instead
+of the two Compose bind variables.
+
+HTTP accepts direct clients on loopback, RFC 1918 networks, IPv6 ULAs and
+`100.64.0.0/10`. That shared range alone does not authenticate Tailscale users.
+Restrict access with your firewall or tailnet policy. Do not forward the port
+to the internet or list direct clients as trusted proxies. NAT can hide client
+addresses. **HTTP exposes passwords, sessions, listens and API keys to anyone
+able to intercept traffic and allows tampering.** Use HTTPS on untrusted
+networks. HTTP uses a host-only HttpOnly cookie. HTTPS adds Secure and the
+`__Host-` prefix. Sign in again after changing hosts or schemes.
 
 ## Run from source
 
-Use Go 1.26.12 or newer and Node.js 24 or newer. From the repository root, build
+Use the latest Go 1.26 patch or newer and Node.js 24 or newer. From the repository root, build
 the web app and start foss.fm with a project-local database.
 
 ```sh
@@ -110,14 +147,24 @@ this setup and use local HTTP settings.
    ND_LISTENBRAINZ_BASEURL=https://fossfm.example.com/1/
    ```
 
-   Use foss.fm’s HTTPS URL when connecting over the network. A local Go install
-   without a public origin also accepts direct loopback connections at
-   `http://127.0.0.1:8080/1/`. On a private Docker network, set
-   `VIEWER_LISTENBRAINZ_HTTP_CIDRS` to allow Navidrome’s source address before
-   using a URL such as `http://dashboard:8080/1/`.
+   For direct private HTTP set `VIEWER_LISTENBRAINZ_HTTP_CIDRS` in **foss.fm’s**
+   `.env` to Navidrome’s source address as seen by foss.fm, then run
+   `docker compose up -d`. For example, allow `192.168.100.20/32` and set
+   `ND_LISTENBRAINZ_BASEURL=http://192.168.100.164:8081/1/` on Navidrome.
+   Use a tailnet address such as `100.80.10.3/32`, an IPv6 `/128`, or a private
+   bridge address such as `172.20.0.10/32` as appropriate. On a shared Docker
+   network Navidrome can use `http://dashboard:8080/1/`. Prefer stable individual
+   addresses. A gateway or subnet may authorize multiple clients.
+
+   The dashboard origin does not authorize scrobbles. Every submission needs
+   an API key. HTTP through a forwarding proxy is rejected. Without a configured
+   origin direct loopback works by default. When setting an origin, explicitly
+   include any local Navidrome source (e.g. `127.0.0.1/32` for direct Go).
+   For HTTPS, use the proxy instructions below.
 
 2. In foss.fm, open **Preferences → Navidrome**, select **Generate API key**,
-   and use the copy button next to the key.
+   and use the copy button next to the key. If your browser disables clipboard
+   access over HTTP, show the key and copy it manually.
 3. In the listener’s Navidrome **Personal Settings**, enable **Scrobble to
    ListenBrainz**, paste the foss.fm key, and save. Repeat for each listener,
    using their own foss.fm key.
@@ -249,7 +296,9 @@ Unconfigured providers are skipped.
 | `LISTEN_ADDR` | Go’s bind address. Default `127.0.0.1:8080`. Compose fixes this at `:8080` inside the container. |
 | `VIEWER_ADMIN_USERNAME` | Username to manage as the instance administrator. Optional. |
 | `VIEWER_ADMIN_PASSWORD` | Set a password to create the administrator or change its password. Leave it empty to retain an existing active account’s password. |
-| `VIEWER_PUBLIC_ORIGIN` | Browser-facing HTTPS origin, for example `https://fossfm.example.com` without a trailing slash. Leave it empty for local HTTP. |
+| `VIEWER_BIND_ADDRESS` | Compose host IP (default `127.0.0.1`). |
+| `VIEWER_PORT` | Compose host port (default `8080`). |
+| `VIEWER_PUBLIC_ORIGIN` | Browser-facing private HTTP or HTTPS origin, for example `https://fossfm.example.com` without a trailing slash. Leave it empty for local HTTP. |
 | `VIEWER_TRUSTED_PROXIES` | Comma-separated CIDRs of proxies authorized to set forwarding headers. |
 | `VIEWER_LISTENBRAINZ_HTTP_CIDRS` | Comma-separated CIDRs for direct ListenBrainz HTTP clients on loopback or private networks. Use narrow ranges or individual source addresses. Connections from trusted proxies require HTTPS. |
 
@@ -318,6 +367,14 @@ immediately.
 
 ### HTTPS
 
+Example `.env` for a proxy connecting from the Docker bridge gateway
+(replace the address with your actual proxy source and run `docker compose up -d`).
+
+```dotenv
+VIEWER_PUBLIC_ORIGIN=https://fossfm.example.com
+VIEWER_TRUSTED_PROXIES=172.20.0.1/32
+```
+
 Terminate HTTPS at a reverse proxy and set the public origin and the CIDRs of
 the proxies foss.fm will receive connections from. A proxy connecting from
 IPv4 loopback on a direct Go install can use `127.0.0.1/32`. For Compose, use
@@ -339,6 +396,16 @@ process per SQLite data directory.
 
 The accounts directory includes `listenbrainz.key` once an API key has been
 generated. Keep it with your backup so foss.fm can reveal and copy your keys.
+
+Keep the same checkout directory, Compose project name and `.env` so Compose
+uses the existing volume. If you previously edited Dockerfile or compose.yaml,
+back up both and `.env` outside the checkout, transfer your port settings to
+`.env` and restore the tracked files before pulling. For routine updates run
+
+```sh
+git pull --ff-only
+docker compose up -d --build
+```
 
 <details>
 <summary>Upgrade a legacy single-account installation</summary>

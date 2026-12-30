@@ -1,12 +1,15 @@
 package httpapi
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sailentkernel/navidrome-viewer/internal/viewer"
 )
 
 type deadlineRecorder struct {
@@ -93,5 +96,108 @@ func TestListenBrainzReceiverRequiresHTTPSOutsideAllowedPeers(t *testing.T) {
 				t.Fatalf("receiver rejected the key: %s", response.Body)
 			}
 		})
+	}
+}
+
+func TestDashboardHTTPOrigins(t *testing.T) {
+	cfg := setupConfig(t)
+	for _, test := range []struct {
+		origin, host, peer string
+		allowed            bool
+	}{
+		{"", "localhost:8080", "127.0.0.1", true},
+		{"", "127.0.0.1:8080", "172.18.0.1", true},
+		{"", "[::1]:8080", "::1", true},
+		{"", "localhost.evil.example", "127.0.0.1", false},
+		{"", "192.168.1.2:8080", "192.168.1.3", false},
+		{"http://[fd12::1]:8080", "[fd12::1]:8080", "fd12::2", true},
+		{"http://100.64.0.2", "100.64.0.2", "100.127.1.1", true},
+		{"http://music.lan", "music.lan", "10.0.0.3", true},
+		{"http://music.lan", "music.lan", "203.0.113.1", false},
+		{"http://music.lan", "music.lan.evil.org", "10.0.0.3", false},
+		{"http://music.lan", "music.lan@evil.org", "10.0.0.3", false},
+		{"http://music.lan", "music.lan:9000", "10.0.0.3", false},
+	} {
+		cfg.PublicOrigin = test.origin
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Host = test.host
+		r.RemoteAddr = net.JoinHostPort(test.peer, "1234")
+		if got := newProtection(cfg).originFor(r); (got != "") != test.allowed {
+			t.Errorf("%+v: got %q", test, got)
+		}
+	}
+}
+
+func TestLANSessionAndNavidrome(t *testing.T) {
+	now := time.Now()
+	cfg := setupConfig(t)
+	cfg.PublicOrigin = "http://192.168.1.2:8081"
+	cfg.ListenBrainzHTTP = []netip.Prefix{netip.MustParsePrefix("172.18.0.5/32"), netip.MustParsePrefix("100.65.0.1/32")}
+	open := func() *viewer.Accounts {
+		app, err := viewer.OpenAccounts(t.Context(), cfg, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return app
+	}
+	app := open()
+	defer func() { app.Close() }()
+	h := New(app, cfg, nil)
+	lan := func(r *http.Request) {
+		r.TLS = nil
+		r.Host = "192.168.1.2:8081"
+		r.RemoteAddr = "192.168.1.3:5678"
+		r.Header.Set("Origin", cfg.PublicOrigin)
+	}
+	credentials := credentialsFor("listener")
+	created := accountRequest(t, h, "POST", "/auth/register", credentials, nil, lan, 201)
+	c := cookieFrom(t, created)
+	if c.Name != "viewer_session" || c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.MaxAge != 30*86400 || created.Header().Get("Strict-Transport-Security") != "" {
+		t.Fatal("unexpected HTTP cookie or HSTS")
+	}
+	app.Close()
+	app = open()
+	h = New(app, cfg, nil)
+	accountRequest(t, h, "GET", "/auth/session", nil, c, lan, 200)
+	for _, origin := range []string{"null", "https://192.168.1.2:8081", "http://other.lan"} {
+		accountRequest(t, h, "POST", "/auth/logout", nil, c, func(r *http.Request) { lan(r); r.Header.Set("Origin", origin) }, 403)
+	}
+	accountRequest(t, h, "POST", "/auth/logout", nil, c, func(r *http.Request) { lan(r); r.Header.Set("Sec-Fetch-Site", "cross-site") }, 403)
+	cleared := cookieFrom(t, accountRequest(t, h, "POST", "/auth/logout", map[string]string{}, c, lan, 204))
+	if cleared.Name != c.Name || cleared.MaxAge >= 0 || cleared.Secure {
+		t.Fatal("HTTP logout failed")
+	}
+	accountRequest(t, h, "GET", "/auth/session", nil, c, lan, 401)
+	c = cookieFrom(t, accountRequest(t, h, "POST", "/auth/login", credentials, nil, lan, 200))
+	settings := decode[settingsResponse](t, accountRequest(t, h, "GET", "/settings", nil, c, lan, 200))
+	if settings.ListenBrainzURL != cfg.PublicOrigin+"/1/" {
+		t.Fatal(settings.ListenBrainzURL)
+	}
+	key := decode[struct{ Token string }](t, accountRequest(t, h, "POST", "/listenbrainz/token", nil, c, lan, 201)).Token
+	row := navidromeListen(now.Unix()-60, "LAN test track", nil)
+	for _, test := range []struct {
+		peer, token, forwarded string
+		want                   int
+	}{
+		{"192.168.1.3", key, "", 403},
+		{"172.18.0.6", key, "", 403},
+		{"172.18.0.5", key, "192.168.1.3", 403},
+		{"172.18.0.5", "", "", 401},
+		{"172.18.0.5", "invalid", "", 401},
+		{"172.18.0.5", key, "", 200},
+		{"100.65.0.1", key, "", 200},
+	} {
+		direct := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.TLS = nil
+			r.RemoteAddr = test.peer + ":5678"
+			if test.forwarded != "" {
+				r.Header.Set("X-Forwarded-For", test.forwarded)
+			}
+			h.ServeHTTP(w, r)
+		})
+		listenBrainzRequest(t, direct, "POST", "/1/submit-listens", test.token, listenSubmission("single", row), test.want)
+	}
+	if !strings.Contains(accountRequest(t, h, "GET", "/listens/recent", nil, c, lan, 200).Body.String(), "LAN test track") {
+		t.Fatal("missing scrobble")
 	}
 }

@@ -204,8 +204,11 @@ func TestRegistrationBudgetSharedAcrossTrustedProxies(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"tune-a", "tune-b", "tune-c", "tune-d", "tune-e"} {
-		accountRequest(t, h, "POST", "/auth/register", credentialsFor(name), nil,
+		response := accountRequest(t, h, "POST", "/auth/register", credentialsFor(name), nil,
 			proxy("10.10.0.1:12345", "198.51.100.43"), 201)
+		if !cookieFrom(t, response).Secure || response.Header().Get("Strict-Transport-Security") == "" {
+			t.Fatal("trusted HTTPS proxy lost secure cookie or HSTS")
+		}
 	}
 	limited := accountRequest(t, second, "POST", "/auth/register", credentialsFor("tune-f"), nil,
 		proxy("10.20.0.1:34567", "203.0.113.1, 198.51.100.43, 10.20.0.2"), 429)
